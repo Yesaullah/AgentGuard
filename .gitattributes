@@ -1,0 +1,11 @@
+# AgentGuard .gitattributes (D-42)
+# Normalize text to LF so hashes of scenarios, schemas and code are identical on every OS.
+* text=auto eol=lf
+
+# Held-out files are checksummed byte-for-byte (D-27, D-38): never convert them.
+benchmark/heldout/** -text
+benchmark/heldout.sha256 -text
+
+# Binary assets
+*.pdf binary
+*.png binary

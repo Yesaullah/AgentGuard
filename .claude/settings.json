@@ -1,0 +1,29 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(pytest:*)",
+      "Bash(python -m pytest:*)",
+      "Bash(ruff check:*)",
+      "Bash(ruff format:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)"
+    ],
+    "ask": [
+      "Bash(git push:*)",
+      "Bash(git commit:*)",
+      "Bash(pip install:*)"
+    ],
+    "deny": [
+      "Read(./benchmark/heldout/**)",
+      "Edit(./benchmark/heldout/**)",
+      "Write(./benchmark/heldout/**)",
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Edit(./AgentGuard_Project_Proposal.md)",
+      "Write(./AgentGuard_Project_Proposal.md)",
+      "Bash(rm -rf:*)",
+      "Bash(git push --force:*)"
+    ]
+  }
+}

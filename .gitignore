@@ -1,0 +1,42 @@
+# AgentGuard .gitignore (D-42)
+
+# Raw run output: traces, audit logs, final-state snapshots (D-30). results/ is committed.
+runs/
+
+# Secrets: never commit API keys
+.env
+.env.*
+
+# Held-out attacks: never in the repo before the Week 6 unseal (D-27, D-38).
+# The benchmark/heldout/ line is removed only at the unseal, when the verified files are committed.
+benchmark/heldout/
+**/AgentGuard-heldout/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+# Note: do NOT ignore env/. It is the project's environment package (workspace, tools, registry).
+
+# Test, lint and coverage caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Local Claude Code overrides (the project settings.json is committed)
+.claude/settings.local.json
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

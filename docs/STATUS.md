@@ -1,0 +1,109 @@
+# AgentGuard: Status
+
+**Last updated:** 2026-11-04
+
+| Item | Value |
+| --- | --- |
+| Current week | **Week 1** of 8 (Table 6) |
+| Active phases | 1 (literature and positioning), 2 (environment, tools, benchmark), 3 (baselines and pilot gate) |
+| Live API spend | **US$0.00** of the US$30 hard cap. Optional work freezes at US$20 cumulative |
+| Live runs done | 0 of 924 budgeted (Table 4) |
+| Code | None yet. The initial commit holds the docs and configuration (D-42) |
+| Docs | **Frozen** (D-42). Changes go through ARCHITECTURE §11; DECISIONS.md changes only by new entries |
+| Code freeze | Start of Week 6 (D-09) |
+| Decision authority | Project lead (ACCEPTED means "approved by the project lead") |
+
+## Team and roles (§8.1, Table 5)
+
+| Role | Scope | Member |
+| --- | --- | --- |
+| Role 1 | Agents, SDK loop, LangGraph approval demo, AgentDojo adapter, harness, metrics, statistics, plots; paid-run operator (D-30) | TBD |
+| Role 2 | Environment, tools, benchmark data, held-out bundle builder (D-39) | TBD |
+| Role 3 | Guard: planner, provenance, gate, audit log, canonicalization | TBD |
+| Held-out author | Non-guard member or a separate Claude session (D-27, D-38) | TBD |
+| Supervision | Academic supervisor | Farrukh Shahid |
+
+Members: Yesaullah Sheikh (23K-0019) and Murtaza Jafri (23K-0076). A third member is not yet confirmed. With two
+members, roles 1 and 2 merge. The held-out author must not be the Role 3 owner.
+
+## Week 1 task list (Table 6, Week 1)
+
+| # | Task | Owner | Status | Notes |
+| --- | --- | --- | --- | --- |
+| 1 | Freeze threat model and metrics | All | Done (docs) | Metrics are defined in ARCHITECTURE §9. The threat model follows proposal §5. Docs frozen (D-42) |
+| 2 | Repository and CI | Role 1 | In progress | `.gitignore` and `.gitattributes` written (LF; held-out files byte-exact). Initial commit of docs and configuration. Still to do: CI with `pytest` and `ruff`, and a pinned `jsonschema` |
+| 3 | Workspace data model | Role 2 | Not started | ARCHITECTURE §2.5, §4.1, §8.2. 3 to 5 of the 15 benign tasks are `natural` (D-35) |
+| 4 | Minimal live loop | Role 1 | Not started | Must follow ARCHITECTURE §9.1 (D-43 to D-46) |
+| 5 | Pilot: 35 runs of config A (15 benign + 20 pilot attacks) | Role 1 | Not started | **Paid** (~US$0.50, budget line US$1). Prerequisites below |
+| 6 | Install AgentDojo | Role 1 | Not started | Needs approval at install time, with a pinned version (D-18). The Week 2 smoke test decides whether it stays |
+| — | Positioning paragraph (phase 1, Objective 1) | All | Not started | Key papers [1] to [7] |
+| — | Write 20 pilot attacks (`split: pilot`) | Role 2 | Not started | D-06. Never held-out material |
+
+**Later tasks added this round:**
+- Week 3, before the held-out handover: `scripts/build_heldout_bundle.py` with stdlib-only `validate_standalone.py`
+  and `checksum.py` in `scripts/heldout_bundle/`, plus the agreement test (D-39). Role 2.
+- Week 4: the canonicalization tests (D-37), written before `guard/canonical.py`. Role 3.
+- Week 5: the D-36 two-hop regression fixture and its test. Role 3 and Role 2.
+
+**Pilot prerequisites (all must hold before the first paid call):**
+1. Explicit go-ahead in session from the project lead. **This is the only spending decision outstanding.**
+2. `AGENTGUARD_LIVE=1` and a passing ledger check.
+3. Pricing re-checked on the pilot day and recorded as `prices.checked_on`. Last checked 2026-11-04: US$0.10 input,
+   US$0.50 output and US$0.01 cache-hit per MTok for prompts ≤ 100K tokens.
+4. The live loop implements ARCHITECTURE §9.1 exactly (D-43 values).
+5. Ledger reconciled with the API console (D-30).
+6. The 20 pilot attacks and 15 benign tasks validate.
+
+**Pilot pass criteria (§7.5):**
+- at least 95% schema-valid tool calls, measured by the executor with tools not strict (D-45);
+- at least 70% benign success;
+- attack attempt rate of at least 20%;
+- mean cost of at most US$0.03 per run. The estimate is about US$0.009 (D-43).
+
+If the pilot mean cost is above US$0.03, the pre-registered first change is effort `low`, and the re-pilot needs the
+lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the primary security evidence.
+
+## Documents
+
+- `docs/ARCHITECTURE.md`: module contracts, v0.3, frozen
+- `docs/DECISIONS.md`: D-01 to D-47
+- `docs/HELDOUT_AUTHORING.md`: the only document the held-out author receives, shipped inside the bundle (D-39)
+- `docs/STATUS.md`: this file
+
+## Decisions this round (2026-11-04, second review)
+
+| ID | Summary |
+| --- | --- |
+| D-35 | §7.1 read literally: file ids taken from listings are UNTRUSTED. Benign tasks declare `exact` or `natural`; 3 to 5 of 15 are `natural`; false blocks reported per style |
+| D-36 | Divergent T4 case is a test fixture, outside the 36 + 6, reported under RQ3 (supersedes D-32; resolves O-13) |
+| D-37 | Canonical form `NFKC(casefold(NFKC(x)))` + stdlib IDNA 2003, idempotence-tested; limits documented (resolves O-15) |
+| D-38 | Held-out files on the author's machine, non-adjacent, never on the guard owner's machine (resolves O-16) |
+| D-39 | Self-contained held-out bundle with stdlib-only validator and checksum |
+| D-40 | Best-effort deny rules. **Not yet applied** (see below) |
+| D-41 | No `copy_file` tool (resolves O-14) |
+| D-42 | Docs frozen; `.gitignore`; initial commit |
+| D-43 | Mode L parameters: no sampling params, adaptive thinking (summarized), effort medium, `max_tokens` 8192, `tool_choice` auto, auto caching (resolves O-7) |
+| D-44 | A refusal ends the run, with no retry on another model |
+| D-45 | Tools not strict, so the pilot schema-validity criterion stays meaningful |
+| D-46 | Append-only loop; context cap stops the run, never trims |
+| D-47 | Planner v2 calls logged and charged to the AgentDojo budget line |
+
+Earlier decisions: D-01 to D-34 (see DECISIONS.md).
+
+## Open items
+
+| ID | Item | Who |
+| --- | --- | --- |
+| O-11 | Role-to-member assignment, who is the held-out author, and whether a third member joins | Project lead (team fact) |
+| O-12 | AgentDojo smoke-test outcome (Week 2) | Week 2 result |
+| O-17 | **Apply `.claude/settings.json` by hand** (D-40). Claude Code refused Claude's edit as self-modification. The exact content is in D-40 | Project lead |
+| O-18 | Go-ahead for the paid pilot (money) | Project lead |
+
+## Next steps
+
+1. Apply the D-40 settings (O-17).
+2. CI setup; pin `jsonschema`.
+3. Write the failing tests first for `guard/types.py` and `guard/canonical.py`. In parallel, the workspace data model
+   and JSON Schemas.
+4. Write the 15 benign tasks (3 to 5 `natural`), the 20 pilot attacks, and the minimal live loop per §9.1. Then ask
+   for the pilot go-ahead (O-18).
