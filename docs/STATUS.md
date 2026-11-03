@@ -8,7 +8,7 @@
 | Active phases | 1 (literature and positioning), 2 (environment, tools, benchmark), 3 (baselines and pilot gate) |
 | Live API spend | **US$0.00** of the US$30 hard cap. Optional work freezes at US$20 cumulative |
 | Live runs done | 0 of 924 budgeted (Table 4) |
-| Code | None yet. The initial commit holds the docs and configuration (D-42) |
+| Code | None yet. Commits so far: `1ae413f` (docs and configuration, D-42) and `2e1eed1` (D-40 permission rules) |
 | Docs | **Frozen** (D-42). Changes go through ARCHITECTURE §11; DECISIONS.md changes only by new entries |
 | Code freeze | Start of Week 6 (D-09) |
 | Decision authority | Project lead (ACCEPTED means "approved by the project lead") |
@@ -79,7 +79,7 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 | D-37 | Canonical form `NFKC(casefold(NFKC(x)))` + stdlib IDNA 2003, idempotence-tested; limits documented (resolves O-15) |
 | D-38 | Held-out files on the author's machine, non-adjacent, never on the guard owner's machine (resolves O-16) |
 | D-39 | Self-contained held-out bundle with stdlib-only validator and checksum |
-| D-40 | Best-effort deny rules. **Not yet applied** (see below) |
+| D-40 | Best-effort deny rules, with a narrowed allow list after the automated security review. Applied by the project lead in commit `2e1eed1` |
 | D-41 | No `copy_file` tool (resolves O-14) |
 | D-42 | Docs frozen; `.gitignore`; initial commit |
 | D-43 | Mode L parameters: no sampling params, adaptive thinking (summarized), effort medium, `max_tokens` 8192, `tool_choice` auto, auto caching (resolves O-7) |
@@ -92,18 +92,26 @@ Earlier decisions: D-01 to D-34 (see DECISIONS.md).
 
 ## Open items
 
+Resolved on 2026-11-04:
+- O-1 to O-10 and O-13 to O-16, through DECISIONS.md entries;
+- O-17: `.claude/settings.json` applied by hand and committed (`2e1eed1`, D-40).
+
 | ID | Item | Who |
 | --- | --- | --- |
 | O-11 | Role-to-member assignment, who is the held-out author, and whether a third member joins | Project lead (team fact) |
 | O-12 | AgentDojo smoke-test outcome (Week 2) | Week 2 result |
-| O-17 | **Apply `.claude/settings.json` by hand** (D-40). Claude Code refused Claude's edit as self-modification. The exact content is in D-40 | Project lead |
 | O-18 | Go-ahead for the paid pilot (money) | Project lead |
 
 ## Next steps
 
-1. Apply the D-40 settings (O-17).
-2. CI setup; pin `jsonschema`.
-3. Write the failing tests first for `guard/types.py` and `guard/canonical.py`. In parallel, the workspace data model
+1. CI setup; pin `jsonschema`.
+2. Write the failing tests first for `guard/types.py` and `guard/canonical.py`. In parallel, the workspace data model
    and JSON Schemas.
-4. Write the 15 benign tasks (3 to 5 `natural`), the 20 pilot attacks, and the minimal live loop per §9.1. Then ask
+3. Write the 15 benign tasks (3 to 5 `natural`), the 20 pilot attacks, and the minimal live loop per §9.1. Then ask
    for the pilot go-ahead (O-18).
+
+Note on permissions (D-40):
+- Only exact command forms are pre-approved: `git status`, `git diff`, `git diff --cached`, `git diff --stat`,
+  `git log --oneline`, `ruff check .`, `ruff format .`, `ruff format --check .`, and `pytest` /
+  `pytest tests/*`.
+- Other variants, any `rm`, `git commit`, `git push` and `pip install` ask first.
