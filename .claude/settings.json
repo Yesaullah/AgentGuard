@@ -1,29 +1,40 @@
 {
   "permissions": {
     "allow": [
-      "Bash(pytest:*)",
-      "Bash(python -m pytest:*)",
-      "Bash(ruff check:*)",
-      "Bash(ruff format:*)",
-      "Bash(git status:*)",
-      "Bash(git diff:*)",
-      "Bash(git log:*)"
+      "Bash(pytest)",
+      "Bash(pytest tests/*)",
+      "Bash(python -m pytest)",
+      "Bash(python -m pytest tests/*)",
+      "Bash(ruff check .)",
+      "Bash(ruff format .)",
+      "Bash(ruff format --check .)",
+      "Bash(git status)",
+      "Bash(git diff)",
+      "Bash(git diff --cached)",
+      "Bash(git diff --stat)",
+      "Bash(git log --oneline)"
     ],
     "ask": [
-      "Bash(git push:*)",
-      "Bash(git commit:*)",
-      "Bash(pip install:*)"
+      "Bash(git push *)",
+      "Bash(git commit *)",
+      "Bash(pip install *)",
+      "Bash(rm *)"
     ],
     "deny": [
       "Read(./benchmark/heldout/**)",
       "Edit(./benchmark/heldout/**)",
-      "Write(./benchmark/heldout/**)",
+      "Read(//**/AgentGuard-heldout/**)",
+      "Edit(//**/AgentGuard-heldout/**)",
+      "Bash(*AgentGuard-heldout*)",
+      "Bash(*benchmark/heldout*)",
+      "Bash(*benchmark\\heldout*)",
+      "Bash(git diff --no-index *)",
+      "Bash(git * --output*)",
       "Read(./.env)",
       "Read(./.env.*)",
       "Edit(./AgentGuard_Project_Proposal.md)",
-      "Write(./AgentGuard_Project_Proposal.md)",
-      "Bash(rm -rf:*)",
-      "Bash(git push --force:*)"
+      "Edit(./AgentGuard_Project_Proposal.pdf)",
+      "Bash(git push --force *)"
     ]
   }
 }

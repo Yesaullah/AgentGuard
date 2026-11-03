@@ -694,6 +694,31 @@ a section of the proposal and does not change its objectives, scope, methodology
   - They protect only machines that use this project's settings.
 
   The real control is storage outside the repository (D-38) plus the process rules.
+- **Amended 2026-11-04 (automated security review of the initial commit):** The target file in the Decision section
+  above is replaced as follows.
+
+  **Allow list, narrowed:**
+  - Broad prefixes such as `git diff *` and `git log *` let commands escape their intended scope.
+    `git diff --no-index` reads arbitrary files outside the repository, and `--output` writes files.
+  - The allow list is therefore reduced to exact forms:
+
+    | Tool | Allowed forms |
+    | --- | --- |
+    | git | `git status`, `git diff`, `git diff --cached`, `git diff --stat`, `git log --oneline` |
+    | ruff | `ruff check .`, `ruff format .`, `ruff format --check .` |
+    | pytest | `pytest`, `pytest tests/*`, and the same two forms with `python -m pytest` |
+
+  **Deny list, additions:**
+  - `Bash(git diff --no-index *)`
+  - `Bash(git * --output*)`
+
+  **`rm`:** `Bash(rm -rf *)` is trivially bypassed, e.g. with `rm -r -f`. It is replaced by `Bash(rm *)` in **ask**.
+
+  **Accepted residual risk:** `pytest` runs test code, which can read any file the user can. It stays allowed
+  because test-first work needs it. The held-out protection against it is D-38: the files are not on, or not near,
+  the machine's checkouts. It does not rely on permission rules.
+
+  The full target file is the one supplied with this amendment (STATUS O-17). It replaces the earlier JSON above.
 
 ## D-41: No `copy_file` tool
 - **Status:** ACCEPTED, 2026-11-04. Resolves STATUS O-14.
