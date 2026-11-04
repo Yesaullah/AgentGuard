@@ -41,7 +41,15 @@ members, roles 1 and 2 merge. The held-out author must not be the Role 3 owner.
 
 **Later tasks added this round:**
 - Week 3, before the held-out handover: `scripts/build_heldout_bundle.py` with stdlib-only `validate_standalone.py`
-  and `checksum.py` in `scripts/heldout_bundle/`, plus the agreement test (D-39). Role 2.
+  and `checksum.py` in `scripts/heldout_bundle/`, plus the agreement test (D-39). Role 2. Item ids (D-50 amendment):
+  - `validate_standalone.py` checks the ASCII file-id rule and rejects any added file, email or event id that equals a
+    base id or another added id.
+  - `eval/validate.py` enforces the same rule for every `workspace_add` in dev.
+  - The D-39 agreement test covers both, plus a property test that every id matching the rule is a fixed point of
+    `guard.canonical.canonical_file_id`.
+  - Reason: the unit 4 review showed an NFKC-only check misses what the loader treats as a collision or an invalid id
+    (leading space, U+200B, U+202E). Re-implementing `canonical_file_id` in the script would depend on the author's
+    Unicode tables, so the rule restricts ids to a set where plain string equality is enough on any Python.
 - ~~Week 4: the canonicalization tests (D-37), written before `guard/canonical.py`. Role 3.~~ Done in Week 1
   (`1215374`), test first. Still open from the D-37 list: the LOOKALIKE flag test (with `guard/provenance.py`) and
   the I-8 gate+handler property test (with the executor), per D-48.
@@ -90,7 +98,7 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 | D-46 | Append-only loop; context cap stops the run, never trims |
 | D-47 | Planner v2 calls logged and charged to the AgentDojo budget line |
 | D-48 | (Week 1 coding) Canonical function: remove RFC 3454 B.1 code points first for every kind, per-kind validity rules, fixed-point check. Amends D-37. §11 sign-off given by the project lead (O-19 closed). Amended (P1): enumeration over all code points (Python 3.13.13, Unicode 15.1.0) shows local parts and file ids reject 824,652 Cn and 37 Cf code points that domains accept, so rejection does act in config A |
-| D-50 | (unit 4) Base workspaces in `benchmark/dev/base/`; email/file/event/directory fields; `workspace_add` needs all three lists; versions start at 1; `path` = `file_id`, keyed by `canonical_file_id`, no path normalization; snapshots via `canonical_json`; executor passes `origin_label`/`derived_from` (no guard setter); `resolve` in unit 5. Item fields frozen before the Week 3 bundle |
+| D-50 | (unit 4; amended 2026-11-05: approved choices, ASCII file-id authoring rule) Base workspaces in `benchmark/dev/base/`; email/file/event/directory fields; `workspace_add` needs all three lists; versions start at 1; `path` = `file_id`, keyed by `canonical_file_id`, no path normalization; snapshots via `canonical_json`; executor passes `origin_label`/`derived_from` (no guard setter); `resolve` in unit 5. Item fields frozen before the Week 3 bundle |
 | D-49 | Gate error path (per-check isolation; "not evaluated" BLOCK `ERR_INTERNAL` for enabled checks only); anomalous runs (`ERR_INTERNAL`, `ERR_MISSING_LABEL`, guard-side `ERR_INVALID_INPUT`) excluded from primary metrics and must be zero in final runs; `ERR_*` BLOCKs never count as defences; `invalid_origin`; `guard/serialize.py` canonical JSON; SHA-256 args digest checked before execution |
 
 Earlier decisions: D-01 to D-34 (see DECISIONS.md).
@@ -133,9 +141,7 @@ Resolved on 2026-11-04:
    - **`save_attachment`** needs a contract decision, not just a mutator. The saved content comes from an email, not
      a tool call, so §2.5 ("derives from no source = UNKNOWN") and D-19 (untrusted email content) point in different
      directions. The unit 5 plan must propose the rule.
-   - **Pending edit:** at the next DECISIONS.md edit, add a D-50 amendment line with the approved choices: overwrite
-     keeps `sensitive`; re-creation after delete continues the version count; `unread` defaults to false; all event
-     fields are required; attachment `sensitive` defaults to false.
+   - The five approved unit 4 choices are recorded in the D-50 amendment (2026-11-05).
    - Accepted as built: item `$defs` duplicated in both schemas with the equality test, and the strict
      `guard/serialize.py` rejections.
    `GateInput` is added to `guard/types.py` once `PermissionSet` and `GuardConfig` exist.
