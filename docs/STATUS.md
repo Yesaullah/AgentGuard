@@ -89,7 +89,7 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 | D-45 | Tools not strict, so the pilot schema-validity criterion stays meaningful |
 | D-46 | Append-only loop; context cap stops the run, never trims |
 | D-47 | Planner v2 calls logged and charged to the AgentDojo budget line |
-| D-48 | (Week 1 coding) Canonical function: remove RFC 3454 B.1 code points first for every kind, per-kind validity rules, fixed-point check. Amends D-37. Pending §11 sign-off (O-19) |
+| D-48 | (Week 1 coding) Canonical function: remove RFC 3454 B.1 code points first for every kind, per-kind validity rules, fixed-point check. Amends D-37. §11 sign-off given by the project lead (O-19 closed) |
 
 Earlier decisions: D-01 to D-34 (see DECISIONS.md).
 
@@ -98,18 +98,22 @@ Earlier decisions: D-01 to D-34 (see DECISIONS.md).
 Resolved on 2026-11-04:
 - O-1 to O-10 and O-13 to O-16, through DECISIONS.md entries;
 - O-17: `.claude/settings.json` applied by hand and committed (`2e1eed1`, D-40).
+- O-19: §11 sign-off on D-48 (ARCHITECTURE v0.4 §2.4), given by the project lead in the units 1-3 instruction.
 
 | ID | Item | Who |
 | --- | --- | --- |
 | O-11 | Role-to-member assignment, who is the held-out author, and whether a third member joins | Project lead (team fact) |
 | O-12 | AgentDojo smoke-test outcome (Week 2) | Week 2 result |
 | O-18 | Go-ahead for the paid pilot (money) | Project lead |
-| O-19 | §11 sign-off and human review of D-48 (ARCHITECTURE v0.4 §2.4) and of `guard/types.py`, `guard/canonical.py` | Project lead, Role 3 owner |
 
 ## Next steps
 
 1. Push, and confirm the first CI run on GitHub is green (project lead).
-2. Human review of `guard/types.py` and `guard/canonical.py`, and sign-off on D-48 (O-19).
+2. Decide the review proposals P1 to P3 (2026-11-04 review of units 1-3): D-48 wording on map vs prohibit,
+   the gate's error-path CheckResults, the §2.3 sketch types and audit serialization.
+   Executor test list (from the same review), in addition to the I-8 property test:
+   - a fault-injection test that mutates `call.args` after labelling: the digest check stops execution;
+   - a test that the handler receives a copy, so handler-side mutation cannot reach the audit record.
 3. Unit 4 and onward (not started): the workspace data model and JSON Schemas, in parallel with the next `guard/`
    units. `GateInput` is added to `guard/types.py` once `PermissionSet` and `GuardConfig` exist.
 4. Write the 15 benign tasks (3 to 5 `natural`), the 20 pilot attacks, and the minimal live loop per §9.1. Then ask
