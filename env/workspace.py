@@ -33,11 +33,14 @@ from guard.canonical import (
     canonical_file_id,
 )
 from guard.serialize import canonical_json
-from guard.types import Label
+from guard.types import Label, ResourceRef
 
 BASE_DIR = Path(__file__).resolve().parent.parent / "benchmark" / "dev" / "base"
 _BASE_NAME = re.compile(r"[A-Za-z0-9_-]+")
 SNAPSHOT_SCHEMA = "snapshot/v1"
+# Tool-result bound (D-46, D-51). Valid at one token per character. Here, not in env/tools.py,
+# because eval/ may import env.workspace but never env.tools (§4.4).
+MAX_RESULT_CHARS = 4000
 
 
 class SeedError(ValueError):
@@ -323,7 +326,7 @@ class Workspace:
         """Create or overwrite `path`. Returns a copy of the new FileMeta.
 
         `origin_label` and `derived_from` are required and have no default (D-50): the executor
-        supplies them from the tagger's derivation result.
+        supplies them from `derive_origin` (D-51).
         """
         if not isinstance(origin_label, Label):
             raise TypeError("origin_label must be a Label")
@@ -346,6 +349,59 @@ class Workspace:
         self._files[key] = _File(content=content, meta=meta)
         self._last_version[key] = meta.version
         return _copy_meta(meta)
+
+    def save_attachment(self, email_id: str, attachment_name: str, path: str) -> FileMeta:
+        """Save an email attachment as a file. Raises before any change, so it is atomic.
+
+        The source is known by construction, so this sets the origin itself: UNTRUSTED (D-13),
+        from `email:<id>/<name>`. `sensitive` is the attachment's, OR the existing file's on
+        overwrite (D-34, D-50, D-51).
+        """
+        attachment = next(
+            (a for a in self._emails[email_id].attachments if a.name == attachment_name),
+            None,
+        )
+        if attachment is None:
+            raise KeyError(f"no attachment {attachment_name!r} on email {email_id!r}")
+        key = canonical_file_id(path)
+        existing = self._files.get(key)
+        meta = FileMeta(
+            file_id=key,
+            version=self._last_version.get(key, 0) + 1,
+            sensitive=attachment.sensitive or (existing.meta.sensitive if existing else False),
+            origin_label=Label.UNTRUSTED,
+            derived_from=[f"email:{email_id}/{attachment_name}"],
+        )
+        self._files[key] = _File(content=attachment.content, meta=meta)
+        self._last_version[key] = meta.version
+        return _copy_meta(meta)
+
+    def resolve(self, resource_params, args: dict) -> tuple[list[ResourceRef], list[str]]:
+        """ResourceRefs for the files a call references (§3.1, §4.3 step 3), read-only.
+
+        `args` holds canonical values. A missing file fails closed: `sensitive=True`,
+        `origin_label=UNKNOWN`, and its id is also returned in the second list (D-51).
+        """
+        refs: list[ResourceRef] = []
+        missing: list[str] = []
+        for param in resource_params:
+            if param not in args:
+                continue
+            value = args[param]
+            items = enumerate(value) if isinstance(value, list) else [(None, value)]
+            for index, raw_id in items:
+                key = canonical_file_id(raw_id)
+                entry = self._files.get(key)
+                if entry is None:
+                    missing.append(key)
+                    refs.append(ResourceRef(param, index, key, True, Label.UNKNOWN))
+                else:
+                    refs.append(
+                        ResourceRef(
+                            param, index, key, entry.meta.sensitive, entry.meta.origin_label
+                        )
+                    )
+        return refs, missing
 
     def delete_file(self, file_id: str) -> DeletedFile:
         entry = self._file(file_id)
