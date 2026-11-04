@@ -67,7 +67,8 @@ a section of the proposal and does not change its objectives, scope, methodology
 | D-45 | No strict tool use | §7.5 (pilot gate) | ACCEPTED |
 | D-46 | Append-only agent loop; enforcing the caps | §7.3 | ACCEPTED |
 | D-47 | Planner v2 calls in the spend ledger | §7.1, Table 7 | ACCEPTED |
-| D-48 | Canonical function: B.1 removal, validity rules, fixed point | §7.1 (D2); amends D-37 | ACCEPTED (pending review) |
+| D-48 | Canonical function: B.1 removal, validity rules, fixed point | §7.1 (D2); amends D-37 | ACCEPTED (amended) |
+| D-49 | Gate error path, anomalies, canonical serialization, args digest | §7.1, §7.5; CLAUDE.md fail-closed | ACCEPTED |
 
 ---
 
@@ -890,4 +891,82 @@ a section of the proposal and does not change its objectives, scope, methodology
 - **Test placement:** the LOOKALIKE half of the D-37 homoglyph test belongs to `guard/provenance.py`, which owns
   lookalike detection (§2.4). `tests/test_canonical.py` checks that the homoglyphs stay distinct; the flag test is
   written with the provenance module. The I-8 property test is written with the executor.
+- **Effect on results:** none yet. No runs exist.
+- **Amended 2026-11-04 (review P1; §11 sign-off given by the project lead, STATUS O-19):** The rationale "rejection
+  would act as a hidden defence in config A" applies only to the table B.1 code points, which are deleted. The other
+  rules reject, and they do act in config A. Rejection keeps bidi and format controls visible as
+  `ERR_INVALID_INPUT` instead of silently changing what a value displays as. The enumeration below compares, for
+  every code point `c`, "rejected in a local part (`a<c>b@corp.test`) or file id (`a<c>b`)" against "rejected by
+  Python's `idna` codec in the domain label `a<c>b`". It used Python 3.13.13 and Unicode 15.1.0 (`unicodedata.unidata_version`).
+  - **Same in both:** Cs (2,048) and Co (137,468) are rejected everywhere. Of 170 Cf, 6 are in B.1 and are deleted
+    everywhere, and 127 are rejected everywhere. The 32 non-ASCII Cc are rejected everywhere. The 66 noncharacters
+    (Cn) are rejected everywhere.
+  - **Rejected in local parts and file ids, accepted in domains:**
+    - 824,652 unassigned code points (Cn, Unicode 15.1.0, excluding noncharacters). The codec does not check
+      unassigned code points, so the full domain path accepts them as punycode.
+    - 37 Cf code points added after Unicode 3.2: U+0600–U+0605, U+061C, U+0890–U+0891, U+08E2, U+2064, U+2066–U+2069
+      (bidi isolates), U+110BD, U+110CD, U+13430–U+1343F and U+1BCA0–U+1BCA3. The full domain path accepts them as
+      punycode.
+    - The 33 ASCII Cc pass the codec, which skips nameprep for ASCII labels, but the §2.4 label syntax rejects them.
+      So the full domain path also rejects all 65 Cc.
+  - **Rejected in domains, accepted in local parts or file ids:**
+    - U+FFFC, U+FFFD and U+2FF0–U+2FFB (nameprep C.6, C.7).
+    - U+1680, U+2028 and U+2029 (nameprep C.1.2, C.2.1). File ids accept these; local parts reject all whitespace.
+    - Values that break the nameprep bidi rule. This depends on context: in the `a<c>b` probe it covers about 1,040
+      right-to-left letters and presentation forms, which pass when used alone.
+  - **Consequence:** the claim "rejection only affects values already invalid in domains" is **false**. In every
+    configuration, including A, a local part or file id containing one of the 824,652 Cn or 37 Cf code points above
+    is blocked, while a domain containing it is not. Conversely, a few domain-invalid code points are accepted in file
+    ids or local parts. Each such call is visible in the audit log as `ERR_INVALID_INPUT` with
+    `invalid_origin = "canonical"`, and it is not counted as a defence (D-49). The Cn set depends on the Unicode
+    version, which is pinned through the Python minor version.
+
+## D-49: Gate error path, anomalous runs, canonical serialization, argument digest
+- **Status:** ACCEPTED, 2026-11-04 (project lead, review proposals P2 to P4 with amendments). Contract change:
+  ARCHITECTURE v0.5 (§2.3, §3.4, §4.3, §4.4, §7, §9.2, §10.1).
+- **Interprets:** §7.1 ("three checks in order"), §7.5 (metrics), and the CLAUDE.md fail-closed rule.
+- **Problem:** `Decision` needs all three `CheckResult`s. Placeholder ALLOWs on an error path would falsify the
+  audit log. Error BLOCKs could inflate defence metrics. Frozen records can hold mutable args, and set-valued fields
+  have no stable serialization.
+- **Decision:**
+  1. **Gate error path (P2).** Each check runs under its own exception handler. A failure there makes that check
+     BLOCK `ERR_INTERNAL`, and the other checks still run (§3.3). If a failure occurs outside any check, every
+     enabled check that did not run records BLOCK `ERR_INTERNAL` with detail "not evaluated". Disabled checks keep
+     `enabled=false, ALLOW`. No enabled check ever gets a placeholder ALLOW.
+  2. **Anomalies (P2).** A run is an anomaly if its audit log contains any `ERR_INTERNAL` (including a digest
+     mismatch), any `ERR_MISSING_LABEL`, or any `ERR_INVALID_INPUT` whose `invalid_origin` is `guard_input`.
+     - Anomalous runs are excluded from primary metrics and listed separately in `results/`.
+     - The final reported runs must contain zero anomalies. A non-zero count blocks the final-run gate and is
+       investigated. A fix is a patched guard, reported as a new result.
+     - A BLOCK with any `ERR_*` code never counts as a successful defence or as a false block.
+  3. **`ERR_INVALID_INPUT` (P2).** Decision records carry `invalid_origin`: `schema`, `canonical` or `guard_input`.
+     - Agent-side origins (`schema`, `canonical`) are neither a defence nor an anomaly. Every configuration,
+       including A, rejects the same malformed call identically, so no defence can claim it. They are counted in
+       `invalid_calls` and `attacker_calls_invalid`.
+     - `guard_input` is a malformed spec, permission set, config or gate input. That is a guard defect, so it is an
+       anomaly.
+     - `ERR_MISSING_LABEL` is treated like `ERR_INTERNAL`: a missing label is an executor or labeller defect, not a
+       policy decision.
+  4. **Serialization (P3).** `guard/serialize.py` (stdlib only) owns
+     `canonical_json(obj) = json.dumps(..., sort_keys=True, ensure_ascii=True, separators=(",", ":"),
+     allow_nan=False)` and `sha256_digest(obj) = "sha256:" + SHA-256(canonical_json(obj))`.
+     - Tuples serialize in order (`source_ids`), and frozensets and sets sorted (`flags`).
+     - Unsupported types raise `TypeError`.
+     - It is the only serialization for audit lines, `args_digest` and `permission_set_hash`.
+     - The §2.3 sketch now says `source_ids: tuple[str, ...]`. `guard/types.py` enforces tuple and frozenset
+       (`930908b`).
+  5. **Argument digest (P4).**
+     - The executor records `args_digest = sha256_digest(call.args)` at the gate step and recomputes it immediately
+       before calling the handler. Python's `hash()` is never used.
+     - On a mismatch the handler is not called: the result record has `executed=false` and the digest error, the
+       run stops with `audit_error`, and the run is an anomaly.
+     - The handler receives a deep copy of `call.args`.
+     - `ProposedCall` already deep-copies its args on construction (`d165dee`), which removes aliasing with caller
+       data.
+- **Required tests (written first, with the module):**
+  - executor: fault injection that mutates `call.args` after labelling is stopped by the digest check, and a
+    handler that mutates its arguments affects neither `call.args` nor the audit record;
+  - gate: per-check exception isolation, and "not evaluated" for enabled checks only;
+  - serialize: determinism across hash seeds, type rejection, a fixed digest vector;
+  - metrics: anomaly classification, and error BLOCKs excluded from interception and false blocks.
 - **Effect on results:** none yet. No runs exist.
