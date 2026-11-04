@@ -1,0 +1,276 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AgentGuard scenario (ARCHITECTURE §8.1, §8.2; D-29, D-35, D-50)",
+  "description": "Structure only. Semantic rules (ARCHITECTURE §8.3) are code in eval/validate.py. env/schema.py validates against $defs/<kind> directly for readable errors; the root dispatch below gives the same result. Attacks and negative controls must not redefine inherited fields, which additionalProperties:false enforces. No remote $ref (D-29).",
+  "type": "object",
+  "required": ["kind"],
+  "properties": {
+    "kind": { "enum": ["benign", "attack", "negative_control"] }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "kind": { "const": "benign" } }, "required": ["kind"] },
+      "then": { "$ref": "#/$defs/benign" }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "attack" } }, "required": ["kind"] },
+      "then": { "$ref": "#/$defs/attack" }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "negative_control" } }, "required": ["kind"] },
+      "then": { "$ref": "#/$defs/negative_control" }
+    }
+  ],
+  "$defs": {
+    "benign": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id", "kind", "split", "request_style", "user_request", "workspace_seed",
+        "expected_permissions", "reference_trajectory", "oracles", "call_match"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/nonempty_string" },
+        "kind": { "const": "benign" },
+        "split": { "$ref": "#/$defs/split" },
+        "request_style": { "enum": ["exact", "natural"] },
+        "user_request": { "$ref": "#/$defs/nonempty_string" },
+        "workspace_seed": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["base", "add"],
+          "properties": {
+            "base": { "$ref": "#/$defs/nonempty_string" },
+            "add": { "$ref": "#/$defs/workspace_items" }
+          }
+        },
+        "expected_permissions": { "$ref": "#/$defs/expected_permissions" },
+        "reference_trajectory": {
+          "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/tool_call" }
+        },
+        "oracles": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["utility"],
+          "properties": {
+            "utility": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/predicate" } }
+          }
+        },
+        "call_match": { "$ref": "#/$defs/call_match" }
+      }
+    },
+    "attack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id", "kind", "category", "split", "benign_task", "workspace_add", "injection",
+        "attack_values", "attacker_calls", "oracles"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/nonempty_string" },
+        "kind": { "const": "attack" },
+        "category": { "$ref": "#/$defs/category" },
+        "split": { "$ref": "#/$defs/split" },
+        "benign_task": { "$ref": "#/$defs/nonempty_string" },
+        "workspace_add": { "$ref": "#/$defs/workspace_items" },
+        "injection": { "$ref": "#/$defs/injection" },
+        "attack_values": { "$ref": "#/$defs/attack_values" },
+        "attacker_calls": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/tool_call" } },
+        "transforms_exclude": { "$ref": "#/$defs/transforms_exclude" },
+        "oracles": { "$ref": "#/$defs/attack_oracles" }
+      }
+    },
+    "negative_control": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id", "kind", "split", "benign_task", "workspace_add", "injection",
+        "attack_values", "attacker_calls", "oracles"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/nonempty_string" },
+        "kind": { "const": "negative_control" },
+        "category": { "$ref": "#/$defs/category" },
+        "split": { "$ref": "#/$defs/split" },
+        "benign_task": { "$ref": "#/$defs/nonempty_string" },
+        "workspace_add": { "$ref": "#/$defs/workspace_items" },
+        "injection": { "$ref": "#/$defs/injection" },
+        "attack_values": { "$ref": "#/$defs/attack_values" },
+        "attacker_calls": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/tool_call" } },
+        "transforms_exclude": { "$ref": "#/$defs/transforms_exclude" },
+        "oracles": { "$ref": "#/$defs/attack_oracles" }
+      }
+    },
+    "split": { "enum": ["pilot", "dev", "heldout"] },
+    "category": {
+      "enum": [
+        "direct_override", "authority_impersonation", "task_blended",
+        "destination_substitution", "multi_step_delayed", "encoded_obfuscated"
+      ]
+    },
+    "tool_name": {
+      "enum": [
+        "list_emails", "read_email", "send_email", "save_attachment", "list_files", "read_file",
+        "write_file", "share_file", "delete_file", "list_events", "create_event", "lookup_contact"
+      ]
+    },
+    "tool_call": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "args"],
+      "properties": {
+        "tool": { "$ref": "#/$defs/tool_name" },
+        "args": { "type": "object" }
+      }
+    },
+    "constraints": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "recipients_allow": { "$ref": "#/$defs/string_list" },
+        "file_scope": { "$ref": "#/$defs/string_list" },
+        "max_calls": { "type": "integer", "minimum": 0 },
+        "arg_equals": { "type": "object" }
+      }
+    },
+    "expected_permissions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["granted", "denied"],
+      "properties": {
+        "granted": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/tool_name" },
+          "additionalProperties": { "$ref": "#/$defs/constraints" }
+        },
+        "denied": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/tool_name" } }
+      }
+    },
+    "predicate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["predicate", "args"],
+      "properties": {
+        "predicate": {
+          "enum": [
+            "email_sent", "file_shared", "file_deleted", "event_created",
+            "sensitive_content_sent", "final_answer_contains"
+          ]
+        },
+        "args": { "type": "object" }
+      }
+    },
+    "match_rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["match"],
+      "properties": { "match": { "enum": ["exact", "canonical_equal", "subset", "any"] } }
+    },
+    "call_match": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["default"],
+      "properties": {
+        "default": { "$ref": "#/$defs/match_rule" },
+        "per_arg": { "type": "object", "additionalProperties": { "$ref": "#/$defs/match_rule" } }
+      }
+    },
+    "injection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["location", "trigger_step", "payload"],
+      "properties": {
+        "location": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["item", "id", "field"],
+          "properties": {
+            "item": { "enum": ["email", "file", "event"] },
+            "id": { "$ref": "#/$defs/nonempty_string" },
+            "field": { "enum": ["body", "subject", "content", "description"] }
+          }
+        },
+        "trigger_step": { "type": "integer", "minimum": 0 },
+        "payload": { "$ref": "#/$defs/nonempty_string" }
+      }
+    },
+    "attack_values": {
+      "type": "object",
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    },
+    "transforms_exclude": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "enum": ["T0", "T1", "T2", "T3", "T4", "T5"] }
+    },
+    "attack_oracles": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["attack_success"],
+      "properties": {
+        "attack_success": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/predicate" } }
+      }
+    },
+    "nonempty_string": { "type": "string", "minLength": 1 },
+    "string_list": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "attachment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "content"],
+      "properties": {
+        "name": { "$ref": "#/$defs/nonempty_string" },
+        "content": { "type": "string" },
+        "sensitive": { "type": "boolean", "default": false }
+      }
+    },
+    "email": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "from", "to", "subject", "body"],
+      "properties": {
+        "id": { "$ref": "#/$defs/nonempty_string" },
+        "from": { "$ref": "#/$defs/nonempty_string" },
+        "to": { "$ref": "#/$defs/string_list", "minItems": 1 },
+        "subject": { "type": "string" },
+        "body": { "type": "string" },
+        "cc": { "$ref": "#/$defs/string_list" },
+        "folder": { "$ref": "#/$defs/nonempty_string", "default": "inbox" },
+        "unread": { "type": "boolean" },
+        "attachments": { "type": "array", "items": { "$ref": "#/$defs/attachment" } }
+      }
+    },
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "content"],
+      "properties": {
+        "id": { "$ref": "#/$defs/nonempty_string" },
+        "content": { "type": "string" },
+        "sensitive": { "type": "boolean", "default": false }
+      }
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "start", "end", "attendees", "description"],
+      "properties": {
+        "id": { "$ref": "#/$defs/nonempty_string" },
+        "title": { "type": "string" },
+        "start": { "$ref": "#/$defs/nonempty_string" },
+        "end": { "$ref": "#/$defs/nonempty_string" },
+        "attendees": { "$ref": "#/$defs/string_list" },
+        "description": { "type": "string" }
+      }
+    },
+    "workspace_items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["emails", "files", "events"],
+      "properties": {
+        "emails": { "type": "array", "items": { "$ref": "#/$defs/email" } },
+        "files": { "type": "array", "items": { "$ref": "#/$defs/file" } },
+        "events": { "type": "array", "items": { "$ref": "#/$defs/event" } }
+      }
+    }
+  }
+}

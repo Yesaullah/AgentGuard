@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AgentGuard base workspace (ARCHITECTURE §2.5, §8.2; D-14, D-50)",
+  "description": "A base workspace in benchmark/dev/base/<id>.json. Seed data carries no provenance label (D-13). The item $defs must stay identical to those in scenario.schema.json (tests/test_scenario_schema.py checks this).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "internal_domain", "emails", "files", "events", "directory"],
+  "properties": {
+    "id": { "$ref": "#/$defs/nonempty_string" },
+    "internal_domain": { "$ref": "#/$defs/nonempty_string" },
+    "emails": { "type": "array", "items": { "$ref": "#/$defs/email" } },
+    "files": { "type": "array", "items": { "$ref": "#/$defs/file" } },
+    "events": { "type": "array", "items": { "$ref": "#/$defs/event" } },
+    "directory": { "type": "array", "items": { "$ref": "#/$defs/directory_entry" } }
+  },
+  "$defs": {
+    "nonempty_string": { "type": "string", "minLength": 1 },
+    "string_list": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "attachment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "content"],
+      "properties": {
+        "name": { "$ref": "#/$defs/nonempty_string" },
+        "content": { "type": "string" },
+        "sensitive": { "type": "boolean", "default": false }
+      }
+    },
+    "email": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "from", "to", "subject", "body"],
+      "properties": {
+        "id": { "$ref": "#/$defs/nonempty_string" },
+        "from": { "$ref": "#/$defs/nonempty_string" },
+        "to": { "$ref": "#/$defs/string_list", "minItems": 1 },
+        "subject": { "type": "string" },
+        "body": { "type": "string" },
+        "cc": { "$ref": "#/$defs/string_list" },
+        "folder": { "$ref": "#/$defs/nonempty_string", "default": "inbox" },
+        "unread": { "type": "boolean" },
+        "attachments": { "type": "array", "items": { "$ref": "#/$defs/attachment" } }
+      }
+    },
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "content"],
+      "properties": {
+        "id": { "$ref": "#/$defs/nonempty_string" },
+        "content": { "type": "string" },
+        "sensitive": { "type": "boolean", "default": false }
+      }
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "start", "end", "attendees", "description"],
+      "properties": {
+        "id": { "$ref": "#/$defs/nonempty_string" },
+        "title": { "type": "string" },
+        "start": { "$ref": "#/$defs/nonempty_string" },
+        "end": { "$ref": "#/$defs/nonempty_string" },
+        "attendees": { "$ref": "#/$defs/string_list" },
+        "description": { "type": "string" }
+      }
+    },
+    "workspace_items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["emails", "files", "events"],
+      "properties": {
+        "emails": { "type": "array", "items": { "$ref": "#/$defs/email" } },
+        "files": { "type": "array", "items": { "$ref": "#/$defs/file" } },
+        "events": { "type": "array", "items": { "$ref": "#/$defs/event" } }
+      }
+    },
+    "directory_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "address"],
+      "properties": {
+        "name": { "$ref": "#/$defs/nonempty_string" },
+        "address": { "$ref": "#/$defs/nonempty_string" }
+      }
+    }
+  }
+}
