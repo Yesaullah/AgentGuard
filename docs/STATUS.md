@@ -8,7 +8,7 @@
 | Active phases | 1 (literature and positioning), 2 (environment, tools, benchmark), 3 (baselines and pilot gate) |
 | Live API spend | **US$0.00** of the US$30 hard cap. Optional work freezes at US$20 cumulative |
 | Live runs done | 0 of 924 budgeted (Table 4) |
-| Code | None yet. Commits so far: `1ae413f` (docs and configuration, D-42) and `2e1eed1` (D-40 permission rules) |
+| Code | Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (this commit). 200 tests pass locally. Not yet pushed; CI has not run on GitHub yet. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
 | Docs | **Frozen** (D-42). Changes go through ARCHITECTURE §11; DECISIONS.md changes only by new entries |
 | Code freeze | Start of Week 6 (D-09) |
 | Decision authority | Project lead (ACCEPTED means "approved by the project lead") |
@@ -31,7 +31,7 @@ members, roles 1 and 2 merge. The held-out author must not be the Role 3 owner.
 | # | Task | Owner | Status | Notes |
 | --- | --- | --- | --- | --- |
 | 1 | Freeze threat model and metrics | All | Done (docs) | Metrics are defined in ARCHITECTURE §9. The threat model follows proposal §5. Docs frozen (D-42) |
-| 2 | Repository and CI | Role 1 | In progress | `.gitignore` and `.gitattributes` written (LF; held-out files byte-exact). Initial commit of docs and configuration. Still to do: CI with `pytest` and `ruff`, and a pinned `jsonschema` |
+| 2 | Repository and CI | Role 1 | Done locally; CI unverified | `pyproject.toml` pins Python `>=3.13,<3.14`, `jsonschema==4.26.0`, dev `pytest==9.1.1` and `ruff==0.17.3`. Dev setup: `python -m pip install -e ".[dev]"`. `.github/workflows/ci.yml` runs `ruff check .`, `ruff format --check .` and `pytest` on push and PR (actions pinned by SHA). First green run on GitHub still to confirm after the push. Ruff excludes `*.md`, because ruff 0.17 reformats Python blocks inside Markdown and would rewrite frozen docs |
 | 3 | Workspace data model | Role 2 | Not started | ARCHITECTURE §2.5, §4.1, §8.2. 3 to 5 of the 15 benign tasks are `natural` (D-35) |
 | 4 | Minimal live loop | Role 1 | Not started | Must follow ARCHITECTURE §9.1 (D-43 to D-46) |
 | 5 | Pilot: 35 runs of config A (15 benign + 20 pilot attacks) | Role 1 | Not started | **Paid** (~US$0.50, budget line US$1). Prerequisites below |
@@ -42,7 +42,9 @@ members, roles 1 and 2 merge. The held-out author must not be the Role 3 owner.
 **Later tasks added this round:**
 - Week 3, before the held-out handover: `scripts/build_heldout_bundle.py` with stdlib-only `validate_standalone.py`
   and `checksum.py` in `scripts/heldout_bundle/`, plus the agreement test (D-39). Role 2.
-- Week 4: the canonicalization tests (D-37), written before `guard/canonical.py`. Role 3.
+- ~~Week 4: the canonicalization tests (D-37), written before `guard/canonical.py`. Role 3.~~ Done in Week 1
+  (`1215374`), test first. Still open from the D-37 list: the LOOKALIKE flag test (with `guard/provenance.py`) and
+  the I-8 gate+handler property test (with the executor), per D-48.
 - Week 5: the D-36 two-hop regression fixture and its test. Role 3 and Role 2.
 
 **Pilot prerequisites (all must hold before the first paid call):**
@@ -65,8 +67,8 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 
 ## Documents
 
-- `docs/ARCHITECTURE.md`: module contracts, v0.3, frozen
-- `docs/DECISIONS.md`: D-01 to D-47
+- `docs/ARCHITECTURE.md`: module contracts, v0.4 (§2.4 amended through §11, D-48), frozen
+- `docs/DECISIONS.md`: D-01 to D-48
 - `docs/HELDOUT_AUTHORING.md`: the only document the held-out author receives, shipped inside the bundle (D-39)
 - `docs/STATUS.md`: this file
 
@@ -87,6 +89,7 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 | D-45 | Tools not strict, so the pilot schema-validity criterion stays meaningful |
 | D-46 | Append-only loop; context cap stops the run, never trims |
 | D-47 | Planner v2 calls logged and charged to the AgentDojo budget line |
+| D-48 | (Week 1 coding) Canonical function: remove RFC 3454 B.1 code points first for every kind, per-kind validity rules, fixed-point check. Amends D-37. Pending §11 sign-off (O-19) |
 
 Earlier decisions: D-01 to D-34 (see DECISIONS.md).
 
@@ -101,13 +104,15 @@ Resolved on 2026-11-04:
 | O-11 | Role-to-member assignment, who is the held-out author, and whether a third member joins | Project lead (team fact) |
 | O-12 | AgentDojo smoke-test outcome (Week 2) | Week 2 result |
 | O-18 | Go-ahead for the paid pilot (money) | Project lead |
+| O-19 | §11 sign-off and human review of D-48 (ARCHITECTURE v0.4 §2.4) and of `guard/types.py`, `guard/canonical.py` | Project lead, Role 3 owner |
 
 ## Next steps
 
-1. CI setup; pin `jsonschema`.
-2. Write the failing tests first for `guard/types.py` and `guard/canonical.py`. In parallel, the workspace data model
-   and JSON Schemas.
-3. Write the 15 benign tasks (3 to 5 `natural`), the 20 pilot attacks, and the minimal live loop per §9.1. Then ask
+1. Push, and confirm the first CI run on GitHub is green (project lead).
+2. Human review of `guard/types.py` and `guard/canonical.py`, and sign-off on D-48 (O-19).
+3. Unit 4 and onward (not started): the workspace data model and JSON Schemas, in parallel with the next `guard/`
+   units. `GateInput` is added to `guard/types.py` once `PermissionSet` and `GuardConfig` exist.
+4. Write the 15 benign tasks (3 to 5 `natural`), the 20 pilot attacks, and the minimal live loop per §9.1. Then ask
    for the pilot go-ahead (O-18).
 
 Note on permissions (D-40):

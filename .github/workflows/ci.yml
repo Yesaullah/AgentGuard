@@ -1,0 +1,43 @@
+# Lint and test on every push and pull request. Free: no API keys, no live runs.
+# Actions are pinned to full commit SHAs (tag in the comment). The Python version comes from
+# requires-python in pyproject.toml, which pins the minor version (Unicode tables, D-48).
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: pyproject.toml
+
+      - name: Install pinned dependencies
+        run: python -m pip install -e ".[dev]"
+
+      - name: Show versions
+        run: |
+          python --version
+          python -c "import unicodedata; print('unicode', unicodedata.unidata_version)"
+          ruff --version
+          pytest --version
+
+      - name: ruff check
+        run: ruff check .
+
+      - name: ruff format --check
+        run: ruff format --check .
+
+      - name: pytest
+        run: pytest
