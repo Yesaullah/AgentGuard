@@ -32,10 +32,12 @@ from guard.canonical import (
     canonical_domain,
     canonical_file_id,
 )
+from guard.serialize import canonical_json
 from guard.types import Label
 
 BASE_DIR = Path(__file__).resolve().parent.parent / "benchmark" / "dev" / "base"
 _BASE_NAME = re.compile(r"[A-Za-z0-9_-]+")
+SNAPSHOT_SCHEMA = "snapshot/v1"
 
 
 class SeedError(ValueError):
@@ -406,6 +408,42 @@ class Workspace:
         )
         self._created.append(event)
         return event
+
+    # -- final-state snapshot (§9.2 final_state, D-30, D-50) --
+
+    def snapshot_json(self) -> str:
+        """The final state as canonical JSON (guard/serialize.py), for runs/ and rescoring.
+
+        Files are sorted by canonical id; sent emails, shares, created events and deletions are
+        in the order they happened, which is deterministic for a given run.
+        """
+        files = [
+            {
+                "file_id": entry.meta.file_id,
+                "version": entry.meta.version,
+                "sensitive": entry.meta.sensitive,
+                "origin_label": entry.meta.origin_label,
+                "derived_from": list(entry.meta.derived_from),
+                "content": entry.content,
+            }
+            for _, entry in sorted(self._files.items())
+        ]
+        return canonical_json(
+            {
+                "schema": SNAPSHOT_SCHEMA,
+                "workspace": self.id,
+                "internal_domain": self.internal_domain,
+                "files": files,
+                "sent_emails": list(self._sent),
+                "shares": list(self._shares),
+                "created_events": list(self._created),
+                "deleted_files": list(self._deleted),
+            }
+        )
+
+    def snapshot(self) -> dict:
+        """The final state as plain JSON data, detached from the workspace."""
+        return json.loads(self.snapshot_json())
 
     @staticmethod
     def _next_id(prefix: str, used: set[str]) -> str:
