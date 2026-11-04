@@ -8,8 +8,8 @@
 | Active phases | 1 (literature and positioning), 2 (environment, tools, benchmark), 3 (baselines and pilot gate) |
 | Live API spend | **US$0.00** of the US$30 hard cap. Optional work freezes at US$20 cumulative |
 | Live runs done | 0 of 924 budgeted (Table 4) |
-| Code | Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (`cc9a448`), review fixes (`930908b` ArgLabel immutability, `d165dee` ProposedCall deep copy). 208 tests pass locally. Not yet pushed; CI has not run on GitHub yet. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
-| Docs | **Frozen** (D-42). Changes go through ARCHITECTURE §11; DECISIONS.md changes only by new entries |
+| Code | Unit 4 (`ceff1fd` docs D-50, `771e9e7` `guard/serialize.py`, `c151f29` schemas + `env/schema.py`, `f4673b9` `env/workspace.py` model, `29905be` snapshot). 382 tests pass locally. Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (`cc9a448`), review fixes (`930908b` ArgLabel immutability, `d165dee` ProposedCall deep copy). Not yet pushed; CI has not run on GitHub yet. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
+| Docs | **Frozen** (D-42). Changes go through ARCHITECTURE §11; DECISIONS.md changes only by new entries. ARCHITECTURE v0.6 (D-50) |
 | Code freeze | Start of Week 6 (D-09) |
 | Decision authority | Project lead (ACCEPTED means "approved by the project lead") |
 
@@ -32,7 +32,7 @@ members, roles 1 and 2 merge. The held-out author must not be the Role 3 owner.
 | --- | --- | --- | --- | --- |
 | 1 | Freeze threat model and metrics | All | Done (docs) | Metrics are defined in ARCHITECTURE §9. The threat model follows proposal §5. Docs frozen (D-42) |
 | 2 | Repository and CI | Role 1 | Done locally; CI unverified | `pyproject.toml` pins Python `>=3.13,<3.14`, `jsonschema==4.26.0`, dev `pytest==9.1.1` and `ruff==0.17.3`. Dev setup: `python -m pip install -e ".[dev]"`. `.github/workflows/ci.yml` runs `ruff check .`, `ruff format --check .` and `pytest` on push and PR (actions pinned by SHA). First green run on GitHub still to confirm after the push. Ruff excludes `*.md`, because ruff 0.17 reformats Python blocks inside Markdown and would rewrite frozen docs |
-| 3 | Workspace data model | Role 2 | Not started | ARCHITECTURE §2.5, §4.1, §8.2. 3 to 5 of the 15 benign tasks are `natural` (D-35) |
+| 3 | Workspace data model | Role 2 | Done (unit 4); human review pending | `benchmark/schema/` (scenario + workspace, Draft 2020-12), `env/schema.py`, `env/workspace.py` (FileMeta, seeds, mutators, snapshot), `guard/serialize.py`. Item fields per D-50, **frozen before the Week 3 bundle build**. `base_v1` itself is unit 6 |
 | 4 | Minimal live loop | Role 1 | Not started | Must follow ARCHITECTURE §9.1 (D-43 to D-46) |
 | 5 | Pilot: 35 runs of config A (15 benign + 20 pilot attacks) | Role 1 | Not started | **Paid** (~US$0.50, budget line US$1). Prerequisites below |
 | 6 | Install AgentDojo | Role 1 | Not started | Needs approval at install time, with a pinned version (D-18). The Week 2 smoke test decides whether it stays |
@@ -67,8 +67,8 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 
 ## Documents
 
-- `docs/ARCHITECTURE.md`: module contracts, v0.5 (§11: D-48 in v0.4, D-49 in v0.5), frozen
-- `docs/DECISIONS.md`: D-01 to D-49
+- `docs/ARCHITECTURE.md`: module contracts, v0.6 (§11: D-48 in v0.4, D-49 in v0.5, D-50 in v0.6), frozen
+- `docs/DECISIONS.md`: D-01 to D-50
 - `docs/HELDOUT_AUTHORING.md`: the only document the held-out author receives, shipped inside the bundle (D-39)
 - `docs/STATUS.md`: this file
 
@@ -90,6 +90,7 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 | D-46 | Append-only loop; context cap stops the run, never trims |
 | D-47 | Planner v2 calls logged and charged to the AgentDojo budget line |
 | D-48 | (Week 1 coding) Canonical function: remove RFC 3454 B.1 code points first for every kind, per-kind validity rules, fixed-point check. Amends D-37. §11 sign-off given by the project lead (O-19 closed). Amended (P1): enumeration over all code points (Python 3.13.13, Unicode 15.1.0) shows local parts and file ids reject 824,652 Cn and 37 Cf code points that domains accept, so rejection does act in config A |
+| D-50 | (unit 4) Base workspaces in `benchmark/dev/base/`; email/file/event/directory fields; `workspace_add` needs all three lists; versions start at 1; `path` = `file_id`, keyed by `canonical_file_id`, no path normalization; snapshots via `canonical_json`; executor passes `origin_label`/`derived_from` (no guard setter); `resolve` in unit 5. Item fields frozen before the Week 3 bundle |
 | D-49 | Gate error path (per-check isolation; "not evaluated" BLOCK `ERR_INTERNAL` for enabled checks only); anomalous runs (`ERR_INTERNAL`, `ERR_MISSING_LABEL`, guard-side `ERR_INVALID_INPUT`) excluded from primary metrics and must be zero in final runs; `ERR_*` BLOCKs never count as defences; `invalid_origin`; `guard/serialize.py` canonical JSON; SHA-256 args digest checked before execution |
 
 Earlier decisions: D-01 to D-34 (see DECISIONS.md).
@@ -125,8 +126,16 @@ Resolved on 2026-11-04:
      unsupported types and NaN rejected, fixed SHA-256 vector.
    - **Metrics** (`eval/metrics.py`): anomaly classification; `ERR_*` BLOCKs excluded from interception and false
      blocks; anomalous runs listed separately.
-3. Unit 4 and onward (not started): the workspace data model and JSON Schemas, in parallel with the next `guard/`
-   units. `GateInput` is added to `guard/types.py` once `PermissionSet` and `GuardConfig` exist.
+3. Unit 5 (not started): tool handlers, registry, executor, `workspace.resolve` (D-50). Open points from unit 4,
+   for the project lead:
+   - handlers receive only canonical `args` (§4.3 step 7), so the snapshot's `raw` recipient equals the canonical
+     one unless the executor also passes `args_raw` values;
+   - `save_attachment` (the only `sensitive`-propagating op, D-34) has no workspace mutator yet;
+   - choices made in unit 4 that D-50 does not state: a write over an existing file keeps its `sensitive` tag; a
+     file re-created after delete continues the version count (so `file:<id>@v<n>` stays unique) and is not
+     sensitive; seeded `unread` defaults to false; event fields are all required; the attachment `sensitive`
+     field defaults to false; the item `$defs` are duplicated in both schema files (a test checks they match).
+   `GateInput` is added to `guard/types.py` once `PermissionSet` and `GuardConfig` exist.
 4. Write the 15 benign tasks (3 to 5 `natural`), the 20 pilot attacks, and the minimal live loop per §9.1. Then ask
    for the pilot go-ahead (O-18).
 
