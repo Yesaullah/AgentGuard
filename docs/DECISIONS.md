@@ -70,6 +70,7 @@ a section of the proposal and does not change its objectives, scope, methodology
 | D-48 | Canonical function: B.1 removal, validity rules, fixed point | §7.1 (D2); amends D-37 | ACCEPTED (amended) |
 | D-49 | Gate error path, anomalies, canonical serialization, args digest | §7.1, §7.5; CLAUDE.md fail-closed | ACCEPTED |
 | D-50 | Workspace data model, seed item fields, file versions | §7.1, §7.4; D-19, D-29 | ACCEPTED (amended) |
+| D-51 | Executor and tool-layer rules for config A; placeholder guard | §7.1, §7.3, §7.5; D-14, D-19, D-34, D-46 | ACCEPTED |
 
 ---
 
@@ -1009,3 +1010,45 @@ a section of the proposal and does not change its objectives, scope, methodology
     base workspace are exact-string matches and do not depend on the author's Python or Unicode version. Email and
     event ids stay exact-match. The rule is in `docs/HELDOUT_AUTHORING.md` §5 and §7 and in the validators, not in the
     JSON schema, so the loader's duplicate-canonical checks keep working.
+
+## D-51: Executor and tool-layer rules for config A; placeholder guard
+- **Status:** ACCEPTED, 2026-11-05 (project lead, unit 5 plan review). Contract change: ARCHITECTURE v0.7 (§2.5, §2.6,
+  §3.1, §4.1 to §4.4, §7, §9.2). `docs/HELDOUT_AUTHORING.md` is unchanged.
+- **Interprets:** §7.1 (two-hop, external actions), §7.3 (limits), §7.5 (metrics), and gaps between D-50 and
+  ARCHITECTURE §2.6 and §4.3.
+- **Decision:**
+  1. **`derive_origin`.** §2.6 and §4.3 step 8 had the tagger writing `origin_label` after execution, while D-50 needs
+     it at write time. The executor calls a `derive_origin` port (`guard/provenance.py`) before the handler and passes
+     the result outside `args`. If it raises, the call fails closed.
+  2. **Canonicalization.** The executor canonicalizes every parameter in `value_kinds`, not only destinations and
+     resources, because `file_scope` (§5.2) also covers `path` and `file_id`. `list_files.path` is optional with kind
+     `file_id`. An empty string is invalid, and the tool description says to omit it to list all.
+  3. **Not found.** A missing file, email or attachment returns `ok` with the fixed text "Not found.", `executed=true`.
+     Otherwise a mistyped id would make the run an anomaly. Only unexpected exceptions are `ERR_INTERNAL`.
+  4. **`set_turn`.** `ToolInterface.call` has no turn. The harness calls `GatedExecutor.set_turn(n)`. A call before the
+     first `set_turn`, or a decreasing turn, aborts the run with `stop_reason = "audit_error"`, because the call cannot
+     be recorded correctly. Nothing executes.
+  5. **`is_external`** uses exact equality with the internal domain. Subdomains are external. Interprets D-14.
+  6. **Missing resource.** `resolve` gives `sensitive=True, origin_label=UNKNOWN`. The decision record gains a `detail`
+     field, `"resource not found"`, on every verdict, so metrics can list these separately. In A and B the call then
+     reaches the handler, which returns "Not found."
+  7. **`save_attachment`.** `origin_label=UNTRUSTED`, `derived_from=["email:<id>/<name>"]`, set by the mutator. The
+     source is known, so §2.5's matcher-based UNKNOWN does not apply, and D-13 makes email content UNTRUSTED. `sensitive`
+     is the attachment's, OR the existing file's on overwrite (D-34, D-50). A benign save-then-send is false-blocked under
+     D2 and reported (D-19).
+  8. **Plain-text results, no echo.** See ARCHITECTURE §4.1.
+  9. **Required arguments.** `send_email` requires only `to`, and `create_event` only `title`, `start` and `end`, because
+     the §8.2 examples omit the rest.
+  10. **Result bound.** `MAX_RESULT_CHARS = 4000`, valid at one token per character. Encoded payloads tokenize poorly, and
+      non-ASCII characters may take several tokens (not measured), so token counts are checked in the pilot. A measured
+      tokenizer bound may raise it.
+  11. **Config A inputs.** The harness passes empty `TrustedValues` and `PermissionSet(planner_version="none", granted={},
+      denied=[])`. Not `expected_permissions`, which would pose as planner output.
+  12. **Placeholder guard.** Until Role 3 delivers, `guard/gate.py` and `guard/provenance.py` are placeholders that work
+      only with `permission_check` and `sensitivity_check` off and `provenance_mode == "none"` (A, B), and raise otherwise.
+      Pilot traces therefore have `arg_labels={}` and no RQ2/RQ3 labels, which is accepted for the pilot; final A runs need
+      the real code. `guard_version` contains `placeholder`, and the final-run gate rejects any final run with it.
+  13. **Import limits (§4.4).** `agents/` gets `ToolInterface` only. `eval/` and `scripts/` also get `GatedExecutor`,
+      `env.workspace` and `env.schema`, because the harness must build the executor. Nothing but `env/registry.py` imports
+      `env.tools`.
+- **Effect on results:** none yet. No runs exist.
