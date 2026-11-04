@@ -287,3 +287,27 @@ def test_tagged_result_source_id_must_name_the_call():
 def test_tagged_result_rejects_non_label():
     with pytest.raises(TypeError):
         TaggedResult("c4", "read_email", "body", "untrusted", "call:c4", False)
+
+
+@pytest.mark.parametrize(
+    ("source_ids", "flags"),
+    [
+        (["call:c3"], frozenset()),  # list: mutable, and the record must stay immutable
+        (("call:c3",), {"LOOKALIKE"}),  # set: mutable
+        (("call:c3",), ["LOOKALIKE"]),
+        ("call:c3", frozenset()),  # a bare string would iterate as characters
+    ],
+)
+def test_arg_label_collections_are_immutable(source_ids, flags):
+    with pytest.raises(TypeError):
+        ArgLabel(
+            param="to",
+            index=0,
+            raw="x@evil.test",
+            canonical="x@evil.test",
+            label=Label.UNTRUSTED,
+            source_ids=source_ids,
+            matched_form="raw",
+            flags=flags,
+            advisory=False,
+        )

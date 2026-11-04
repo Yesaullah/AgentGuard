@@ -138,6 +138,12 @@ class ArgLabel:
 
     def __post_init__(self) -> None:
         _require_label(self.label, "label")
+        # Immutable collections keep the frozen record frozen. Serializers write source_ids
+        # in order (producer order is deterministic) and flags SORTED (set order is not).
+        if not isinstance(self.source_ids, tuple):
+            raise TypeError("source_ids must be a tuple")
+        if not isinstance(self.flags, frozenset):
+            raise TypeError("flags must be a frozenset")
 
 
 @dataclass(frozen=True, slots=True)
