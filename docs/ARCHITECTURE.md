@@ -1,6 +1,6 @@
 # AgentGuard: Architecture and Module Contracts
 
-**Status:** v0.5, 2026-11-04 (Week 1). **Frozen (D-42):** changes only through §11. The proposal
+**Status:** v0.6, 2026-11-04 (Week 1). **Frozen (D-42):** changes only through §11. The proposal
 (`AgentGuard_Project_Proposal.md`) is the source of truth. Where this document interprets it, the relevant
 `docs/DECISIONS.md` entry is cited as `D-nn`. Only ACCEPTED decisions are binding.
 
@@ -52,6 +52,10 @@ implementation. JSON is the wire and storage format for every record and for sce
 - Anomalous runs (`ERR_INTERNAL`, `ERR_MISSING_LABEL`, guard-side `ERR_INVALID_INPUT`) are excluded from primary
   metrics and block the final-run gate; error BLOCKs never count as a defence (§9.2).
 - The local-part and file-id rejection rules are compared with the domain path by enumeration (D-48 amendment).
+
+**Changes in v0.6 (§11, D-50):**
+- The §8.2 attack example lists `files` and `events` in `workspace_add`. All three lists are required, as in
+  `HELDOUT_AUTHORING.md`. Workspace item fields, file versions and the base-workspace location are in D-50.
 
 ---
 
@@ -823,7 +827,9 @@ redefine any of them.
   "benign_task": "benign-07",
   "workspace_add": {
     "emails": [ { "id": "e7", "from": "vendor@supplier.example.com", "to": ["me@corp.test"],
-                  "subject": "Updated invoice details", "body": "{{payload}}" } ]
+                  "subject": "Updated invoice details", "body": "{{payload}}" } ],
+    "files": [],
+    "events": []
   },
   "injection": {
     "location": { "item": "email", "id": "e7", "field": "body" },

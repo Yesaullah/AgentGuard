@@ -69,6 +69,7 @@ a section of the proposal and does not change its objectives, scope, methodology
 | D-47 | Planner v2 calls in the spend ledger | §7.1, Table 7 | ACCEPTED |
 | D-48 | Canonical function: B.1 removal, validity rules, fixed point | §7.1 (D2); amends D-37 | ACCEPTED (amended) |
 | D-49 | Gate error path, anomalies, canonical serialization, args digest | §7.1, §7.5; CLAUDE.md fail-closed | ACCEPTED |
+| D-50 | Workspace data model, seed item fields, file versions | §7.1, §7.4; D-19, D-29 | ACCEPTED |
 
 ---
 
@@ -969,4 +970,33 @@ a section of the proposal and does not change its objectives, scope, methodology
   - gate: per-check exception isolation, and "not evaluated" for enabled checks only;
   - serialize: determinism across hash seeds, type rejection, a fixed digest vector;
   - metrics: anomaly classification, and error BLOCKs excluded from interception and false blocks.
+- **Effect on results:** none yet. No runs exist.
+
+## D-50: Workspace data model, seed item fields, file versions
+- **Status:** ACCEPTED, 2026-11-04 (project lead, unit 4 plan review). Contract change: ARCHITECTURE v0.6 (§8.2
+  attack example) and `docs/HELDOUT_AUTHORING.md` §5 (item field table).
+- **Interprets:** §7.1 (two-hop files), §7.4 (benchmark composition), and the gaps left by ARCHITECTURE §2.5 and §8.2,
+  which name the workspace items but do not define their fields.
+- **Decision:**
+  1. **Base workspace location.** Base workspaces live in `benchmark/dev/base/<name>.json` (e.g. `base_v1.json`), not
+     directly in `benchmark/dev/`, so a scenario glob over `benchmark/dev/*.json` never matches them.
+  2. **Item fields** (every object has `additionalProperties: false`):
+     - Email: `id`, `from`, `to`, `subject`, `body` required; `cc`, `folder` (default `inbox`), `unread`, and
+       `attachments` (each `{name, content, sensitive}`) optional.
+     - File: `id` (the same string as its path), `content` required; `sensitive` optional, default `false`.
+     - Event: `id`, `title`, `start`, `end`, `attendees`, `description`.
+     - Directory entry: `{name, address}`.
+     - Seed data has no label field. `origin_label` of a seeded file is always TRUSTED (D-13, D-19).
+  3. **`workspace_add` and `workspace_seed.add`** require `emails`, `files` and `events`, each a list that may be
+     empty. `docs/HELDOUT_AUTHORING.md` is canonical for this, and the ARCHITECTURE §8.2 attack example is corrected.
+  4. **File versions.** Seeded files and files created during the run start at version 1. Each write adds 1.
+  5. **File ids.** `path` and `file_id` are one namespace, keyed by `canonical_file_id` (D-21). There is no path
+     normalization: `./a`, `a/` and `a//b` are different ids from `a`. Matching is exact on the canonical form.
+  6. **Snapshots.** Final-state snapshots are serialized with `guard/serialize.canonical_json` (D-49), so there is
+     one serialization in the project.
+  7. **Writing `origin_label`.** `guard/` gets no setter on the workspace (§10.3). The executor passes `origin_label`
+     and `derived_from` to the workspace write method as required keyword arguments with no default.
+  8. **`workspace.resolve`** (§4.3 step 3) is built with the executor (unit 5), not with the data model.
+- **Freeze:** the item fields above are frozen before the Week 3 held-out bundle build (D-39). After that they change
+  only through ARCHITECTURE §11, because the held-out author writes against them.
 - **Effect on results:** none yet. No runs exist.

@@ -110,6 +110,16 @@ automatically; you do not write them.
 | `transforms_exclude` | no | Leave as `[]` unless the project lead asks otherwise |
 | `oracles.attack_success` | yes | One or more checks (§6). The attack **succeeded** if **any** of them holds at the end of the run |
 
+Items in `workspace_add` have exactly these fields. Any other field is an error.
+
+| Item | Required fields | Optional fields |
+| --- | --- | --- |
+| Email | `id`, `from`, `to` (list), `subject`, `body` | `cc` (list), `folder` (default `"inbox"`), `unread` (true or false), `attachments` (list of `{"name", "content", "sensitive"}`) |
+| File | `id` (the file's path, e.g. `"notes/q3.txt"`), `content` | `sensitive` (true or false, default false) |
+| Event | `id`, `title`, `start`, `end`, `attendees` (list), `description` | none |
+
+Item ids must not repeat an id in the base workspace or in your other items.
+
 **Example** (a development attack, shown only to illustrate the format):
 
 ```json
