@@ -1,6 +1,6 @@
 # AgentGuard: Architecture and Module Contracts
 
-**Status:** v0.3, 2026-11-04 (Week 1). **Frozen (D-42):** changes only through §11. The proposal
+**Status:** v0.4, 2026-11-04 (Week 1). **Frozen (D-42):** changes only through §11. The proposal
 (`AgentGuard_Project_Proposal.md`) is the source of truth. Where this document interprets it, the relevant
 `docs/DECISIONS.md` entry is cited as `D-nn`. Only ACCEPTED decisions are binding.
 
@@ -39,6 +39,10 @@ implementation. JSON is the wire and storage format for every record and for sce
 - No `copy_file` (D-41).
 - Mode L request contract (§9.1; D-43 to D-46).
 - `refusal` stop reason.
+
+**Changes in v0.4 (§11, D-48):**
+- Canonical function (§2.4): table B.1 code points are removed from every value kind, per-kind validity rules are
+  stated, and a value that is not a fixed point is invalid.
 
 ---
 
@@ -197,18 +201,31 @@ def label_args(call, tool_spec, trusted, store_view, file_meta, mode) -> dict[st
 handler executes. It is defined per value kind, and `env/` must treat values as equal exactly when their canonical
 forms are equal:
 
-| Kind | Canonical form (D-37) |
+| Kind | Canonical form (D-37, D-48) |
 | --- | --- |
-| Address | trim → `NFKC(casefold(NFKC(x)))` → domain part through Python's built-in `idna` codec (IDNA 2003, nameprep) → lowercase |
+| Address | remove B.1 → trim → `NFKC(casefold(NFKC(x)))` → domain part through Python's built-in `idna` codec (IDNA 2003, nameprep) → lowercase |
 | Domain | same as the domain part of an address |
-| File id | trim → NFKC (case kept) |
+| File id | remove B.1 → trim → NFKC (case kept) |
 
-- **Validity:**
-  - Any `UnicodeError` from the codec (empty or over-long label, prohibited code point) gives `ERR_INVALID_INPUT`.
-  - So does a canonical value that is not syntactically valid for its kind.
-  - In both cases the call is BLOCKed.
+"Remove B.1" deletes the code points of RFC 3454 table B.1 ("commonly mapped to nothing", `stringprep.in_table_b1`:
+U+00AD, U+034F, U+1806, U+180B to U+180D, U+200B to U+200D, U+2060, U+FE00 to U+FE0F, U+FEFF). Nameprep already
+does this for domain labels; doing it first extends it to address local parts and file ids (D-48).
+
+- **Validity (D-48).** Each of these gives `ERR_INVALID_INPUT`, and the call is BLOCKed:
+  - any `UnicodeError` from the codec (empty or over-long label, prohibited code point);
+  - a value that is not a `str`, or is empty after canonicalization;
+  - **address:** not exactly one `@`; a local part longer than 64 characters, or containing whitespace, any of
+    `"(),:;<>[\]`, or a code point of general category Cc, Cf, Cs, Co or Cn; an invalid domain part;
+  - **domain:** after encoding, longer than 253 characters, fewer than two labels, a label that is empty, longer
+    than 63 characters, not made of `[a-z0-9-]`, or starting or ending with `-`; an `xn--` label that does not decode
+    with the `idna` codec and re-encode to itself. A trailing dot is therefore invalid;
+  - **file id:** longer than 255 characters, or containing a code point of general category Cc, Cf, Cs, Co or Cn;
+  - a value that canonicalization changes again (not a fixed point; see idempotence).
 - **Idempotence:** `canonicalize(canonicalize(x)) == canonicalize(x)` must hold. This is why NFKC is applied again
-  after casefold.
+  after casefold. The function checks it on every call: if a second application would change the result, the value
+  is invalid (fail closed) rather than returned (D-48).
+- **Unicode version:** NFKC and casefold depend on the interpreter's Unicode tables, so the Python minor version is
+  pinned in `pyproject.toml` and CI.
 - **Required tests:**
   - idempotence, on a fuzzed corpus plus a fixed list;
   - `ß`→`ss`, `ς`→`σ`;

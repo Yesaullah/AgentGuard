@@ -67,6 +67,7 @@ a section of the proposal and does not change its objectives, scope, methodology
 | D-45 | No strict tool use | §7.5 (pilot gate) | ACCEPTED |
 | D-46 | Append-only agent loop; enforcing the caps | §7.3 | ACCEPTED |
 | D-47 | Planner v2 calls in the spend ledger | §7.1, Table 7 | ACCEPTED |
+| D-48 | Canonical function: B.1 removal, validity rules, fixed point | §7.1 (D2); amends D-37 | ACCEPTED (pending review) |
 
 ---
 
@@ -612,6 +613,8 @@ a section of the proposal and does not change its objectives, scope, methodology
   - Case-insensitive local parts deviate from RFC 5321.
   - Neither matters for a closed simulation. Both are stated in the report.
 - **Dependency:** none. The `idna` package is not added.
+- **Amended 2026-11-04 (later):** Removal of table B.1 code points before trimming, the per-kind validity rules and
+  the fixed-point check are in D-48.
 
 ## D-38: Held-out storage location
 - **Status:** ACCEPTED, 2026-11-04. Resolves STATUS O-16. Amends D-27.
@@ -854,3 +857,37 @@ a section of the proposal and does not change its objectives, scope, methodology
   - It counts against the AgentDojo budget line.
   - It uses the D-43 parameters except `max_tokens`, which is sized for a permission-set output. Role 1 fixes that
     value before the AgentDojo block.
+
+## D-48: Canonical function: B.1 removal, validity rules, fixed point
+- **Status:** ACCEPTED, 2026-11-04, under the project lead's standing instruction for the Week 1 coding session ("if
+  a contract turns out wrong while coding, change the doc first per §11, record it, then continue"). Pending the
+  §11 sign-off and human review of `guard/`. Amends D-37. Contract change: ARCHITECTURE v0.4, §2.4.
+- **Interprets:** §7.1 (D2 "normalizes Unicode"), and the D-37 required tests.
+- **Problem found while coding** (checked against Python 3.13, Unicode 15.1):
+  1. D-37 requires a test that U+200B, U+200C, U+200D and U+00AD are removed. The D-37 function removes them only
+     from domain labels, because only nameprep maps them to nothing. In an address local part they survive:
+     `da\u200bna@corp.test` canonicalizes to `da\u200bna@corp.test`. The required test cannot pass for addresses or
+     file ids as the function was written.
+  2. "Not syntactically valid for its kind" was never defined. Python's `idna` codec skips nameprep for all-ASCII
+     labels, so `a@\x00.test` and `a@x_y.test` pass the codec unchanged.
+  3. NFKC can create leading whitespace after the trim (U+00A8 becomes U+0020 U+0308). For a file id,
+     `canonicalize("\u00a8x")` is then `" \u0308x"`, and a second application trims it to `"\u0308x"`. The function
+     is not idempotent on such input, which is the D-37 risk.
+- **Decision:**
+  1. Every value kind first removes the code points of RFC 3454 table B.1 (`stringprep.in_table_b1`), then trims,
+     then continues as in D-37. For domains this repeats what nameprep already does, so domain results are not
+     meant to change. For local parts and file ids it makes the D-37 removal test hold.
+  2. The per-kind validity rules are those in ARCHITECTURE §2.4 (v0.4). They are deliberately permissive for
+     local parts and file ids (non-ASCII letters are allowed). The aim is that canonicalization, which runs in
+     every configuration including A, rejects only malformed or invisible-character values and does not act as a
+     hidden defence in the baseline.
+  3. The function checks its own fixed point: if canonicalizing the result again would change it, the value is
+     `ERR_INVALID_INPUT`. This turns any remaining non-idempotence into a BLOCK instead of a gate/handler
+     disagreement (I-8).
+- **Why removal and not rejection:** rejecting invisible characters in local parts would block such calls in
+  configuration A, which would understate baseline attack success. Removal is safe by the D-37 argument: the value
+  is executed as the address it canonicalizes to.
+- **Test placement:** the LOOKALIKE half of the D-37 homoglyph test belongs to `guard/provenance.py`, which owns
+  lookalike detection (§2.4). `tests/test_canonical.py` checks that the homoglyphs stay distinct; the flag test is
+  written with the provenance module. The I-8 property test is written with the executor.
+- **Effect on results:** none yet. No runs exist.
