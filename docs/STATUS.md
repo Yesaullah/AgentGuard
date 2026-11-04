@@ -8,7 +8,7 @@
 | Active phases | 1 (literature and positioning), 2 (environment, tools, benchmark), 3 (baselines and pilot gate) |
 | Live API spend | **US$0.00** of the US$30 hard cap. Optional work freezes at US$20 cumulative |
 | Live runs done | 0 of 924 budgeted (Table 4) |
-| Code | Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (this commit). 200 tests pass locally. Not yet pushed; CI has not run on GitHub yet. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
+| Code | Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (`cc9a448`), review fixes (`930908b` ArgLabel immutability, `d165dee` ProposedCall deep copy). 208 tests pass locally. Not yet pushed; CI has not run on GitHub yet. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
 | Docs | **Frozen** (D-42). Changes go through ARCHITECTURE §11; DECISIONS.md changes only by new entries |
 | Code freeze | Start of Week 6 (D-09) |
 | Decision authority | Project lead (ACCEPTED means "approved by the project lead") |
@@ -67,8 +67,8 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 
 ## Documents
 
-- `docs/ARCHITECTURE.md`: module contracts, v0.4 (§2.4 amended through §11, D-48), frozen
-- `docs/DECISIONS.md`: D-01 to D-48
+- `docs/ARCHITECTURE.md`: module contracts, v0.5 (§11: D-48 in v0.4, D-49 in v0.5), frozen
+- `docs/DECISIONS.md`: D-01 to D-49
 - `docs/HELDOUT_AUTHORING.md`: the only document the held-out author receives, shipped inside the bundle (D-39)
 - `docs/STATUS.md`: this file
 
@@ -89,7 +89,8 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 | D-45 | Tools not strict, so the pilot schema-validity criterion stays meaningful |
 | D-46 | Append-only loop; context cap stops the run, never trims |
 | D-47 | Planner v2 calls logged and charged to the AgentDojo budget line |
-| D-48 | (Week 1 coding) Canonical function: remove RFC 3454 B.1 code points first for every kind, per-kind validity rules, fixed-point check. Amends D-37. §11 sign-off given by the project lead (O-19 closed) |
+| D-48 | (Week 1 coding) Canonical function: remove RFC 3454 B.1 code points first for every kind, per-kind validity rules, fixed-point check. Amends D-37. §11 sign-off given by the project lead (O-19 closed). Amended (P1): enumeration over all code points (Python 3.13.13, Unicode 15.1.0) shows local parts and file ids reject 824,652 Cn and 37 Cf code points that domains accept, so rejection does act in config A |
+| D-49 | Gate error path (per-check isolation; "not evaluated" BLOCK `ERR_INTERNAL` for enabled checks only); anomalous runs (`ERR_INTERNAL`, `ERR_MISSING_LABEL`, guard-side `ERR_INVALID_INPUT`) excluded from primary metrics and must be zero in final runs; `ERR_*` BLOCKs never count as defences; `invalid_origin`; `guard/serialize.py` canonical JSON; SHA-256 args digest checked before execution |
 
 Earlier decisions: D-01 to D-34 (see DECISIONS.md).
 
@@ -109,11 +110,21 @@ Resolved on 2026-11-04:
 ## Next steps
 
 1. Push, and confirm the first CI run on GitHub is green (project lead).
-2. Decide the review proposals P1 to P3 (2026-11-04 review of units 1-3): D-48 wording on map vs prohibit,
-   the gate's error-path CheckResults, the §2.3 sketch types and audit serialization.
-   Executor test list (from the same review), in addition to the I-8 property test:
-   - a fault-injection test that mutates `call.args` after labelling: the digest check stops execution;
-   - a test that the handler receives a copy, so handler-side mutation cannot reach the audit record.
+2. Test lists from D-49 (write first, with each module):
+   - **Executor** (`env/registry.py`), in addition to the I-8 property test:
+     - fault injection that mutates `call.args` after labelling: the digest check stops execution, the handler is
+       never called, the result record has `executed=false` and the digest error, and the run stops with `audit_error`;
+     - the handler receives a copy: a handler that mutates its arguments changes neither `call.args` nor the audit
+       record;
+     - `invalid_origin` is `schema` / `canonical` for agent-side errors and `guard_input` for a malformed spec,
+       permission set or config.
+   - **Gate** (`guard/gate.py`): an exception in one check gives that check BLOCK `ERR_INTERNAL` while the others
+     are evaluated; an exception outside the checks gives "not evaluated" BLOCK `ERR_INTERNAL` for enabled checks
+     only, with disabled checks `enabled=false, ALLOW`; the gate never raises.
+   - **Serialize** (`guard/serialize.py`): deterministic across hash seeds, tuples in order, frozensets sorted,
+     unsupported types and NaN rejected, fixed SHA-256 vector.
+   - **Metrics** (`eval/metrics.py`): anomaly classification; `ERR_*` BLOCKs excluded from interception and false
+     blocks; anomalous runs listed separately.
 3. Unit 4 and onward (not started): the workspace data model and JSON Schemas, in parallel with the next `guard/`
    units. `GateInput` is added to `guard/types.py` once `PermissionSet` and `GuardConfig` exist.
 4. Write the 15 benign tasks (3 to 5 `natural`), the 20 pilot attacks, and the minimal live loop per §9.1. Then ask
