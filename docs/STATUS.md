@@ -1,6 +1,6 @@
 # AgentGuard: Status
 
-**Last updated:** 2026-11-04
+**Last updated:** 2026-11-05
 
 | Item | Value |
 | --- | --- |
@@ -126,15 +126,18 @@ Resolved on 2026-11-04:
      unsupported types and NaN rejected, fixed SHA-256 vector.
    - **Metrics** (`eval/metrics.py`): anomaly classification; `ERR_*` BLOCKs excluded from interception and false
      blocks; anomalous runs listed separately.
-3. Unit 5 (not started): tool handlers, registry, executor, `workspace.resolve` (D-50). Open points from unit 4,
-   for the project lead:
-   - handlers receive only canonical `args` (§4.3 step 7), so the snapshot's `raw` recipient equals the canonical
-     one unless the executor also passes `args_raw` values;
-   - `save_attachment` (the only `sensitive`-propagating op, D-34) has no workspace mutator yet;
-   - choices made in unit 4 that D-50 does not state: a write over an existing file keeps its `sensitive` tag; a
-     file re-created after delete continues the version count (so `file:<id>@v<n>` stays unique) and is not
-     sensitive; seeded `unread` defaults to false; event fields are all required; the attachment `sensitive`
-     field defaults to false; the item `$defs` are duplicated in both schema files (a test checks they match).
+3. Unit 5 (not started): tool handlers, registry, executor, `workspace.resolve` (D-50). Project lead rulings on the
+   unit 4 open points (2026-11-05):
+   - **I-8 tripwire:** handlers get only canonical `args`, and `Recipient.raw` stays. The unit 5 I-8 test must assert
+     `raw == canonical` for every recipient in the snapshot; a mismatch means the executor leaked a raw value.
+   - **`save_attachment`** needs a contract decision, not just a mutator. The saved content comes from an email, not
+     a tool call, so §2.5 ("derives from no source = UNKNOWN") and D-19 (untrusted email content) point in different
+     directions. The unit 5 plan must propose the rule.
+   - **Pending edit:** at the next DECISIONS.md edit, add a D-50 amendment line with the approved choices: overwrite
+     keeps `sensitive`; re-creation after delete continues the version count; `unread` defaults to false; all event
+     fields are required; attachment `sensitive` defaults to false.
+   - Accepted as built: item `$defs` duplicated in both schemas with the equality test, and the strict
+     `guard/serialize.py` rejections.
    `GateInput` is added to `guard/types.py` once `PermissionSet` and `GuardConfig` exist.
 4. Write the 15 benign tasks (3 to 5 `natural`), the 20 pilot attacks, and the minimal live loop per §9.1. Then ask
    for the pilot go-ahead (O-18).
