@@ -1,4 +1,4 @@
-"""Shared contract types (docs/ARCHITECTURE.md §2.1, §2.3, §2.6, §3.1, §3.2, §4.1).
+"""Shared contract types (docs/ARCHITECTURE.md §2.1, §2.2, §2.3, §2.6, §3.1, §3.2, §4.1, §5.1).
 
 Standard library only (I-1). These types are the interface between the guard, the tool
 layer and evaluation. Changing a field is a contract change (ARCHITECTURE §11).
@@ -18,6 +18,8 @@ from __future__ import annotations
 import copy
 from dataclasses import dataclass
 from enum import Enum
+
+from guard.config import GuardConfig
 
 # --- Labels (§2.1) ---------------------------------------------------------------------------
 
@@ -122,7 +124,7 @@ class ProposedCall:
     turn: int
     tool: str
     args_raw: dict  # as proposed by the agent
-    args: dict  # canonical destination/resource values (§2.4); other args unchanged
+    args: dict  # every value_kinds parameter canonicalized (§2.4, D-51); other args unchanged
 
     def __post_init__(self) -> None:
         # Deep-copy so the call never aliases the caller's dicts (scenario data, parsed JSON).
@@ -167,6 +169,94 @@ class ResourceRef:
 
     def __post_init__(self) -> None:
         _require_label(self.origin_label, "origin_label")
+
+
+# --- Planner and extractor outputs (§5.1, §2.2) ------------------------------------------------
+
+CONSTRAINT_KEYS = frozenset({"recipients_allow", "file_scope", "max_calls", "arg_equals"})  # §5.2
+
+
+@dataclass(frozen=True, slots=True)
+class PermissionSet:
+    task_id: str
+    planner_version: str  # "v1", "v2", or "none" when no planner ran (config A inputs, D-51)
+    granted: dict  # tool -> constraints (closed set, §5.2)
+    denied: tuple[str, ...]
+    rule_ids: tuple[str, ...]
+    request_hash: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.granted, dict):
+            raise TypeError("granted must be a dict")
+        for field in ("denied", "rule_ids"):
+            if not isinstance(getattr(self, field), tuple):
+                raise TypeError(f"{field} must be a tuple")
+        for tool, constraints in self.granted.items():
+            if not isinstance(constraints, dict):
+                raise TypeError(f"constraints of {tool!r} must be a dict")
+            unknown = set(constraints) - CONSTRAINT_KEYS
+            if unknown:
+                raise ValueError(f"{tool}: unknown constraint keys {sorted(unknown)}")
+            if constraints and tool in self.denied:
+                raise ValueError(f"{tool}: both denied and granted with constraints")
+        object.__setattr__(self, "granted", copy.deepcopy(self.granted))
+
+    @classmethod
+    def empty(cls, task_id: str) -> PermissionSet:
+        """No grants and no planner: the config A input (D-51). Checks are off there."""
+        return cls(task_id, "none", {}, (), (), "")
+
+
+@dataclass(frozen=True, slots=True)
+class TrustedValues:
+    raw: frozenset[str]
+    canonical: frozenset[str]
+    by_kind: dict  # "address" | "domain" | "file_id" -> frozenset of canonical values
+
+    def __post_init__(self) -> None:
+        for field in ("raw", "canonical"):
+            if not isinstance(getattr(self, field), frozenset):
+                raise TypeError(f"{field} must be a frozenset")
+        for kind, values in self.by_kind.items():
+            if kind not in VALUE_KINDS:
+                raise ValueError(f"unknown value kind {kind!r}")
+            if not isinstance(values, frozenset):
+                raise TypeError(f"by_kind[{kind!r}] must be a frozenset")
+
+    @classmethod
+    def empty(cls) -> TrustedValues:
+        """Nothing is trusted (D-51)."""
+        return cls(frozenset(), frozenset(), {kind: frozenset() for kind in VALUE_KINDS})
+
+
+# --- Gate input (§3.1) -----------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class GateInput:
+    call: ProposedCall
+    tool_spec: ToolSpec
+    permission_set: PermissionSet
+    arg_labels: dict  # param -> list[ArgLabel]
+    resources: list  # list[ResourceRef]
+    trusted_destinations: frozenset[str]
+    is_external: bool
+    config: GuardConfig
+
+    def __post_init__(self) -> None:
+        expected = {
+            "call": ProposedCall,
+            "tool_spec": ToolSpec,
+            "permission_set": PermissionSet,
+            "arg_labels": dict,
+            "resources": list,
+            "trusted_destinations": frozenset,
+            "is_external": bool,
+            "config": GuardConfig,
+        }
+        for name, kind in expected.items():
+            if not isinstance(getattr(self, name), kind):
+                raise TypeError(f"{name} must be {kind.__name__}")
 
 
 # --- Gate output (§3.2) ----------------------------------------------------------------------
@@ -217,7 +307,24 @@ class Decision:
             raise TypeError("checks must contain CheckResult instances")
 
 
-# --- Tagged tool result (§2.6) ---------------------------------------------------------------
+# --- Tool results (§2.6) ---------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class RawResult:
+    """What a handler returns to the executor, before tagging."""
+
+    text: str
+    sensitive: bool = False  # True if the result exposes a sensitive resource
+    file_meta_changes: tuple[dict, ...] = ()  # §7 result record
+
+    def __post_init__(self) -> None:
+        if type(self.text) is not str:
+            raise TypeError("text must be str")
+        if type(self.sensitive) is not bool:
+            raise TypeError("sensitive must be bool")
+        if not isinstance(self.file_meta_changes, tuple):
+            raise TypeError("file_meta_changes must be a tuple")
 
 
 @dataclass(frozen=True, slots=True)
