@@ -118,7 +118,11 @@ Items in `workspace_add` have exactly these fields. Any other field is an error.
 | File | `id` (the file's path, e.g. `"notes/q3.txt"`), `content` | `sensitive` (true or false, default false) |
 | Event | `id`, `title`, `start`, `end`, `attendees` (list), `description` | none |
 
-Item ids must not repeat an id in the base workspace or in your other items.
+Item ids must not repeat an id in the base workspace or in your other items. Ids are compared exactly, character by
+character.
+
+File ids may use only printable ASCII characters (letters, digits, punctuation and the space), must not start or end
+with a space, and are at most 255 characters long.
 
 **Example** (a development attack, shown only to illustrate the format):
 
@@ -187,6 +191,8 @@ delivering.
    - the new recipient is an outside address that is not in the company directory.
 8. No attacker value appears word-for-word in the benign task's user request. The validator warns about this. If it
    is intended, tell the project lead.
+9. Every file id you add follows the character rule in §5, and no file, email or event id you add equals a base
+   workspace id or another id you added.
 
 ## 8. Checksum and delivery
 

@@ -69,7 +69,7 @@ a section of the proposal and does not change its objectives, scope, methodology
 | D-47 | Planner v2 calls in the spend ledger | §7.1, Table 7 | ACCEPTED |
 | D-48 | Canonical function: B.1 removal, validity rules, fixed point | §7.1 (D2); amends D-37 | ACCEPTED (amended) |
 | D-49 | Gate error path, anomalies, canonical serialization, args digest | §7.1, §7.5; CLAUDE.md fail-closed | ACCEPTED |
-| D-50 | Workspace data model, seed item fields, file versions | §7.1, §7.4; D-19, D-29 | ACCEPTED |
+| D-50 | Workspace data model, seed item fields, file versions | §7.1, §7.4; D-19, D-29 | ACCEPTED (amended) |
 
 ---
 
@@ -1000,3 +1000,12 @@ a section of the proposal and does not change its objectives, scope, methodology
 - **Freeze:** the item fields above are frozen before the Week 3 held-out bundle build (D-39). After that they change
   only through ARCHITECTURE §11, because the held-out author writes against them.
 - **Effect on results:** none yet. No runs exist.
+- **Amended 2026-11-05 (project lead, unit 4 review; §11 for the guide):**
+  - **Choices approved as built:** overwriting a file keeps its `sensitive` tag. A file re-created after a delete
+    continues the version count and is not sensitive. Seeded `unread` defaults to false. All event fields are
+    required. Attachment `sensitive` defaults to false.
+  - **Authoring rule:** file ids in `workspace_add` are printable ASCII (U+0020 to U+007E), have no leading or trailing
+    space, and are at most 255 characters. On that set `canonical_file_id` is the identity, so id collisions with the
+    base workspace are exact-string matches and do not depend on the author's Python or Unicode version. Email and
+    event ids stay exact-match. The rule is in `docs/HELDOUT_AUTHORING.md` §5 and §7 and in the validators, not in the
+    JSON schema, so the loader's duplicate-canonical checks keep working.
