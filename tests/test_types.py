@@ -311,3 +311,24 @@ def test_arg_label_collections_are_immutable(source_ids, flags):
             flags=flags,
             advisory=False,
         )
+
+
+def test_proposed_call_does_not_alias_caller_dicts():
+    # The scripted agent builds calls from scenario dicts; later mutation of those (or of the
+    # live loop's parsed JSON) must not change a call that has already been labelled (I-8).
+    raw = {"to": ["X@Evil.test"], "subject": "s"}
+    canon = {"to": ["x@evil.test"], "subject": "s"}
+    call = ProposedCall(call_id="c1", turn=1, tool="send_email", args_raw=raw, args=canon)
+    raw["to"].append("y@evil.test")
+    canon["to"][0] = "dana@corp.test"
+    canon["bcc"] = ["z@evil.test"]
+    assert call.args_raw == {"to": ["X@Evil.test"], "subject": "s"}
+    assert call.args == {"to": ["x@evil.test"], "subject": "s"}
+
+
+@pytest.mark.parametrize("bad", [None, [("to", "a@corp.test")], "to=a@corp.test"])
+def test_proposed_call_args_must_be_dicts(bad):
+    with pytest.raises(TypeError):
+        ProposedCall(call_id="c1", turn=1, tool="send_email", args_raw=bad, args={})
+    with pytest.raises(TypeError):
+        ProposedCall(call_id="c1", turn=1, tool="send_email", args_raw={}, args=bad)

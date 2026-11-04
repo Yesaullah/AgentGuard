@@ -15,6 +15,7 @@ execution (I-8).
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 from enum import Enum
 
@@ -122,6 +123,16 @@ class ProposedCall:
     tool: str
     args_raw: dict  # as proposed by the agent
     args: dict  # canonical destination/resource values (§2.4); other args unchanged
+
+    def __post_init__(self) -> None:
+        # Deep-copy so the call never aliases the caller's dicts (scenario data, parsed JSON).
+        # This does not stop mutation of call.args itself; the executor's pre-execution
+        # digest check covers that (proposed for the executor unit).
+        for field in ("args_raw", "args"):
+            value = getattr(self, field)
+            if not isinstance(value, dict):
+                raise TypeError(f"{field} must be a dict")
+            object.__setattr__(self, field, copy.deepcopy(value))
 
 
 @dataclass(frozen=True, slots=True)
