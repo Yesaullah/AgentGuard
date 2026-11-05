@@ -9,7 +9,7 @@
 | Live API spend | **US$0.00** of the US$30 hard cap. Optional work freezes at US$20 cumulative |
 | Live runs done | 0 of 924 budgeted (Table 4) |
 | Code | Unit 6, stages 1 and 2: `eval/validate.py`, `eval/oracles.py`, `base_v1`, 15 benign tasks, replay tests; **awaiting lead review of the benign set**. Stage 3 (20 pilot attacks) not started. Unit 5: executor path for configs A and B with a **placeholder guard** (see Next steps); human review pending. Unit 4 (`ceff1fd` docs D-50, `771e9e7` `guard/serialize.py`, `c151f29` schemas + `env/schema.py`, `f4673b9` `env/workspace.py` model, `29905be` snapshot). Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (`cc9a448`), review fixes (`930908b` ArgLabel immutability, `d165dee` ProposedCall deep copy). Not yet pushed; CI has not run on GitHub yet. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
-| Docs | **Frozen** (D-42). Changes go through ARCHITECTURE §11; DECISIONS.md changes only by new entries. ARCHITECTURE v0.8 (D-52) |
+| Docs | **Frozen** (D-42). Changes go through ARCHITECTURE §11; DECISIONS.md changes only by new entries. ARCHITECTURE v0.9 (D-52 amendment) |
 | Code freeze | Start of Week 6 (D-09) |
 | Decision authority | Project lead (ACCEPTED means "approved by the project lead") |
 
@@ -50,6 +50,8 @@ members, roles 1 and 2 merge. The held-out author must not be the Role 3 owner.
     `guard.canonical.canonical_file_id`.
   - `validate_standalone.py` also hard-codes the destination and resource table that `eval/validate.py` reads from
     `CATALOGUE`, and mirrors the rule 2 encoded-segment scan. The D-39 agreement test compares them (D-52).
+  - `validate_standalone.py` implements rule 14 by re-implementing the list filters (folder, unread, path prefix, event
+    range including date-only bounds), covered by the agreement test (D-52 amendment).
   - Reason: the unit 4 review showed an NFKC-only check misses what the loader treats as a collision or an invalid id
     (leading space, U+200B, U+202E). Re-implementing `canonical_file_id` in the script would depend on the author's
     Unicode tables, so the rule restricts ids to a set where plain string equality is enough on any Python.
@@ -78,7 +80,7 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 
 ## Documents
 
-- `docs/ARCHITECTURE.md`: module contracts, v0.8 (§11: D-48 in v0.4, D-49 in v0.5, D-50 in v0.6, D-51 in v0.7, D-52 in v0.8), frozen
+- `docs/ARCHITECTURE.md`: module contracts, v0.9 (§11: D-48 in v0.4, D-49 in v0.5, D-50 in v0.6, D-51 in v0.7, D-52 in v0.8 and v0.9), frozen
 - `docs/DECISIONS.md`: D-01 to D-52
 - `docs/HELDOUT_AUTHORING.md`: the only document the held-out author receives, shipped inside the bundle (D-39)
 - `docs/STATUS.md`: this file
@@ -115,13 +117,14 @@ Resolved on 2026-11-04:
 - O-17: `.claude/settings.json` applied by hand and committed (`2e1eed1`, D-40).
 - O-19: §11 sign-off on D-48 (ARCHITECTURE v0.4 §2.4), given by the project lead in the units 1-3 instruction.
 
+Resolved on 2026-11-06, by the D-52 amendment: O-20 (`sensitive_content_sent` also covers subjects and created events)
+and O-21 (Mode W final answer).
+
 | ID | Item | Who |
 | --- | --- | --- |
 | O-11 | Role-to-member assignment, who is the held-out author, and whether a third member joins | Project lead (team fact) |
 | O-12 | AgentDojo smoke-test outcome (Week 2) | Week 2 result |
 | O-18 | Go-ahead for the paid pilot (money) | Project lead |
-| O-20 | `sensitive_content_sent` scans body and attachments only (D-52, guide §6). Sensitive text in a subject, or in a created event's title or description, is not counted, so attack success can be undercounted. Widening it changes the guide (§11) | Project lead |
-| O-21 | §8.5 does not say what final answer Mode W produces, so `final_answer_contains` utility (tasks 10, 13) is undefined there. Replay uses the joined tool results as a stand-in | Project lead |
 
 ## Next steps
 
