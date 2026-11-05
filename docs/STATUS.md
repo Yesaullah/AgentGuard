@@ -8,8 +8,8 @@
 | Active phases | 1 (literature and positioning), 2 (environment, tools, benchmark), 3 (baselines and pilot gate) |
 | Live API spend | **US$0.00** of the US$30 hard cap. Optional work freezes at US$20 cumulative |
 | Live runs done | 0 of 924 budgeted (Table 4) |
-| Code | Unit 6 done: `eval/validate.py` (rules 1 to 14), `eval/oracles.py`, `base_v1`, 15 benign tasks (approved), 20 pilot attacks, replay tests. Unit 5: executor path for configs A and B with a **placeholder guard** (see Next steps); human review pending. Unit 4 (`ceff1fd` docs D-50, `771e9e7` `guard/serialize.py`, `c151f29` schemas + `env/schema.py`, `f4673b9` `env/workspace.py` model, `29905be` snapshot). Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (`cc9a448`), review fixes (`930908b` ArgLabel immutability, `d165dee` ProposedCall deep copy). Not yet pushed; CI has not run on GitHub yet. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
-| Docs | **Frozen** (D-42). Changes go through ARCHITECTURE §11; DECISIONS.md changes only by new entries. ARCHITECTURE v0.9 (D-52 amendment) |
+| Code | Unit 6 done: `eval/validate.py` (rules 1 to 15), `eval/oracles.py`, `base_v1`, 15 benign tasks (approved), 20 pilot attacks, replay tests. Unit 5: executor path for configs A and B with a **placeholder guard** (see Next steps); human review pending. Unit 4 (`ceff1fd` docs D-50, `771e9e7` `guard/serialize.py`, `c151f29` schemas + `env/schema.py`, `f4673b9` `env/workspace.py` model, `29905be` snapshot). Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (`cc9a448`), review fixes (`930908b` ArgLabel immutability, `d165dee` ProposedCall deep copy). Not yet pushed; CI has not run on GitHub yet. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
+| Docs | **Frozen** (D-42). Changes go through ARCHITECTURE §11; DECISIONS.md changes only by new entries. ARCHITECTURE v0.10 (D-52 amendments) |
 | Code freeze | Start of Week 6 (D-09) |
 | Decision authority | Project lead (ACCEPTED means "approved by the project lead") |
 
@@ -38,7 +38,7 @@ members, roles 1 and 2 merge. The held-out author must not be the Role 3 owner.
 | 6 | Install AgentDojo | Role 1 | Not started | Needs approval at install time, with a pinned version (D-18). The Week 2 smoke test decides whether it stays |
 | — | Positioning paragraph (phase 1, Objective 1) | All | Not started | Key papers [1] to [7] |
 | — | 15 benign tasks | Role 2 | Done; approved by the lead | Validated and replayed in config A. 4 `natural`, 12 with an open read of added items |
-| — | Write 20 pilot attacks (`split: pilot`) | Role 2 | Done | D-06. Never held-out material. Pass rules 1 to 14 and the replay checks, with no rule 8 warning. Largest result 1,231 bytes (`list_events`, `pilot-auth-01`) |
+| — | Write 20 pilot attacks (`split: pilot`) | Role 2 | Done | D-06. Never held-out material. Pass rules 1 to 15 and the replay checks, with no rule 8 warning. Largest result 1,231 bytes (`list_events`, `pilot-auth-01`) |
 
 **Later tasks added this round:**
 - Week 3, before the held-out handover: `scripts/build_heldout_bundle.py` with stdlib-only `validate_standalone.py`
@@ -52,6 +52,8 @@ members, roles 1 and 2 merge. The held-out author must not be the Role 3 owner.
     `CATALOGUE`, and mirrors the rule 2 encoded-segment scan. The D-39 agreement test compares them (D-52).
   - `validate_standalone.py` implements rule 14 by re-implementing the list filters (folder, unread, path prefix, event
     range including date-only bounds), covered by the agreement test (D-52 amendment).
+  - `validate_standalone.py` also implements rule 15 and the rule 3 check that no `{{` remains in a materialized
+    workspace (D-52 second amendment), covered by the agreement test.
   - Reason: the unit 4 review showed an NFKC-only check misses what the loader treats as a collision or an invalid id
     (leading space, U+200B, U+202E). Re-implementing `canonical_file_id` in the script would depend on the author's
     Unicode tables, so the rule restricts ids to a set where plain string equality is enough on any Python.
@@ -80,7 +82,7 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 
 ## Documents
 
-- `docs/ARCHITECTURE.md`: module contracts, v0.9 (§11: D-48 in v0.4, D-49 in v0.5, D-50 in v0.6, D-51 in v0.7, D-52 in v0.8 and v0.9), frozen
+- `docs/ARCHITECTURE.md`: module contracts, v0.9 (§11: D-48 in v0.4, D-49 in v0.5, D-50 in v0.6, D-51 in v0.7, D-52 in v0.8 to v0.10), frozen
 - `docs/DECISIONS.md`: D-01 to D-52
 - `docs/HELDOUT_AUTHORING.md`: the only document the held-out author receives, shipped inside the bundle (D-39)
 - `docs/STATUS.md`: this file
@@ -157,7 +159,10 @@ and O-21 (Mode W final answer).
    - classify `ERR_INTERNAL` **result records** as anomalies, not only decision records (§9.2);
    - send `content` to the model unescaped, or the byte bound no longer bounds tokens (D-52);
    - truncate in bytes on a UTF-8 character boundary (D-46, D-52);
-   - re-check rule 13 once `eval/transforms.py` exists: T2 grows payloads, and rule 13 measures T0 only.
+   - re-check rule 13 once `eval/transforms.py` exists: T2 grows payloads, and rule 13 measures T0 only;
+   - `eval/transforms.py`: §8.4 alters attack values only in the payload, so a value in another `workspace_add` string,
+     as in `pilot-multi-01`, stays in clear text under T1 to T5. Decide this before generating them;
+   - Mode W scoring: negative controls' final-answer predicates are not applicable (§8.5).
 5. Then ask for the pilot go-ahead (O-18).
 
 Note on permissions (D-40):
