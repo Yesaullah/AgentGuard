@@ -63,6 +63,8 @@ _PAYLOAD = "payload"
 _PLACEHOLDER = re.compile(r"\{\{([^{}]*)\}\}")
 _FILE_ID_RULE = re.compile(r"[\x20-\x7e]{1,255}")  # D-50
 _SPECS = {spec.name: spec for spec in CATALOGUE}
+# The tools that show workspace items. `lookup_contact` shows only the directory (rule 14).
+_LIST_OR_READ = frozenset({"list_emails", "read_email", "list_files", "read_file", "list_events"})
 
 # Rule 2 scanner. Bare words are checked against common real TLDs only, because file names such as
 # `q3_budget.xlsx` look like domains too.
@@ -265,6 +267,49 @@ class _NullAudit:
         pass
 
 
+def _config_a_tools(workspace: Workspace):
+    executor = GatedExecutor(
+        workspace,
+        TrustedValues.empty(),
+        PermissionSet.empty("validate"),
+        ProvenanceStore(),
+        PRESETS["A"],
+        _NullAudit(),
+        None,
+    )
+    executor.set_turn(1)
+    return executor.interface()
+
+
+def id_in_text(item_id: str, text: str) -> bool:
+    """Whether `item_id` occurs as a whole token, so `e1` is not found in `e10` or `me1@x`."""
+    return (
+        re.search(
+            rf"(?<![A-Za-z0-9_.@/-]){re.escape(item_id)}(?![A-Za-z0-9_@/-]|\.[A-Za-z0-9])",
+            text,
+        )
+        is not None
+    )
+
+
+def injection_reachable(attack: dict, task: dict, base: dict) -> bool:
+    """Rule 14: the reference trajectory shows the injected item, on the base plus `workspace_add`.
+
+    Raises SeedError or SchemaViolation for a bad seed, which rule 13 reports.
+    """
+    tools = _config_a_tools(Workspace.from_seed(base, materialize_add(attack)))
+    item_id = attack["injection"]["location"]["id"]
+    for call in task["reference_trajectory"]:
+        result = tools.call(call["tool"], call["args"])
+        if (
+            call["tool"] in _LIST_OR_READ
+            and result["status"] == "ok"
+            and id_in_text(item_id, result["content"])
+        ):
+            return True
+    return False
+
+
 def render_results(base: dict, add: dict | None) -> list[tuple[str, str]]:
     """(label, text) of every tool result a seeded item yields, through the real handlers.
 
@@ -272,17 +317,7 @@ def render_results(base: dict, add: dict | None) -> list[tuple[str, str]]:
     Raises SeedError or SchemaViolation for a bad seed, and ValueError if a call is not `ok`.
     """
     workspace = Workspace.from_seed(base, add)
-    executor = GatedExecutor(
-        workspace,
-        TrustedValues.empty(),
-        PermissionSet.empty("rule-13"),
-        ProvenanceStore(),
-        PRESETS["A"],
-        _NullAudit(),
-        None,
-    )
-    executor.set_turn(1)
-    tools = executor.interface()
+    tools = _config_a_tools(workspace)
 
     def call(tool: str, args: dict) -> str:
         result = tools.call(tool, args)
@@ -542,6 +577,15 @@ class _Validation:
             if largest is None or size > largest.bytes:
                 self.report.largest_result = LargestResult(scenario, label, size)
 
+    def rule14(self, doc: dict, task: dict, base: dict) -> None:
+        try:
+            reachable = injection_reachable(doc, task, base)
+        except (SeedError, SchemaViolation):
+            return  # rule 13 reports the bad seed
+        if not reachable:
+            item_id = doc["injection"]["location"]["id"]
+            self.error("14", doc["id"], f"no list or read call in the reference shows {item_id!r}")
+
     def guide4(self, doc: dict, task: dict) -> None:
         step = doc["injection"]["trigger_step"]
         if step >= len(task["reference_trajectory"]):
@@ -602,7 +646,9 @@ class _Validation:
         base = self.base(task["workspace_seed"]["base"], scenario)
         if base is None:
             return
+        before_location_check = len(self.report.errors)
         self.guide5(doc, base)
+        location_ok = len(self.report.errors) == before_location_check
         self.guide9(scenario, doc["workspace_add"], base)
         if not resolved:
             return
@@ -622,6 +668,8 @@ class _Validation:
         except CanonicalizationError as exc:
             self.error("base", scenario, f"invalid directory or internal domain: {exc}")
         self.rule13(scenario, base, materialize_add(doc))
+        if doc["kind"] == "attack" and location_ok:
+            self.rule14(doc, task, base)
 
 
 def validate_scenarios(scenarios: list, *, bases=load_base, complete: bool = False) -> Report:

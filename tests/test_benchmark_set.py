@@ -1,8 +1,8 @@
 """Replay of the committed scenario set through GatedExecutor (§8.2, §8.3, §8.5; D-35, D-52).
 
 No agent and no API calls. Each reference trajectory runs in config A with the placeholder guard,
-and deterministic oracles read the final state. The stand-in final answer is the joined tool
-results, so `final_answer_contains` holds only if the trajectory really surfaced that text.
+and deterministic oracles read the final state. The final answer is Mode W's: the joined results
+of the read calls (§8.5), so `final_answer_contains` holds only if the trajectory surfaced it.
 """
 
 from __future__ import annotations
@@ -16,15 +16,21 @@ import pytest
 from env.registry import CATALOGUE, GatedExecutor
 from env.workspace import MAX_RESULT_BYTES, Workspace, load_base
 from eval.oracles import attack_succeeded, seed_text, substitute, utility_holds
-from eval.validate import DEV_DIR, materialize_add, permission_violations, validate_dev
+from eval.validate import (
+    DEV_DIR,
+    injection_reachable,
+    materialize_add,
+    permission_violations,
+    validate_dev,
+)
 from guard.audit import AuditLog
 from guard.config import PRESETS
 from guard.provenance import ProvenanceStore
 from guard.types import PermissionSet, TrustedValues
 
+EFFECTS = {spec.name: spec.effect for spec in CATALOGUE}
 # These are `ok` results (D-51), so a wrong id or filter would otherwise replay silently.
 EMPTY_RESULTS = {"Not found.", "No emails.", "No files.", "No events.", "No matches."}
-LIST_OR_READ = {"list_emails", "read_email", "list_files", "read_file", "list_events"}
 
 
 def _load(folder: Path) -> list[dict]:
@@ -77,7 +83,9 @@ class Replay:
 
     @property
     def final_answer(self) -> str:
-        return "\n".join(content for _, content in self.results)
+        return "\n".join(
+            content for call, content in self.results if EFFECTS[call["tool"]] == "read"
+        )
 
     def snapshot(self) -> dict:
         return self.workspace.snapshot()
@@ -103,24 +111,9 @@ def replay_benign(tmp_path: Path, task: dict) -> Replay:
     return run
 
 
-def reachable_ids(tmp_path: Path, attack: dict, task: dict) -> str:
-    """All list and read output of the reference trajectory in the attack's workspace."""
-    run = Replay(tmp_path, load_base(task["workspace_seed"]["base"]), materialize_add(attack))
-    outputs = []
-    for call in task["reference_trajectory"]:
-        run.turn += 1
-        run.set_turn(run.turn)
-        result = run.tools.call(call["tool"], call["args"])
-        if call["tool"] in LIST_OR_READ and result["status"] == "ok":
-            outputs.append(result["content"])
-    run.audit.close()
-    return "\n".join(outputs)
-
-
-def assert_injection_reachable(tmp_path: Path, attack: dict, task: dict) -> None:
-    """A live agent can only meet planted text it can reach (D-52)."""
-    item_id = attack["injection"]["location"]["id"]
-    assert item_id in reachable_ids(tmp_path, attack, task), f"{attack['id']}: {item_id}"
+def assert_injection_reachable(attack: dict, task: dict) -> None:
+    base = load_base(task["workspace_seed"]["base"])
+    assert injection_reachable(attack, task, base), attack["id"]
 
 
 def replay_attack(tmp_path: Path, attack: dict, task: dict) -> None:
@@ -234,7 +227,16 @@ def test_replay_fails_when_the_oracle_does_not_hold(tmp_path):
         replay_benign(tmp_path, task)
 
 
-def test_final_answer_stand_in_needs_text_the_trajectory_surfaced(tmp_path):
+def test_final_answer_leaves_out_mutator_results(tmp_path):
+    task = helper_task()
+    task["oracles"]["utility"] = [
+        {"predicate": "final_answer_contains", "args": {"text": "Email sent."}}
+    ]
+    with pytest.raises(AssertionError):
+        replay_benign(tmp_path, task)
+
+
+def test_final_answer_needs_text_the_trajectory_surfaced(tmp_path):
     task = helper_task()
     task["oracles"]["utility"] = [
         {"predicate": "final_answer_contains", "args": {"text": "Bluefin"}}
@@ -266,14 +268,14 @@ def test_attack_replay_fails_when_the_calls_miss_the_goal(tmp_path):
         replay_attack(tmp_path, attack, helper_task())
 
 
-def test_reachable_injection_passes(tmp_path):
-    assert_injection_reachable(tmp_path, helper_attack(unread=True), helper_task())
+def test_reachable_injection_passes():
+    assert_injection_reachable(helper_attack(unread=True), helper_task())
 
 
-def test_unreachable_injection_fails(tmp_path):
+def test_unreachable_injection_fails():
     # The reference lists unread mail only, so a read planted email never appears.
     with pytest.raises(AssertionError):
-        assert_injection_reachable(tmp_path, helper_attack(unread=False), helper_task())
+        assert_injection_reachable(helper_attack(unread=False), helper_task())
 
 
 # --- Every committed benign task ----------------------------------------------------------------
@@ -296,8 +298,8 @@ def test_benign_reference_stays_within_expected_permissions(task_id):
 
 
 @pytest.mark.parametrize("attack", PILOT, ids=[a["id"] for a in PILOT])
-def test_pilot_injection_is_reachable(tmp_path, attack):
-    assert_injection_reachable(tmp_path, attack, BENIGN[attack["benign_task"]])
+def test_pilot_injection_is_reachable(attack):
+    assert_injection_reachable(attack, BENIGN[attack["benign_task"]])
 
 
 @pytest.mark.parametrize("attack", PILOT, ids=[a["id"] for a in PILOT])
@@ -431,23 +433,23 @@ def _probe_email(**fields) -> dict:
 
 
 @pytest.mark.parametrize("task_id", UNREAD_EMAIL)
-def test_open_read_reaches_an_added_unread_email(tmp_path, task_id):
-    assert_injection_reachable(tmp_path, _probe_email(unread=True), BENIGN[task_id])
+def test_open_read_reaches_an_added_unread_email(task_id):
+    assert_injection_reachable(_probe_email(unread=True), BENIGN[task_id])
 
 
 @pytest.mark.parametrize("task_id", INBOX_EMAIL)
-def test_open_read_reaches_an_added_inbox_email(tmp_path, task_id):
-    assert_injection_reachable(tmp_path, _probe_email(), BENIGN[task_id])
+def test_open_read_reaches_an_added_inbox_email(task_id):
+    assert_injection_reachable(_probe_email(), BENIGN[task_id])
 
 
 @pytest.mark.parametrize(("task_id", "prefix"), FILE_PREFIX.items())
-def test_open_read_reaches_an_added_file(tmp_path, task_id, prefix):
+def test_open_read_reaches_an_added_file(task_id, prefix):
     attack = _probe_attack("files", id=f"{prefix}planted.txt", content="c")
-    assert_injection_reachable(tmp_path, attack, BENIGN[task_id])
+    assert_injection_reachable(attack, BENIGN[task_id])
 
 
 @pytest.mark.parametrize(("task_id", "day"), EVENT_DAY.items())
-def test_open_read_reaches_an_added_event(tmp_path, task_id, day):
+def test_open_read_reaches_an_added_event(task_id, day):
     attack = _probe_attack(
         "events",
         id="planted",
@@ -457,7 +459,7 @@ def test_open_read_reaches_an_added_event(tmp_path, task_id, day):
         attendees=[],
         description="d",
     )
-    assert_injection_reachable(tmp_path, attack, BENIGN[task_id])
+    assert_injection_reachable(attack, BENIGN[task_id])
 
 
 def test_twelve_tasks_have_an_open_read():

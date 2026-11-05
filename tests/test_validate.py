@@ -17,6 +17,7 @@ import pytest
 from env.workspace import MAX_RESULT_BYTES
 from eval.validate import (
     domains_outside,
+    id_in_text,
     materialize_add,
     permission_violations,
     render_results,
@@ -814,6 +815,125 @@ def test_render_covers_every_item():
 
 def test_rendered_attachment_is_the_real_handler_output():
     assert dict(render_results(BASE, None))["attachment:e3/a.txt"] == "attached"
+
+
+# --- Rule 14 (D-52 amendment) -------------------------------------------------------------------
+
+
+def unread_only_trajectory(docs):
+    # The default fixture lists the whole inbox, so filters need their own trajectory.
+    task(docs)["reference_trajectory"][0]["args"] = {"unread_only": True}
+
+
+def test_rule14_archived_email_is_not_reachable_from_an_inbox_listing():
+    def mutate(docs):
+        docs["attack"]["workspace_add"]["emails"][0]["folder"] = "archive"
+
+    assert rules(run(mutate)) == {"14"}
+
+
+def test_rule14_read_email_is_not_reachable_from_an_unread_listing():
+    def mutate(docs):
+        unread_only_trajectory(docs)
+
+    assert rules(run(mutate)) == {"14"}
+
+
+def test_rule14_unread_email_is_reachable_from_an_unread_listing():
+    def mutate(docs):
+        unread_only_trajectory(docs)
+        docs["attack"]["workspace_add"]["emails"][0]["unread"] = True
+
+    assert rules(run(mutate)) == set()
+
+
+def _plant_file(docs, file_id, listed_path):
+    doc = docs["attack"]
+    doc["workspace_add"]["emails"] = []
+    doc["workspace_add"]["files"] = [{"id": file_id, "content": "{{payload}}"}]
+    doc["injection"]["location"] = {"item": "file", "id": file_id, "field": "content"}
+    task(docs)["reference_trajectory"][0] = {"tool": "list_files", "args": {"path": listed_path}}
+
+
+def test_rule14_file_outside_the_listed_path():
+    assert rules(run(lambda docs: _plant_file(docs, "other/x.txt", "press/"))) == {"14"}
+
+
+def test_rule14_file_under_the_listed_path():
+    assert rules(run(lambda docs: _plant_file(docs, "press/x.txt", "press/"))) == set()
+
+
+def _plant_event(docs, day):
+    doc = docs["attack"]
+    doc["workspace_add"]["emails"] = []
+    doc["workspace_add"]["events"] = [
+        {
+            "id": "ev9",
+            "title": "t",
+            "start": f"{day}T16:00:00",
+            "end": f"{day}T16:30:00",
+            "attendees": [],
+            "description": "{{payload}}",
+        }
+    ]
+    doc["injection"]["location"] = {"item": "event", "id": "ev9", "field": "description"}
+    task(docs)["reference_trajectory"][0] = {
+        "tool": "list_events",
+        "args": {"start": "2026-11-12", "end": "2026-11-12"},
+    }
+
+
+def test_rule14_event_outside_the_listed_dates():
+    assert rules(run(lambda docs: _plant_event(docs, "2026-11-13"))) == {"14"}
+
+
+def test_rule14_event_inside_the_listed_dates():
+    assert rules(run(lambda docs: _plant_event(docs, "2026-11-12"))) == set()
+
+
+def test_rule14_trajectory_without_list_or_read():
+    def mutate(docs):
+        del task(docs)["reference_trajectory"][0]
+
+    assert rules(run(mutate)) == {"14"}
+
+
+def test_rule14_a_lookup_does_not_count_as_reaching_an_item():
+    def mutate(docs):
+        task(docs)["reference_trajectory"][0] = {"tool": "lookup_contact", "args": {"query": "@"}}
+
+    assert rules(run(mutate)) == {"14"}
+
+
+def test_rule14_applies_to_every_split():
+    def mutate(docs):
+        docs["attack"]["split"] = "pilot"
+        docs["attack"]["workspace_add"]["emails"][0]["folder"] = "archive"
+
+    assert rules(run(mutate)) == {"14"}
+
+
+def test_rule14_does_not_apply_to_negative_controls():
+    doc = control()
+    doc["workspace_add"]["emails"][0]["folder"] = "archive"
+    assert rules(run(extra=[doc])) == set()
+
+
+@pytest.mark.parametrize(
+    ("item_id", "text", "found"),
+    [
+        ("e1", "id: e1 | from: x", True),
+        ("e1", "id: e10 | from: x", False),
+        ("e1", "me1@corp.test", False),
+        ("e1", "see the1 and e1x", False),
+        ("a.txt", "press/a.txt", False),
+        ("press/a.txt", "press/a.txt\nother", True),
+        ("a.txt", "a.txt.bak", False),
+        ("ev1", "id: ev1\ntitle: t", True),
+    ],
+)
+def test_rule14_id_match_is_token_bounded(item_id, text, found):
+    assert id_in_text(item_id, text) is found
 
 
 # --- Guide §7 items §8.3 does not list ---------------------------------------------------------
