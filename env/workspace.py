@@ -38,9 +38,10 @@ from guard.types import Label, ResourceRef
 BASE_DIR = Path(__file__).resolve().parent.parent / "benchmark" / "dev" / "base"
 _BASE_NAME = re.compile(r"[A-Za-z0-9_-]+")
 SNAPSHOT_SCHEMA = "snapshot/v1"
-# Tool-result bound (D-46, D-51). Valid at one token per character. Here, not in env/tools.py,
-# because eval/ may import env.workspace but never env.tools (§4.4).
-MAX_RESULT_CHARS = 4000
+# Tool-result bound in UTF-8 bytes (D-46, D-52). A token decodes to at least one byte, so this
+# bounds tokens while the content reaches the model unescaped. Here, not in env/tools.py, because
+# eval/ may import env.workspace but never env.tools (§4.4).
+MAX_RESULT_BYTES = 4000
 
 
 class SeedError(ValueError):

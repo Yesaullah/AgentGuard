@@ -40,7 +40,7 @@ def agents_violations(source: str) -> list:
 
 
 def eval_violations(source: str) -> list:
-    allowed_names = {"ToolInterface", "GatedExecutor"}
+    allowed_names = {"ToolInterface", "GatedExecutor", "CATALOGUE"}
     return [
         (module, name)
         for module, name in env_imports(source)
@@ -109,6 +109,8 @@ def test_agents_scanner():
 
 def test_eval_scanner():
     assert eval_violations("from env.registry import GatedExecutor, ToolInterface") == []
+    assert eval_violations("from env.registry import CATALOGUE") == []
+    assert eval_violations("from env.registry import RunAborted") != []
     assert eval_violations("from env.workspace import Workspace") == []
     assert eval_violations("from env.schema import scenario_issues") == []
     assert eval_violations("from env.registry import SPECS") != []

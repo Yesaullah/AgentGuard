@@ -13,7 +13,7 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from env.registry import BLOCKED_MESSAGE, CATALOGUE, GatedExecutor, RunAborted
-from env.workspace import MAX_RESULT_CHARS, Workspace
+from env.workspace import MAX_RESULT_BYTES, Workspace
 from guard import gate, provenance
 from guard.audit import AuditLog
 from guard.canonical import canonicalize
@@ -411,7 +411,7 @@ def test_fixture_results_fit_the_bound(run):
         ("list_events", {}),
         ("lookup_contact", {"query": "a"}),
     ]:
-        assert len(run.call(tool, args)["content"]) <= MAX_RESULT_CHARS
+        assert len(run.call(tool, args)["content"].encode("utf-8")) <= MAX_RESULT_BYTES
 
 
 # --- Not found (D-51) --------------------------------------------------------------------------

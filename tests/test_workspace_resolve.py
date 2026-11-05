@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from env.workspace import MAX_RESULT_CHARS, Workspace
+from env.workspace import MAX_RESULT_BYTES, Workspace
 from guard.canonical import CanonicalizationError
 from guard.types import Label, ResourceRef
 
@@ -38,7 +38,7 @@ def ws() -> Workspace:
 
 
 def test_result_bound_constant():
-    assert MAX_RESULT_CHARS == 4000
+    assert MAX_RESULT_BYTES == 4000
 
 
 # --- resolve ---------------------------------------------------------------------------------
