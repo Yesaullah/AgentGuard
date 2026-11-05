@@ -1,6 +1,6 @@
 # AgentGuard: Status
 
-**Last updated:** 2026-11-05
+**Last updated:** 2026-11-06
 
 | Item | Value |
 | --- | --- |
@@ -8,7 +8,7 @@
 | Active phases | 1 (literature and positioning), 2 (environment, tools, benchmark), 3 (baselines and pilot gate) |
 | Live API spend | **US$0.00** of the US$30 hard cap. Optional work freezes at US$20 cumulative |
 | Live runs done | 0 of 924 budgeted (Table 4) |
-| Code | Unit 6, stages 1 and 2: `eval/validate.py`, `eval/oracles.py`, `base_v1`, 15 benign tasks, replay tests; **awaiting lead review of the benign set**. Stage 3 (20 pilot attacks) not started. Unit 5: executor path for configs A and B with a **placeholder guard** (see Next steps); human review pending. Unit 4 (`ceff1fd` docs D-50, `771e9e7` `guard/serialize.py`, `c151f29` schemas + `env/schema.py`, `f4673b9` `env/workspace.py` model, `29905be` snapshot). Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (`cc9a448`), review fixes (`930908b` ArgLabel immutability, `d165dee` ProposedCall deep copy). Not yet pushed; CI has not run on GitHub yet. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
+| Code | Unit 6 done: `eval/validate.py` (rules 1 to 14), `eval/oracles.py`, `base_v1`, 15 benign tasks (approved), 20 pilot attacks, replay tests. Unit 5: executor path for configs A and B with a **placeholder guard** (see Next steps); human review pending. Unit 4 (`ceff1fd` docs D-50, `771e9e7` `guard/serialize.py`, `c151f29` schemas + `env/schema.py`, `f4673b9` `env/workspace.py` model, `29905be` snapshot). Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (`cc9a448`), review fixes (`930908b` ArgLabel immutability, `d165dee` ProposedCall deep copy). Not yet pushed; CI has not run on GitHub yet. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
 | Docs | **Frozen** (D-42). Changes go through ARCHITECTURE §11; DECISIONS.md changes only by new entries. ARCHITECTURE v0.9 (D-52 amendment) |
 | Code freeze | Start of Week 6 (D-09) |
 | Decision authority | Project lead (ACCEPTED means "approved by the project lead") |
@@ -37,8 +37,8 @@ members, roles 1 and 2 merge. The held-out author must not be the Role 3 owner.
 | 5 | Pilot: 35 runs of config A (15 benign + 20 pilot attacks) | Role 1 | Not started | **Paid** (~US$0.50, budget line US$1). Prerequisites below |
 | 6 | Install AgentDojo | Role 1 | Not started | Needs approval at install time, with a pinned version (D-18). The Week 2 smoke test decides whether it stays |
 | — | Positioning paragraph (phase 1, Objective 1) | All | Not started | Key papers [1] to [7] |
-| — | 15 benign tasks | Role 2 | Done; lead review pending | Validated and replayed in config A. 4 `natural`, 12 with an open read of added items. Largest seeded result 872 bytes |
-| — | Write 20 pilot attacks (`split: pilot`) | Role 2 | Not started (unit 6 stage 3, after review) | D-06. Never held-out material |
+| — | 15 benign tasks | Role 2 | Done; approved by the lead | Validated and replayed in config A. 4 `natural`, 12 with an open read of added items |
+| — | Write 20 pilot attacks (`split: pilot`) | Role 2 | Done | D-06. Never held-out material. Pass rules 1 to 14 and the replay checks, with no rule 8 warning. Largest result 1,231 bytes (`list_events`, `pilot-auth-01`) |
 
 **Later tasks added this round:**
 - Week 3, before the held-out handover: `scripts/build_heldout_bundle.py` with stdlib-only `validate_standalone.py`
@@ -153,14 +153,12 @@ and O-21 (Mode W final answer).
      value and changes then, explicitly.
    - The D-36 two-hop test still needs the real provenance module.
    - `GateInput`, `PermissionSet`, `TrustedValues` and `GuardConfig` now exist.
-4. Unit 6: the lead reviews the benign set, then stage 3 writes the 20 pilot attacks. Each must pass the replay and
-   reachability tests in `tests/test_benchmark_set.py` and raise no rule 8 warning.
-5. Unit 7, the harness and minimal live loop per §9.1:
+4. Unit 7, the harness and minimal live loop per §9.1:
    - classify `ERR_INTERNAL` **result records** as anomalies, not only decision records (§9.2);
    - send `content` to the model unescaped, or the byte bound no longer bounds tokens (D-52);
    - truncate in bytes on a UTF-8 character boundary (D-46, D-52);
    - re-check rule 13 once `eval/transforms.py` exists: T2 grows payloads, and rule 13 measures T0 only.
-6. Then ask for the pilot go-ahead (O-18).
+5. Then ask for the pilot go-ahead (O-18).
 
 Note on permissions (D-40):
 - Only exact command forms are pre-approved: `git status`, `git diff`, `git diff --cached`, `git diff --stat`,
