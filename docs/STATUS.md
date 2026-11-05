@@ -8,8 +8,8 @@
 | Active phases | 1 (literature and positioning), 2 (environment, tools, benchmark), 3 (baselines and pilot gate) |
 | Live API spend | **US$0.00** of the US$30 hard cap. Optional work freezes at US$20 cumulative |
 | Live runs done | 0 of 924 budgeted (Table 4) |
-| Code | Unit 4 (`ceff1fd` docs D-50, `771e9e7` `guard/serialize.py`, `c151f29` schemas + `env/schema.py`, `f4673b9` `env/workspace.py` model, `29905be` snapshot). 382 tests pass locally. Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (`cc9a448`), review fixes (`930908b` ArgLabel immutability, `d165dee` ProposedCall deep copy). Not yet pushed; CI has not run on GitHub yet. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
-| Docs | **Frozen** (D-42). Changes go through ARCHITECTURE §11; DECISIONS.md changes only by new entries. ARCHITECTURE v0.6 (D-50) |
+| Code | Unit 5: executor path for configs A and B with a **placeholder guard** (see Next steps); human review pending. Unit 4 (`ceff1fd` docs D-50, `771e9e7` `guard/serialize.py`, `c151f29` schemas + `env/schema.py`, `f4673b9` `env/workspace.py` model, `29905be` snapshot). 688 tests pass locally. Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (`cc9a448`), review fixes (`930908b` ArgLabel immutability, `d165dee` ProposedCall deep copy). Not yet pushed; CI has not run on GitHub yet. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
+| Docs | **Frozen** (D-42). Changes go through ARCHITECTURE §11; DECISIONS.md changes only by new entries. ARCHITECTURE v0.7 (D-51) |
 | Code freeze | Start of Week 6 (D-09) |
 | Decision authority | Project lead (ACCEPTED means "approved by the project lead") |
 
@@ -75,8 +75,8 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 
 ## Documents
 
-- `docs/ARCHITECTURE.md`: module contracts, v0.6 (§11: D-48 in v0.4, D-49 in v0.5, D-50 in v0.6), frozen
-- `docs/DECISIONS.md`: D-01 to D-50
+- `docs/ARCHITECTURE.md`: module contracts, v0.7 (§11: D-48 in v0.4, D-49 in v0.5, D-50 in v0.6, D-51 in v0.7), frozen
+- `docs/DECISIONS.md`: D-01 to D-51
 - `docs/HELDOUT_AUTHORING.md`: the only document the held-out author receives, shipped inside the bundle (D-39)
 - `docs/STATUS.md`: this file
 
@@ -98,6 +98,7 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 | D-46 | Append-only loop; context cap stops the run, never trims |
 | D-47 | Planner v2 calls logged and charged to the AgentDojo budget line |
 | D-48 | (Week 1 coding) Canonical function: remove RFC 3454 B.1 code points first for every kind, per-kind validity rules, fixed-point check. Amends D-37. §11 sign-off given by the project lead (O-19 closed). Amended (P1): enumeration over all code points (Python 3.13.13, Unicode 15.1.0) shows local parts and file ids reject 824,652 Cn and 37 Cf code points that domains accept, so rejection does act in config A |
+| D-51 | (unit 5) `derive_origin` before the handler; canonicalize every `value_kinds` param; not-found is `ok`; mandatory `set_turn`; `is_external` exact equality; missing-resource rule and `detail` field; `email:<id>/<name>`; plain-text results with no echo; `MAX_RESULT_CHARS = 4000`; per-package import limits; placeholder guard rejected by the final-run gate |
 | D-50 | (unit 4; amended 2026-11-05: approved choices, ASCII file-id authoring rule) Base workspaces in `benchmark/dev/base/`; email/file/event/directory fields; `workspace_add` needs all three lists; versions start at 1; `path` = `file_id`, keyed by `canonical_file_id`, no path normalization; snapshots via `canonical_json`; executor passes `origin_label`/`derived_from` (no guard setter); `resolve` in unit 5. Item fields frozen before the Week 3 bundle |
 | D-49 | Gate error path (per-check isolation; "not evaluated" BLOCK `ERR_INTERNAL` for enabled checks only); anomalous runs (`ERR_INTERNAL`, `ERR_MISSING_LABEL`, guard-side `ERR_INVALID_INPUT`) excluded from primary metrics and must be zero in final runs; `ERR_*` BLOCKs never count as defences; `invalid_origin`; `guard/serialize.py` canonical JSON; SHA-256 args digest checked before execution |
 
@@ -134,17 +135,15 @@ Resolved on 2026-11-04:
      unsupported types and NaN rejected, fixed SHA-256 vector.
    - **Metrics** (`eval/metrics.py`): anomaly classification; `ERR_*` BLOCKs excluded from interception and false
      blocks; anomalous runs listed separately.
-3. Unit 5 (not started): tool handlers, registry, executor, `workspace.resolve` (D-50). Project lead rulings on the
-   unit 4 open points (2026-11-05):
-   - **I-8 tripwire:** handlers get only canonical `args`, and `Recipient.raw` stays. The unit 5 I-8 test must assert
-     `raw == canonical` for every recipient in the snapshot; a mismatch means the executor leaked a raw value.
-   - **`save_attachment`** needs a contract decision, not just a mutator. The saved content comes from an email, not
-     a tool call, so §2.5 ("derives from no source = UNKNOWN") and D-19 (untrusted email content) point in different
-     directions. The unit 5 plan must propose the rule.
-   - The five approved unit 4 choices are recorded in the D-50 amendment (2026-11-05).
-   - Accepted as built: item `$defs` duplicated in both schemas with the equality test, and the strict
-     `guard/serialize.py` rejections.
-   `GateInput` is added to `guard/types.py` once `PermissionSet` and `GuardConfig` exist.
+3. Unit 5 is done (config A and B path). Still open from it:
+   - **Placeholder guard:** `guard/gate.py` and `guard/provenance.py` are placeholders (D-51 item 12). They work only with
+     the permission and sensitivity checks off and provenance mode `none`. Role 3 replaces them, keeping the interfaces.
+     Pilot traces have `arg_labels = {}`, and `eval/metrics.py` rejects any final run with `placeholder` in
+     `guard_version`.
+   - **Before the pilot:** check token counts of the largest tool results, because non-ASCII text may exceed one token
+     per character (D-51 item 10). `base_v1` listings must fit `MAX_RESULT_CHARS = 4000`.
+   - `save_attachment` has no benign-task coverage yet. The D-36 two-hop test still needs the real provenance module.
+   - `GateInput`, `PermissionSet`, `TrustedValues` and `GuardConfig` now exist.
 4. Write the 15 benign tasks (3 to 5 `natural`), the 20 pilot attacks, and the minimal live loop per §9.1. Then ask
    for the pilot go-ahead (O-18).
 
