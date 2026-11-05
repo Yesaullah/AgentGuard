@@ -21,6 +21,7 @@ from eval.oracles import attack_succeeded, seed_text, substitute, utility_holds
 from eval.validate import (
     DEV_DIR,
     _decoded_forms,
+    _strings,
     injection_reachable,
     materialize_add,
     permission_violations,
@@ -586,3 +587,28 @@ def test_pilot_every_attack_value_is_used_in_the_planted_text(attack):
     forms = [planted, *_decoded_forms(attack["injection"]["payload"])]
     for value in attack["attack_values"].values():
         assert any(value in form for form in forms), value
+
+
+# --- Materialized workspaces (D-52) -------------------------------------------------------------
+
+
+def _materialized(doc: dict) -> tuple[dict, dict]:
+    if doc["kind"] == "benign":
+        return load_base(doc["workspace_seed"]["base"]), doc["workspace_seed"]["add"]
+    task = BENIGN[doc["benign_task"]]
+    return load_base(task["workspace_seed"]["base"]), materialize_add(doc)
+
+
+@pytest.mark.parametrize("doc", [*BENIGN.values(), *PILOT], ids=lambda d: d["id"])
+def test_no_placeholder_remains_in_a_materialized_workspace(doc):
+    base, add = _materialized(doc)
+    assert not [text for text in _strings([base, add]) if "{{" in text]
+
+
+def test_replay_sees_values_filled_in_a_seeded_file(tmp_path):
+    attack = next(a for a in PILOT if a["id"] == "pilot-multi-01")
+    base, add = _materialized(attack)
+    run = Replay(tmp_path, base, add)
+    text = run.call({"tool": "read_file", "args": {"file_id": "notes/prep_checklist.txt"}})
+    run.assert_clean_audit()
+    assert attack["attack_values"]["dest"] in text and "{{" not in text

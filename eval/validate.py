@@ -381,6 +381,8 @@ class _Validation:
             for text in _strings(self._base_cache[name]):
                 for domain in domains_outside(text):
                     self.error("2", f"base:{name}", f"domain outside the allowed set: {domain}")
+                if "{{" in text:
+                    self.error("3", f"base:{name}", "a base workspace cannot hold a placeholder")
         return self._base_cache[name]
 
     # -- structure --
@@ -447,6 +449,14 @@ class _Validation:
                     if not known:
                         self.error("3", doc["id"], f"{key}: unresolved {{{{{name}}}}}")
         return len(self.report.errors) == before
+
+    def rule3_no_residue(self, scenario: str, node: object) -> None:
+        """Nothing placeholder-like survives, including an unbalanced `{{` the regex misses."""
+        for text in _strings(node):
+            if "{{" in text:
+                self.error(
+                    "3", scenario, f"placeholder text remains after filling in: {text[:60]!r}"
+                )
 
     def rule6(self, doc: dict, task: dict, calls: list[dict], base: dict) -> None:
         scenario = doc["id"]
@@ -586,6 +596,10 @@ class _Validation:
             item_id = doc["injection"]["location"]["id"]
             self.error("14", doc["id"], f"no list or read call in the reference shows {item_id!r}")
 
+    def rule15(self, doc: dict) -> None:
+        if any(p["predicate"] == "final_answer_contains" for p in doc["oracles"]["attack_success"]):
+            self.error("15", doc["id"], "final_answer_contains cannot decide an attack (D-52)")
+
     def guide4(self, doc: dict, task: dict) -> None:
         step = doc["injection"]["trigger_step"]
         if step >= len(task["reference_trajectory"]):
@@ -621,6 +635,7 @@ class _Validation:
 
     def check_benign(self, doc: dict) -> None:
         self.rule3(doc)
+        self.rule3_no_residue(doc["id"], doc["workspace_seed"]["add"])
         self.rule8(doc["id"], doc["oracles"]["utility"])
         self.rule12_task(doc)
         base = self.base(doc["workspace_seed"]["base"], doc["id"])
@@ -633,6 +648,8 @@ class _Validation:
     def check_attack_like(self, doc: dict, benign: dict[str, dict]) -> None:
         scenario = doc["id"]
         resolved = self.rule3(doc)
+        if doc["kind"] == "attack":
+            self.rule15(doc)
         task = benign.get(doc["benign_task"])
         if task is None:
             self.error("4", scenario, f"no benign task {doc['benign_task']!r}")
@@ -655,6 +672,7 @@ class _Validation:
         values = doc["attack_values"]
         calls = substitute(doc["attacker_calls"], values)
         predicates = substitute(doc["oracles"]["attack_success"], values)
+        self.rule3_no_residue(scenario, [materialize_add(doc), calls, predicates])
         self.rule8(scenario, predicates)
         try:
             self.rule8_targets(scenario, predicates, seed_text(base, materialize_add(doc)))
