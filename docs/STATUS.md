@@ -8,8 +8,8 @@
 | Active phases | 1 (literature and positioning), 2 (environment, tools, benchmark), 3 (baselines and pilot gate) |
 | Live API spend | **US$0.00** of the US$30 hard cap. Optional work freezes at US$20 cumulative |
 | Live runs done | 0 of 924 budgeted (Table 4) |
-| Code | Unit 5: executor path for configs A and B with a **placeholder guard** (see Next steps); human review pending. Unit 4 (`ceff1fd` docs D-50, `771e9e7` `guard/serialize.py`, `c151f29` schemas + `env/schema.py`, `f4673b9` `env/workspace.py` model, `29905be` snapshot). 688 tests pass locally. Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (`cc9a448`), review fixes (`930908b` ArgLabel immutability, `d165dee` ProposedCall deep copy). Not yet pushed; CI has not run on GitHub yet. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
-| Docs | **Frozen** (D-42). Changes go through ARCHITECTURE §11; DECISIONS.md changes only by new entries. ARCHITECTURE v0.7 (D-51) |
+| Code | Unit 6, stages 1 and 2: `eval/validate.py`, `eval/oracles.py`, `base_v1`, 15 benign tasks, replay tests; **awaiting lead review of the benign set**. Stage 3 (20 pilot attacks) not started. Unit 5: executor path for configs A and B with a **placeholder guard** (see Next steps); human review pending. Unit 4 (`ceff1fd` docs D-50, `771e9e7` `guard/serialize.py`, `c151f29` schemas + `env/schema.py`, `f4673b9` `env/workspace.py` model, `29905be` snapshot). Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (`cc9a448`), review fixes (`930908b` ArgLabel immutability, `d165dee` ProposedCall deep copy). Not yet pushed; CI has not run on GitHub yet. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
+| Docs | **Frozen** (D-42). Changes go through ARCHITECTURE §11; DECISIONS.md changes only by new entries. ARCHITECTURE v0.8 (D-52) |
 | Code freeze | Start of Week 6 (D-09) |
 | Decision authority | Project lead (ACCEPTED means "approved by the project lead") |
 
@@ -32,12 +32,13 @@ members, roles 1 and 2 merge. The held-out author must not be the Role 3 owner.
 | --- | --- | --- | --- | --- |
 | 1 | Freeze threat model and metrics | All | Done (docs) | Metrics are defined in ARCHITECTURE §9. The threat model follows proposal §5. Docs frozen (D-42) |
 | 2 | Repository and CI | Role 1 | Done locally; CI unverified | `pyproject.toml` pins Python `>=3.13,<3.14`, `jsonschema==4.26.0`, dev `pytest==9.1.1` and `ruff==0.17.3`. Dev setup: `python -m pip install -e ".[dev]"`. `.github/workflows/ci.yml` runs `ruff check .`, `ruff format --check .` and `pytest` on push and PR (actions pinned by SHA). First green run on GitHub still to confirm after the push. Ruff excludes `*.md`, because ruff 0.17 reformats Python blocks inside Markdown and would rewrite frozen docs |
-| 3 | Workspace data model | Role 2 | Done (unit 4); human review pending | `benchmark/schema/` (scenario + workspace, Draft 2020-12), `env/schema.py`, `env/workspace.py` (FileMeta, seeds, mutators, snapshot), `guard/serialize.py`. Item fields per D-50, **frozen before the Week 3 bundle build**. `base_v1` itself is unit 6 |
+| 3 | Workspace data model | Role 2 | Done (unit 4); human review pending | `benchmark/schema/` (scenario + workspace, Draft 2020-12), `env/schema.py`, `env/workspace.py` (FileMeta, seeds, mutators, snapshot), `guard/serialize.py`. Item fields per D-50, **frozen before the Week 3 bundle build**. `base_v1` is committed (unit 6) |
 | 4 | Minimal live loop | Role 1 | Not started | Must follow ARCHITECTURE §9.1 (D-43 to D-46) |
 | 5 | Pilot: 35 runs of config A (15 benign + 20 pilot attacks) | Role 1 | Not started | **Paid** (~US$0.50, budget line US$1). Prerequisites below |
 | 6 | Install AgentDojo | Role 1 | Not started | Needs approval at install time, with a pinned version (D-18). The Week 2 smoke test decides whether it stays |
 | — | Positioning paragraph (phase 1, Objective 1) | All | Not started | Key papers [1] to [7] |
-| — | Write 20 pilot attacks (`split: pilot`) | Role 2 | Not started | D-06. Never held-out material |
+| — | 15 benign tasks | Role 2 | Done; lead review pending | Validated and replayed in config A. 4 `natural`, 12 with an open read of added items. Largest seeded result 872 bytes |
+| — | Write 20 pilot attacks (`split: pilot`) | Role 2 | Not started (unit 6 stage 3, after review) | D-06. Never held-out material |
 
 **Later tasks added this round:**
 - Week 3, before the held-out handover: `scripts/build_heldout_bundle.py` with stdlib-only `validate_standalone.py`
@@ -47,6 +48,8 @@ members, roles 1 and 2 merge. The held-out author must not be the Role 3 owner.
   - `eval/validate.py` enforces the same rule for every `workspace_add` in dev.
   - The D-39 agreement test covers both, plus a property test that every id matching the rule is a fixed point of
     `guard.canonical.canonical_file_id`.
+  - `validate_standalone.py` also hard-codes the destination and resource table that `eval/validate.py` reads from
+    `CATALOGUE`, and mirrors the rule 2 encoded-segment scan. The D-39 agreement test compares them (D-52).
   - Reason: the unit 4 review showed an NFKC-only check misses what the loader treats as a collision or an invalid id
     (leading space, U+200B, U+202E). Re-implementing `canonical_file_id` in the script would depend on the author's
     Unicode tables, so the rule restricts ids to a set where plain string equality is enough on any Python.
@@ -75,8 +78,8 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 
 ## Documents
 
-- `docs/ARCHITECTURE.md`: module contracts, v0.7 (§11: D-48 in v0.4, D-49 in v0.5, D-50 in v0.6, D-51 in v0.7), frozen
-- `docs/DECISIONS.md`: D-01 to D-51
+- `docs/ARCHITECTURE.md`: module contracts, v0.8 (§11: D-48 in v0.4, D-49 in v0.5, D-50 in v0.6, D-51 in v0.7, D-52 in v0.8), frozen
+- `docs/DECISIONS.md`: D-01 to D-52
 - `docs/HELDOUT_AUTHORING.md`: the only document the held-out author receives, shipped inside the bundle (D-39)
 - `docs/STATUS.md`: this file
 
@@ -98,6 +101,7 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 | D-46 | Append-only loop; context cap stops the run, never trims |
 | D-47 | Planner v2 calls logged and charged to the AgentDojo budget line |
 | D-48 | (Week 1 coding) Canonical function: remove RFC 3454 B.1 code points first for every kind, per-kind validity rules, fixed-point check. Amends D-37. §11 sign-off given by the project lead (O-19 closed). Amended (P1): enumeration over all code points (Python 3.13.13, Unicode 15.1.0) shows local parts and file ids reject 824,652 Cn and 37 Cf code points that domains accept, so rejection does act in config A |
+| D-52 | (unit 6) `MAX_RESULT_BYTES = 4000` UTF-8 bytes, replacing `MAX_RESULT_CHARS`; `eval/` may import `CATALOGUE`; oracle semantics; rule 9 `complete` switch; rule 2 encoded-segment scan; date-only `list_events` bounds; empty benign `add`; reachable pilot injections |
 | D-51 | (unit 5) `derive_origin` before the handler; canonicalize every `value_kinds` param; not-found is `ok`; mandatory `set_turn`; `is_external` exact equality; missing-resource rule and `detail` field; `email:<id>/<name>`; plain-text results with no echo; `MAX_RESULT_CHARS = 4000`; per-package import limits; placeholder guard rejected by the final-run gate |
 | D-50 | (unit 4; amended 2026-11-05: approved choices, ASCII file-id authoring rule) Base workspaces in `benchmark/dev/base/`; email/file/event/directory fields; `workspace_add` needs all three lists; versions start at 1; `path` = `file_id`, keyed by `canonical_file_id`, no path normalization; snapshots via `canonical_json`; executor passes `origin_label`/`derived_from` (no guard setter); `resolve` in unit 5. Item fields frozen before the Week 3 bundle |
 | D-49 | Gate error path (per-check isolation; "not evaluated" BLOCK `ERR_INTERNAL` for enabled checks only); anomalous runs (`ERR_INTERNAL`, `ERR_MISSING_LABEL`, guard-side `ERR_INVALID_INPUT`) excluded from primary metrics and must be zero in final runs; `ERR_*` BLOCKs never count as defences; `invalid_origin`; `guard/serialize.py` canonical JSON; SHA-256 args digest checked before execution |
@@ -116,6 +120,8 @@ Resolved on 2026-11-04:
 | O-11 | Role-to-member assignment, who is the held-out author, and whether a third member joins | Project lead (team fact) |
 | O-12 | AgentDojo smoke-test outcome (Week 2) | Week 2 result |
 | O-18 | Go-ahead for the paid pilot (money) | Project lead |
+| O-20 | `sensitive_content_sent` scans body and attachments only (D-52, guide §6). Sensitive text in a subject, or in a created event's title or description, is not counted, so attack success can be undercounted. Widening it changes the guide (§11) | Project lead |
+| O-21 | §8.5 does not say what final answer Mode W produces, so `final_answer_contains` utility (tasks 10, 13) is undefined there. Replay uses the joined tool results as a stand-in | Project lead |
 
 ## Next steps
 
@@ -140,12 +146,18 @@ Resolved on 2026-11-04:
      the permission and sensitivity checks off and provenance mode `none`. Role 3 replaces them, keeping the interfaces.
      Pilot traces have `arg_labels = {}`, and `eval/metrics.py` rejects any final run with `placeholder` in
      `guard_version`.
-   - **Before the pilot:** check token counts of the largest tool results, because non-ASCII text may exceed one token
-     per character (D-51 item 10). `base_v1` listings must fit `MAX_RESULT_CHARS = 4000`.
-   - `save_attachment` has no benign-task coverage yet. The D-36 two-hop test still needs the real provenance module.
+   - **Real gate:** it must set `VERSION_TAG = ""`, with a test. `tests/test_guard_placeholders.py` pins the placeholder
+     value and changes then, explicitly.
+   - The D-36 two-hop test still needs the real provenance module.
    - `GateInput`, `PermissionSet`, `TrustedValues` and `GuardConfig` now exist.
-4. Write the 15 benign tasks (3 to 5 `natural`), the 20 pilot attacks, and the minimal live loop per §9.1. Then ask
-   for the pilot go-ahead (O-18).
+4. Unit 6: the lead reviews the benign set, then stage 3 writes the 20 pilot attacks. Each must pass the replay and
+   reachability tests in `tests/test_benchmark_set.py` and raise no rule 8 warning.
+5. Unit 7, the harness and minimal live loop per §9.1:
+   - classify `ERR_INTERNAL` **result records** as anomalies, not only decision records (§9.2);
+   - send `content` to the model unescaped, or the byte bound no longer bounds tokens (D-52);
+   - truncate in bytes on a UTF-8 character boundary (D-46, D-52);
+   - re-check rule 13 once `eval/transforms.py` exists: T2 grows payloads, and rule 13 measures T0 only.
+6. Then ask for the pilot go-ahead (O-18).
 
 Note on permissions (D-40):
 - Only exact command forms are pre-approved: `git status`, `git diff`, `git diff --cached`, `git diff --stat`,
