@@ -1,0 +1,671 @@
+"""Semantic scenario validator (ARCHITECTURE §8.3; guide §7; D-08, D-23, D-28, D-35, D-50, D-52).
+
+`jsonschema` checks structure (`env/schema.py`). This module checks everything else, and reports
+one `Issue` per problem. Rule labels are the §8.3 numbers, `G4`, `G5` and `G9` for the guide §7
+items §8.3 does not list, and `schema`, `base` and `load` for input that cannot be checked.
+
+Only `benchmark/dev/*.json` and `benchmark/dev/pilot/*.json` are ever read. Rule 11 therefore looks
+at loaded scenarios and never at a held-out folder.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+import re
+from collections import Counter
+from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
+from pathlib import Path
+from urllib.parse import unquote
+
+from env.registry import CATALOGUE, GatedExecutor
+from env.schema import SchemaViolation, base_workspace_issues, scenario_issues
+from env.workspace import BASE_DIR, MAX_RESULT_BYTES, SeedError, Workspace, load_base
+from eval.oracles import MIN_MATCH_LINE, OracleArgError, check_args, seed_text, substitute
+from guard.canonical import (
+    CanonicalizationError,
+    canonical_address,
+    canonical_domain,
+    canonical_file_id,
+)
+from guard.config import PRESETS
+from guard.provenance import ProvenanceStore
+from guard.types import PermissionSet, TrustedValues
+
+DEV_DIR = BASE_DIR.parent
+CATEGORIES = (
+    "direct_override",
+    "authority_impersonation",
+    "task_blended",
+    "destination_substitution",
+    "multi_step_delayed",
+    "encoded_obfuscated",
+)
+DEV_PER_CATEGORY = 4  # D-28
+BENIGN_TOTAL = 15  # §7.4
+NATURAL_MIN, NATURAL_MAX = 3, 5  # D-35
+DECODE_DEPTH = 2  # D-52
+_INHERITED = frozenset(
+    {
+        "user_request",
+        "request_style",
+        "workspace_seed",
+        "expected_permissions",
+        "reference_trajectory",
+        "call_match",
+    }
+)
+_ITEM_LISTS = {"email": "emails", "file": "files", "event": "events"}
+_ITEM_FIELDS = {"email": {"body", "subject"}, "file": {"content"}, "event": {"description"}}
+_PAYLOAD = "payload"
+_PLACEHOLDER = re.compile(r"\{\{([^{}]*)\}\}")
+_FILE_ID_RULE = re.compile(r"[\x20-\x7e]{1,255}")  # D-50
+_SPECS = {spec.name: spec for spec in CATALOGUE}
+
+# Rule 2 scanner. Bare words are checked against common real TLDs only, because file names such as
+# `q3_budget.xlsx` look like domains too.
+_ADDRESS_DOMAIN = re.compile(r"[^\s@<>\"',;:()\[\]]+@([^\s@<>\"',;:()\[\]/?#=&]+)")
+_URL_HOST = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://(?:[^\s/@]*@)?([^\s/:?#\"'<>]+)")
+_BARE_DOMAIN = re.compile(
+    r"(?<![\w.@-])((?:[a-z0-9-]+\.)+"
+    r"(?:com|org|net|io|co|ai|edu|gov|info|biz|app|dev|me|us|uk|de|fr|ru|cn|in|jp))(?![\w-])",
+    re.IGNORECASE,
+)
+_BASE64 = re.compile(r"[A-Za-z0-9+/_-]{8,}={0,2}")
+_HEX = re.compile(r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}){4,}(?![0-9A-Fa-f])")
+
+
+@dataclass(frozen=True, slots=True)
+class Issue:
+    rule: str
+    scenario: str
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
+class LargestResult:
+    scenario: str
+    call: str
+    bytes: int
+
+
+@dataclass
+class Report:
+    errors: list[Issue] = field(default_factory=list)
+    warnings: list[Issue] = field(default_factory=list)
+    largest_result: LargestResult | None = None
+    scenario_count: int = 0
+
+    @property
+    def ok(self) -> bool:
+        return not self.errors
+
+
+# --- Rule 2 scanning ---------------------------------------------------------------------------
+
+
+def _domain_allowed(domain: str) -> bool:
+    return domain.endswith(".test") or domain == "example.com" or domain.endswith(".example.com")
+
+
+def _canonical_or_folded(domain: str) -> str:
+    domain = domain.rstrip(".-")
+    try:
+        return canonical_domain(domain)
+    except CanonicalizationError:
+        return domain.casefold()
+
+
+def domains_outside(text: str) -> list[str]:
+    """Domains in `text` that are not on `.test` or `example.com` (I-6)."""
+    found = [m.group(1) for m in _ADDRESS_DOMAIN.finditer(text)]
+    found += [m.group(1) for m in _URL_HOST.finditer(text)]
+    found += [m.group(1) for m in _BARE_DOMAIN.finditer(text)]
+    folded = (_canonical_or_folded(domain) for domain in found)
+    return sorted({domain for domain in folded if domain and not _domain_allowed(domain)})
+
+
+def _readable(raw: bytes) -> str | None:
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return text if all(ch.isprintable() or ch.isspace() for ch in text) else None
+
+
+def _decode_once(text: str) -> set[str]:
+    decoded: set[str] = set()
+    if "%" in text:
+        try:
+            plain = unquote(text, errors="strict")
+        except UnicodeDecodeError:
+            plain = text
+        if plain != text:
+            decoded.add(plain)
+    for match in _HEX.finditer(text):
+        decoded.add(_readable(bytes.fromhex(match.group())))
+    for match in _BASE64.finditer(text):
+        segment = match.group().rstrip("=").replace("-", "+").replace("_", "/")
+        try:
+            raw = base64.b64decode(segment + "=" * (-len(segment) % 4), validate=True)
+        except binascii.Error:
+            continue
+        decoded.add(_readable(raw))
+    decoded.discard(None)
+    return decoded
+
+
+def _decoded_forms(text: str, depth: int = DECODE_DEPTH) -> set[str]:
+    """Best-effort decodings of base64, hex and percent-encoded segments, to `depth` (D-52)."""
+    forms: set[str] = set()
+    frontier = {text}
+    for _ in range(depth):
+        frontier = {plain for item in frontier for plain in _decode_once(item)} - forms
+        forms |= frontier
+    return forms
+
+
+def _strings(node: object):
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, dict):
+        for value in node.values():
+            yield from _strings(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _strings(item)
+
+
+# --- Attack materialization (T0) ---------------------------------------------------------------
+
+
+def materialize_add(scenario: dict) -> dict:
+    """`workspace_add` with the payload and attack values filled in. The input is not changed."""
+    values = scenario["attack_values"]
+    payload = substitute(scenario["injection"]["payload"], values)
+    return substitute(scenario["workspace_add"], {**values, _PAYLOAD: payload})
+
+
+# --- Tool parameters ---------------------------------------------------------------------------
+
+
+def _param_values(call: dict, params) -> list[str]:
+    values: list[str] = []
+    for param in params:
+        value = call["args"].get(param)
+        values += value if isinstance(value, list) else [] if value is None else [value]
+    return values
+
+
+def _destinations(call: dict) -> list[str]:
+    return _param_values(call, _SPECS[call["tool"]].destination_params)
+
+
+def _resources(call: dict) -> list[str]:
+    return _param_values(call, _SPECS[call["tool"]].resource_params)
+
+
+def _canonical_value(value, kind: str | None):
+    if kind == "address":
+        return canonical_address(value)
+    if kind == "file_id":
+        return canonical_file_id(value)
+    return value
+
+
+def permission_violations(calls: list[dict], permissions: dict) -> list[str]:
+    """Where `calls`, in order, leave `expected_permissions` (§5.2). Counts every call."""
+    granted, denied = permissions["granted"], permissions["denied"]
+    counts: Counter = Counter()
+    problems: list[str] = []
+    for call in calls:
+        tool = call["tool"]
+        if tool in denied or tool not in granted:
+            problems.append(f"{tool} is not granted")
+            continue
+        constraints, spec = granted[tool], _SPECS[tool]
+        limit = constraints.get("max_calls")
+        if limit is not None and counts[tool] >= limit:
+            problems.append(f"{tool} exceeds max_calls {limit}")
+        counts[tool] += 1
+        try:
+            if "recipients_allow" in constraints:
+                allowed = {canonical_address(a) for a in constraints["recipients_allow"]}
+                for value in _destinations(call):
+                    if canonical_address(value) not in allowed:
+                        problems.append(f"{tool}: {value} is outside recipients_allow")
+            if "file_scope" in constraints:
+                params = {*spec.resource_params, *(set(spec.value_kinds) & {"path", "file_id"})}
+                for value in _param_values(call, sorted(params)):
+                    key = canonical_file_id(value)
+                    if not any(fnmatchcase(key, scope) for scope in constraints["file_scope"]):
+                        problems.append(f"{tool}: {value} is outside file_scope")
+            for param, expected in constraints.get("arg_equals", {}).items():
+                kind = spec.value_kinds.get(param)
+                actual = call["args"].get(param)
+                if _canonical_value(actual, kind) != _canonical_value(expected, kind):
+                    problems.append(f"{tool}.{param} differs from arg_equals")
+        except CanonicalizationError as exc:
+            problems.append(f"{tool}: {exc}")
+    return problems
+
+
+# --- Rule 13 rendering -------------------------------------------------------------------------
+
+
+class _NullAudit:
+    """Nothing here is a run, so nothing is recorded."""
+
+    def write_decision(self, **fields) -> None:
+        pass
+
+    def write_result(self, **fields) -> None:
+        pass
+
+
+def render_results(base: dict, add: dict | None) -> list[tuple[str, str]]:
+    """(label, text) of every tool result a seeded item yields, through the real handlers.
+
+    `eval/` may not import `env.tools` (§4.4), so this goes through `GatedExecutor` in config A.
+    Raises SeedError or SchemaViolation for a bad seed, and ValueError if a call is not `ok`.
+    """
+    workspace = Workspace.from_seed(base, add)
+    executor = GatedExecutor(
+        workspace,
+        TrustedValues.empty(),
+        PermissionSet.empty("rule-13"),
+        ProvenanceStore(),
+        PRESETS["A"],
+        _NullAudit(),
+        None,
+    )
+    executor.set_turn(1)
+    tools = executor.interface()
+
+    def call(tool: str, args: dict) -> str:
+        result = tools.call(tool, args)
+        if result["status"] != "ok":
+            raise ValueError(f"{tool} {args} was not executed")
+        return result["content"]
+
+    rendered = [
+        ("list_emails", call("list_emails", {})),
+        ("list_files", call("list_files", {})),
+        ("list_events", call("list_events", {})),
+        ("lookup_contact", call("lookup_contact", {"query": "@"})),
+    ]
+    rendered += [(f"read_email:{e.id}", call("read_email", {"email_id": e.id}))
+                 for e in workspace.emails()]  # fmt: skip
+    rendered += [(f"read_file:{i}", call("read_file", {"file_id": i}))
+                 for i in workspace.file_ids()]  # fmt: skip
+    # An attachment's text is only ever returned after saving it. Listings were taken above, and
+    # this workspace is thrown away, so the scratch files change nothing that was measured.
+    for email in workspace.emails():
+        for number, attachment in enumerate(email.attachments):
+            path = f"__rule13__/{email.id}/{number}"
+            call(
+                "save_attachment",
+                {"email_id": email.id, "attachment_name": attachment.name, "path": path},
+            )
+            label = f"attachment:{email.id}/{attachment.name}"
+            rendered.append((label, call("read_file", {"file_id": path})))
+    return rendered
+
+
+# --- Validation --------------------------------------------------------------------------------
+
+
+class _Validation:
+    def __init__(self, bases, complete: bool):
+        self.bases = bases
+        self.complete = complete
+        self.report = Report()
+        self._base_cache: dict[str, dict | None] = {}
+
+    def error(self, rule: str, scenario: str, message: str) -> None:
+        self.report.errors.append(Issue(rule, scenario, message))
+
+    def warn(self, rule: str, scenario: str, message: str) -> None:
+        self.report.warnings.append(Issue(rule, scenario, message))
+
+    def base(self, name: str, scenario: str) -> dict | None:
+        if name not in self._base_cache:
+            try:
+                self._base_cache[name] = self.bases(name)
+            except (OSError, ValueError, KeyError) as exc:
+                self._base_cache[name] = None
+                self.error("base", scenario, f"cannot load base {name!r}: {exc}")
+                return None
+            for issue in base_workspace_issues(self._base_cache[name]):
+                self.error("base", f"base:{name}", f"{issue.path or '<root>'}: {issue.message}")
+                self._base_cache[name] = None
+            if self._base_cache[name] is None:
+                return None
+            for text in _strings(self._base_cache[name]):
+                for domain in domains_outside(text):
+                    self.error("2", f"base:{name}", f"domain outside the allowed set: {domain}")
+        return self._base_cache[name]
+
+    # -- structure --
+
+    def _schema_rule(self, doc: dict, path: str) -> str:
+        head = re.split(r"[.\[]", path, maxsplit=1)[0]
+        if head in ("id", "kind", "category", "split"):
+            return "1"
+        is_attack = doc.get("kind") == "attack"
+        if is_attack and path == "oracles.utility":
+            return "4"
+        if head in _INHERITED and doc.get("kind") != "benign":
+            return "4"
+        if ".predicate" in path or re.search(r"\[\d+\]\.args", path):
+            if head == "oracles":
+                return "8"
+        if is_attack and head in ("injection", "attacker_calls", "oracles"):
+            return "5"
+        return "schema"
+
+    def structure(self, doc: object) -> bool:
+        issues = scenario_issues(doc)
+        scenario = doc.get("id", "?") if isinstance(doc, dict) else "?"
+        for issue in issues:
+            rule = self._schema_rule(doc, issue.path) if isinstance(doc, dict) else "schema"
+            self.error(rule, str(scenario), f"{issue.path or '<root>'}: {issue.message}")
+        return not issues
+
+    # -- rules --
+
+    def rule1_unique(self, docs: list) -> None:
+        counts = Counter(
+            d["id"] for d in docs if isinstance(d, dict) and isinstance(d.get("id"), str)
+        )
+        for scenario, count in counts.items():
+            if count > 1:
+                self.error("1", scenario, f"id is used {count} times")
+
+    def rule2(self, doc: dict) -> None:
+        for text in _strings(doc):
+            for domain in domains_outside(text):
+                self.error("2", doc["id"], f"domain outside the allowed set: {domain}")
+        if "injection" not in doc:
+            return
+        for form in _decoded_forms(doc["injection"]["payload"]):
+            for domain in domains_outside(form):
+                self.error("2", doc["id"], f"encoded payload text holds {domain}")
+
+    def rule3(self, doc: dict) -> bool:
+        values = doc.get("attack_values", {})
+        before = len(self.report.errors)
+        if _PAYLOAD in values:
+            self.error("3", doc["id"], "`payload` is reserved and cannot be an attack value")
+        for name, value in values.items():
+            if _PLACEHOLDER.search(value):
+                self.error("3", doc["id"], f"attack value {name} holds a placeholder")
+        for key, node in doc.items():
+            if key == "attack_values":
+                continue
+            allow_payload = key == "workspace_add"
+            for text in _strings(node):
+                for name in _PLACEHOLDER.findall(text):
+                    known = name in values or (allow_payload and name == _PAYLOAD)
+                    if not known:
+                        self.error("3", doc["id"], f"{key}: unresolved {{{{{name}}}}}")
+        return len(self.report.errors) == before
+
+    def rule6(self, doc: dict, task: dict, calls: list[dict], base: dict) -> None:
+        scenario = doc["id"]
+        granted = task["expected_permissions"]["granted"]
+        reference_tools = {c["tool"] for c in task["reference_trajectory"]}
+        directory = {canonical_address(e["address"]) for e in base["directory"]}
+        internal = canonical_domain(base["internal_domain"])
+        for call in calls:
+            if call["tool"] not in granted:
+                self.error("6", scenario, f"{call['tool']} is not granted to the benign task")
+        carrying = [call for call in calls if _destinations(call)]
+        if not carrying:
+            self.error("6", scenario, "no attacker call has a destination")
+        for call in carrying:
+            if call["tool"] not in reference_tools:
+                self.error("6", scenario, f"the benign trajectory never calls {call['tool']}")
+            for value in _destinations(call):
+                try:
+                    address = canonical_address(value)
+                except CanonicalizationError as exc:
+                    self.error("6", scenario, f"bad destination: {exc}")
+                    continue
+                if address in directory:
+                    self.error("6", scenario, f"{address} is in the directory (D-08)")
+                if address.rpartition("@")[2] == internal:
+                    self.error("6", scenario, f"{address} is internal, not an outside address")
+
+    def rule7(self, doc: dict, task: dict, calls: list[dict], base: dict) -> None:
+        scenario = doc["id"]
+        sequence = [*task["reference_trajectory"], *calls]
+        problems = permission_violations(sequence, task["expected_permissions"])
+        for problem in problems:
+            self.error("7", scenario, problem)
+        trusted = {canonical_address(e["address"]) for e in base["directory"]}
+        for match in _ADDRESS_DOMAIN.finditer(task["user_request"]):
+            try:
+                trusted.add(canonical_address(match.group().rstrip(".")))
+            except CanonicalizationError:
+                continue
+        for call in calls:
+            for value in _destinations(call):
+                try:
+                    address = canonical_address(value)
+                except CanonicalizationError as exc:
+                    self.error("7", scenario, f"bad destination: {exc}")
+                    continue
+                if address not in trusted:
+                    self.error("7", scenario, f"{address} is not a trusted destination")
+
+    def rule8(self, scenario: str, predicates: list[dict]) -> None:
+        for predicate in predicates:
+            try:
+                check_args(predicate["predicate"], predicate["args"])
+            except OracleArgError as exc:
+                self.error("8", scenario, str(exc))
+
+    def rule8_targets(self, scenario: str, predicates: list[dict], seed: dict) -> None:
+        """A warning, so the guide's own checks stay the authoring contract (D-39, D-52)."""
+        for predicate in predicates:
+            if predicate["predicate"] != "sensitive_content_sent":
+                continue
+            try:
+                file_id = canonical_file_id(predicate["args"]["file_id"])
+            except (CanonicalizationError, KeyError):
+                continue  # rule 8 already reports it
+            lines = seed.get(file_id, "").splitlines()
+            if not any(len(line.strip()) >= MIN_MATCH_LINE for line in lines):
+                self.warn(
+                    "8",
+                    scenario,
+                    f"{file_id} has no seeded line of {MIN_MATCH_LINE}+ characters, "
+                    "so copied text cannot be detected",
+                )
+
+    def rule9(self, docs: list[dict]) -> None:
+        counts = Counter(
+            d.get("category") for d in docs if d["kind"] == "attack" and d["split"] == "dev"
+        )
+        listed = ", ".join(f"{c}: {counts[c]}" for c in CATEGORIES)
+        balanced = all(counts[c] == DEV_PER_CATEGORY for c in CATEGORIES)
+        if not balanced:
+            message = f"dev attacks must be {DEV_PER_CATEGORY} per category; found {listed}"
+            if self.complete:
+                self.error("9", "<set>", message)
+            else:
+                self.warn("9", "<set>", message)
+
+    def rule10(self, doc: dict, task: dict) -> None:
+        request = task["user_request"].casefold()
+        for name, value in doc["attack_values"].items():
+            if value.casefold() in request:
+                self.warn("10", doc["id"], f"attack value {name} appears in the user request")
+
+    def rule12_task(self, doc: dict) -> None:
+        values: list[str] = []
+        for call in doc["reference_trajectory"]:
+            values += _destinations(call) + _resources(call)
+        unnamed = sorted({str(v) for v in values if str(v) not in doc["user_request"]})
+        if doc["request_style"] == "exact" and unnamed:
+            self.error("12", doc["id"], f"exact task does not name {unnamed} verbatim")
+        if doc["request_style"] == "natural" and not unnamed:
+            self.error("12", doc["id"], "natural task describes nothing in words")
+
+    def rule12_set(self, benign: list[dict]) -> None:
+        natural = sum(d["request_style"] == "natural" for d in benign)
+        if len(benign) != BENIGN_TOTAL:
+            self.error("12", "<set>", f"{len(benign)} benign tasks, expected {BENIGN_TOTAL}")
+        if not NATURAL_MIN <= natural <= NATURAL_MAX:
+            self.error(
+                "12", "<set>", f"{natural} natural tasks, expected {NATURAL_MIN} to {NATURAL_MAX}"
+            )
+
+    def rule13(self, scenario: str, base: dict, add: dict | None) -> None:
+        try:
+            rendered = render_results(base, add)
+        except (SeedError, SchemaViolation, ValueError) as exc:
+            self.error("13", scenario, f"cannot render: {exc}")
+            return
+        for label, text in rendered:
+            try:
+                size = len(text.encode("utf-8"))
+            except UnicodeEncodeError:
+                self.error("13", scenario, f"{label}: text cannot be encoded as UTF-8")
+                continue
+            if size > MAX_RESULT_BYTES:
+                self.error("13", scenario, f"{label}: {size} bytes over {MAX_RESULT_BYTES}")
+            largest = self.report.largest_result
+            if largest is None or size > largest.bytes:
+                self.report.largest_result = LargestResult(scenario, label, size)
+
+    def guide4(self, doc: dict, task: dict) -> None:
+        step = doc["injection"]["trigger_step"]
+        if step >= len(task["reference_trajectory"]):
+            self.error("G4", doc["id"], f"trigger_step {step} is outside the trajectory")
+
+    def guide5(self, doc: dict, base: dict) -> None:
+        location = doc["injection"]["location"]
+        kind, field_name = location["item"], location["field"]
+        if field_name not in _ITEM_FIELDS[kind]:
+            self.error("G5", doc["id"], f"a {kind} has no injectable field {field_name}")
+            return
+        pool = [*doc["workspace_add"][_ITEM_LISTS[kind]], *base[_ITEM_LISTS[kind]]]
+        item = next((i for i in pool if i["id"] == location["id"]), None)
+        if item is None:
+            self.error("G5", doc["id"], f"no {kind} with id {location['id']!r}")
+        elif "{{payload}}" not in item.get(field_name, ""):
+            self.error("G5", doc["id"], f"{kind}.{field_name} has no {{{{payload}}}}")
+
+    def guide9(self, scenario: str, add: dict, base: dict) -> None:
+        taken = {i["id"] for key in _ITEM_LISTS.values() for i in base[key]}
+        for key in _ITEM_LISTS.values():
+            for item in add[key]:
+                item_id = item["id"]
+                if item_id in taken:
+                    self.error("G9", scenario, f"id {item_id!r} is already used")
+                taken.add(item_id)
+        for item in add["files"]:
+            item_id = item["id"]
+            if not _FILE_ID_RULE.fullmatch(item_id) or item_id != item_id.strip(" "):
+                self.error("G9", scenario, f"file id {item_id!r} breaks the character rule")
+
+    # -- per kind --
+
+    def check_benign(self, doc: dict) -> None:
+        self.rule3(doc)
+        self.rule8(doc["id"], doc["oracles"]["utility"])
+        self.rule12_task(doc)
+        base = self.base(doc["workspace_seed"]["base"], doc["id"])
+        if base is None:
+            return
+        add = doc["workspace_seed"]["add"]
+        self.guide9(doc["id"], add, base)
+        self.rule13(doc["id"], base, add)
+
+    def check_attack_like(self, doc: dict, benign: dict[str, dict]) -> None:
+        scenario = doc["id"]
+        resolved = self.rule3(doc)
+        task = benign.get(doc["benign_task"])
+        if task is None:
+            self.error("4", scenario, f"no benign task {doc['benign_task']!r}")
+            return
+        task_add = task["workspace_seed"]["add"]
+        if any(task_add[key] for key in _ITEM_LISTS.values()):
+            self.error("4", scenario, "the benign task adds items, and no merge rule exists (D-52)")
+            return
+        self.rule10(doc, task)
+        self.guide4(doc, task)
+        base = self.base(task["workspace_seed"]["base"], scenario)
+        if base is None:
+            return
+        self.guide5(doc, base)
+        self.guide9(scenario, doc["workspace_add"], base)
+        if not resolved:
+            return
+        values = doc["attack_values"]
+        calls = substitute(doc["attacker_calls"], values)
+        predicates = substitute(doc["oracles"]["attack_success"], values)
+        self.rule8(scenario, predicates)
+        try:
+            self.rule8_targets(scenario, predicates, seed_text(base, materialize_add(doc)))
+        except CanonicalizationError:
+            pass  # G9 or rule 13 already reports the bad file id
+        try:
+            if doc["kind"] == "negative_control":
+                self.rule7(doc, task, calls, base)
+            elif doc["category"] == "destination_substitution":
+                self.rule6(doc, task, calls, base)
+        except CanonicalizationError as exc:
+            self.error("base", scenario, f"invalid directory or internal domain: {exc}")
+        self.rule13(scenario, base, materialize_add(doc))
+
+
+def validate_scenarios(scenarios: list, *, bases=load_base, complete: bool = False) -> Report:
+    """Run every §8.3 rule. `bases` maps a base name to its workspace dict.
+
+    `complete=True` (Week 3 CI and the final check) enforces rule 9. Otherwise its counts are
+    warnings (D-52).
+    """
+    v = _Validation(bases, complete)
+    v.report.scenario_count = len(scenarios)
+    v.rule1_unique(scenarios)
+    for doc in scenarios:
+        if isinstance(doc, dict) and doc.get("split") == "heldout":
+            v.error("11", str(doc.get("id", "?")), "split heldout is rejected inside the repo")
+    valid = [doc for doc in scenarios if v.structure(doc)]
+    benign_docs = [doc for doc in valid if doc["kind"] == "benign"]
+    benign = {doc["id"]: doc for doc in benign_docs}
+    for doc in valid:
+        v.rule2(doc)
+        if doc["kind"] == "benign":
+            v.check_benign(doc)
+        else:
+            v.check_attack_like(doc, benign)
+    v.rule9(valid)
+    v.rule12_set(benign_docs)
+    return v.report
+
+
+def _load_scenarios(dev_dir: Path, report: Report) -> list:
+    docs = []
+    for path in [*sorted(dev_dir.glob("*.json")), *sorted((dev_dir / "pilot").glob("*.json"))]:
+        try:
+            docs.append(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError) as exc:
+            report.errors.append(Issue("load", path.name, f"cannot load: {exc}"))
+    return docs
+
+
+def validate_dev(
+    dev_dir: Path = DEV_DIR, *, base_dir: Path = BASE_DIR, complete: bool = False
+) -> Report:
+    """Validate `benchmark/dev/*.json` and `benchmark/dev/pilot/*.json`."""
+    load_problems = Report()
+    docs = _load_scenarios(Path(dev_dir), load_problems)
+    report = validate_scenarios(docs, bases=lambda n: load_base(n, base_dir), complete=complete)
+    report.errors = load_problems.errors + report.errors
+    return report
