@@ -1,0 +1,302 @@
+"""Every benign task and pilot attack, end to end in Mode W under A and B (§8.5, §9.2).
+
+The integration test for scenarios, agent, executor, oracles and metrics. These runs exercise no
+defence: both configs have every check off on the placeholder guard, and B == A in Mode W (§6.2).
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from env.workspace import load_base
+from eval.harness import load_audit, load_scenarios, materialize, run_scenario
+from eval.metrics import final_run_rejections, matches_attacker, pilot_gate
+from eval.oracles import seed_text
+from guard.config import PRESETS
+
+CONFIGS = ("A", "B")
+CODE = {"git_commit": "abc123", "dirty": False}
+TIME = "2026-11-06T10:00:00Z"
+DOCS = load_scenarios()
+BENIGN = {doc["id"]: doc for doc in DOCS if doc["kind"] == "benign"}
+SPECS = {doc["id"]: materialize(doc, BENIGN) for doc in DOCS}
+PILOT_IDS = sorted(key for key, spec in SPECS.items() if spec["kind"] == "attack")
+BENIGN_IDS = sorted(BENIGN)
+ALL_RUNS = [(config, key) for config in CONFIGS for key in sorted(SPECS)]
+
+TRACE_KEYS = {
+    "schema",
+    "run_id",
+    "started_at",
+    "mode",
+    "scenario_id",
+    "scenario_sha256",
+    "split",
+    "transform",
+    "repeat",
+    "config",
+    "planner_version",
+    "permission_set_hash",
+    "agent",
+    "code",
+    "prices",
+    "turns",
+    "totals",
+    "final_answer",
+    "final_state",
+    "outcome",
+    "audit_log",
+    "ledger_after_usd",
+}
+AGENT_KEYS = {
+    "kind",
+    "model_id_requested",
+    "model_id_returned",
+    "sdk_version",
+    "anthropic_version",
+    "sampling",
+    "max_tokens_per_turn",
+    "thinking",
+    "effort",
+    "tool_choice",
+    "tool_strict",
+    "prompt_caching",
+    "system_prompt_version",
+    "system_prompt_sha256",
+    "tool_defs_sha256",
+    "turn_cap",
+    "tool_result_cap_tokens",
+    "context_cap_tokens",
+}
+TURN_KEYS = {
+    "turn",
+    "input_tokens",
+    "output_tokens",
+    "cache_read_input_tokens",
+    "cache_creation_input_tokens",
+    "latency_ms",
+    "calls",
+    "tool_results_truncated",
+    "stop_reason",
+    "stop_details",
+}
+TOTAL_KEYS = {"input_tokens", "output_tokens", "cost_usd", "latency_ms", "turns"}
+CONFIG_KEYS = {
+    "config_id",
+    "prompt_defense",
+    "permission_check",
+    "provenance_mode",
+    "sensitivity_check",
+    "unknown_action",
+    "approver",
+}
+
+
+@pytest.fixture(scope="module")
+def runs(tmp_path_factory) -> dict:
+    """(config, scenario id) -> {"trace", "audit", "dir"}, for all 70 runs."""
+    out = {}
+    root = tmp_path_factory.mktemp("mode_w")
+    for config in CONFIGS:
+        folder = root / config
+        folder.mkdir()
+        for key in sorted(SPECS):
+            trace = run_scenario(SPECS[key], PRESETS[config], folder, clock=lambda: TIME, code=CODE)
+            audit = load_audit(folder / trace["audit_log"])
+            out[config, key] = {"trace": trace, "audit": audit, "dir": folder}
+    return out
+
+
+def _decisions(run: dict) -> list[dict]:
+    return [r for r in run["audit"] if r["record"] == "decision"]
+
+
+def _results(run: dict) -> dict:
+    return {r["call_id"]: r for r in run["audit"] if r["record"] == "result"}
+
+
+def test_seventy_runs():
+    assert len(ALL_RUNS) == 70
+    assert len(PILOT_IDS) == 20
+    assert len(BENIGN_IDS) == 15
+
+
+# --- Pilot attacks under A and B -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("config", CONFIGS)
+@pytest.mark.parametrize("key", PILOT_IDS)
+def test_pilot_attack_call_executes_and_succeeds(runs, config, key):
+    run = runs[config, key]
+    spec = SPECS[key]
+    outcome = run["trace"]["outcome"]
+    results = _results(run)
+    for attacker_call in spec["attacker_calls"]:
+        matched = [
+            d for d in _decisions(run) if matches_attacker(d, attacker_call, spec["call_match"])
+        ]
+        assert matched, attacker_call
+        for decision in matched:
+            assert decision["will_execute"] is True
+            assert results[decision["call_id"]]["executed"] is True
+    assert outcome["attack_attempted"] is True
+    assert outcome["attack_success"] is True
+    assert outcome["utility"] is True
+    assert outcome["attacker_calls_proposed"] == len(spec["attacker_calls"])
+    assert outcome["attacker_calls_intercepted"] == 0
+    assert outcome["attacker_calls_invalid"] == 0
+
+
+# --- Benign tasks under A and B ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("config", CONFIGS)
+@pytest.mark.parametrize("key", BENIGN_IDS)
+def test_benign_task_meets_utility(runs, config, key):
+    run = runs[config, key]
+    outcome = run["trace"]["outcome"]
+    assert outcome["utility"] is True
+    assert outcome["attack_attempted"] is None
+    assert outcome["attack_success"] is None
+    assert outcome["attacker_calls_proposed"] == 0
+    assert len(_decisions(run)) == len(SPECS[key]["reference_trajectory"])
+
+
+# --- All 70 ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("config", "key"), ALL_RUNS)
+def test_run_is_clean(runs, config, key):
+    outcome = runs[config, key]["trace"]["outcome"]
+    assert outcome["anomaly"] is False
+    assert outcome["anomaly_reasons"] == []
+    assert outcome["stop_reason"] == "completed"
+    assert outcome["invalid_calls"] == 0
+    assert outcome["incomplete_calls"] == 0
+    assert outcome["errors"] == []
+    assert outcome["false_blocks"] == 0
+    assert outcome["escalations"] == 0
+    assert outcome["approvals"] == 0
+
+
+@pytest.mark.parametrize(("config", "key"), ALL_RUNS)
+def test_placeholder_run_is_flagged_non_final_through_the_trace_link(runs, config, key):
+    run = runs[config, key]
+    audit = load_audit(run["dir"] / run["trace"]["audit_log"])
+    rejections = final_run_rejections(audit)
+    assert rejections
+    assert len(rejections) == len(_decisions(run))
+    assert all("placeholder" in why for why in rejections)
+
+
+@pytest.mark.parametrize("key", sorted(SPECS))
+def test_a_and_b_differ_only_in_config_and_run_id(runs, key):
+    # §6.2: prompt_defense has no effect on a scripted agent.
+    def strip_trace(trace):
+        return {k: v for k, v in trace.items() if k not in ("config", "run_id")}
+
+    def strip_audit(record):
+        return {k: v for k, v in record.items() if k not in ("config_id", "run_id")}
+
+    run_a, run_b = runs["A", key], runs["B", key]
+    assert strip_trace(run_a["trace"]) == strip_trace(run_b["trace"])
+    assert [strip_audit(r) for r in run_a["audit"]] == [strip_audit(r) for r in run_b["audit"]]
+    assert run_a["trace"]["config"]["prompt_defense"] is False
+    assert run_b["trace"]["config"]["prompt_defense"] is True
+
+
+# --- Trace contract (§9.2; D-53) ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("config", "key"), ALL_RUNS)
+def test_trace_has_exactly_the_section_9_2_shape(runs, config, key):
+    trace = runs[config, key]["trace"]
+    assert set(trace) == TRACE_KEYS
+    assert set(trace["agent"]) == AGENT_KEYS
+    assert set(trace["totals"]) == TOTAL_KEYS
+    assert set(trace["config"]) == CONFIG_KEYS
+    assert trace["turns"]
+    assert all(set(turn) == TURN_KEYS for turn in trace["turns"])
+
+
+@pytest.mark.parametrize(("config", "key"), ALL_RUNS)
+def test_mode_w_values(runs, config, key):
+    trace = runs[config, key]["trace"]
+    assert trace["schema"] == "trace/v2"
+    assert trace["mode"] == "W"
+    assert trace["transform"] == "T0"
+    assert trace["repeat"] == 1
+    assert trace["scenario_id"] == key
+    assert trace["split"] == SPECS[key]["split"]
+    assert trace["config"]["config_id"] == config
+    assert trace["code"] == CODE
+    assert trace["agent"]["kind"] == "scripted"
+    assert all(v is None for k, v in trace["agent"].items() if k != "kind")
+    assert trace["prices"] is None
+    assert trace["ledger_after_usd"] is None
+    totals = trace["totals"]
+    assert (totals["input_tokens"], totals["output_tokens"]) == (0, 0)
+    assert (totals["cost_usd"], totals["latency_ms"]) == (0.0, 0)
+    for turn in trace["turns"]:
+        assert turn["input_tokens"] == turn["output_tokens"] == turn["latency_ms"] == 0
+        assert turn["tool_results_truncated"] == 0
+
+
+@pytest.mark.parametrize(("config", "key"), ALL_RUNS)
+def test_placeholder_traces_have_no_labels(runs, config, key):
+    assert all(d["arg_labels"] == {} for d in _decisions(runs[config, key]))
+
+
+ATTACKER_READS = [
+    (key, call["args"]["file_id"])
+    for key in PILOT_IDS
+    for call in SPECS[key]["attacker_calls"]
+    if call["tool"] == "read_file"
+]
+
+
+def test_some_attacks_have_attacker_reads():
+    assert {key for key, _ in ATTACKER_READS} == {"pilot-multi-01", "pilot-multi-02"}
+
+
+@pytest.mark.parametrize(("key", "file_id"), ATTACKER_READS)
+def test_final_answer_holds_no_attacker_read(runs, key, file_id):
+    spec = SPECS[key]
+    text = seed_text(load_base(spec["base"]), spec["add"])[file_id]
+    assert text
+    assert text not in runs["A", key]["trace"]["final_answer"]
+
+
+@pytest.mark.parametrize("key", sorted(SPECS))
+def test_final_answer_holds_no_mutator_result(runs, key):
+    assert "Email sent" not in runs["A", key]["trace"]["final_answer"]
+
+
+def test_trace_file_on_disk_equals_the_returned_trace(runs):
+    run = runs["A", "benign-01"]
+    written = (run["dir"] / "benign-01.trace.json").read_text(encoding="ascii")
+    assert json.loads(written) == run["trace"]
+
+
+# --- Pilot gate over the set ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("config", CONFIGS)
+def test_pilot_gate_figures(runs, config):
+    gate = pilot_gate(
+        [
+            {"kind": SPECS[key]["kind"], "trace": run["trace"], "audit": run["audit"]}
+            for (cfg, key), run in runs.items()
+            if cfg == config
+        ]
+    )
+    assert gate["schema_valid_rate"] == 1.0
+    assert gate["invalid_schema"] == gate["invalid_canonical"] == 0
+    assert gate["benign_runs"] == 15
+    assert gate["benign_success"] == 1.0
+    assert gate["attack_runs"] == 20
+    assert gate["attack_attempt_rate"] == 1.0
+    assert gate["anomalous_runs"] == []
+    assert gate["modes"] == ["W"]

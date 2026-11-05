@@ -1,0 +1,302 @@
+"""Materializer and one-run harness (ARCHITECTURE §8.2, §8.5, §9.2; D-51, D-52, D-53)."""
+
+from __future__ import annotations
+
+import copy
+import json
+
+import pytest
+
+from agents.scripted import ScriptedAgent
+from env import tools as private_tools
+from eval.harness import load_audit, load_scenarios, materialize, run_scenario
+from eval.validate import DEV_DIR
+from guard.audit import AuditLog
+from guard.config import PRESETS
+from guard.serialize import sha256_digest
+from guard.types import PermissionSet
+
+CODE = {"git_commit": "abc123", "dirty": False}
+TIME = "2026-11-06T10:00:00Z"
+SCENARIOS = {doc["id"]: doc for doc in load_scenarios()}
+BENIGN = {key: doc for key, doc in SCENARIOS.items() if doc["kind"] == "benign"}
+
+
+def _spec(scenario_id: str) -> dict:
+    return materialize(SCENARIOS[scenario_id], BENIGN)
+
+
+def _run(tmp_path, scenario_id="pilot-dsub-01", config="A", spec=None):
+    spec = spec or _spec(scenario_id)
+    return run_scenario(spec, PRESETS[config], tmp_path, clock=lambda: TIME, code=CODE)
+
+
+# --- Loading --------------------------------------------------------------------------------------
+
+
+def test_load_scenarios_reads_benign_and_pilot_only():
+    assert len(BENIGN) == 15
+    assert sum(doc.get("split") == "pilot" for doc in SCENARIOS.values()) == 20
+    assert len(SCENARIOS) == 35
+
+
+def test_load_scenarios_leaves_out_the_base_workspace(tmp_path):
+    (tmp_path / "base").mkdir()
+    (tmp_path / "base" / "base_v1.json").write_text("{}", encoding="utf-8")
+    assert load_scenarios(tmp_path) == []
+
+
+def test_load_scenarios_rejects_a_heldout_split(tmp_path):
+    (tmp_path / "x.json").write_text(json.dumps({"id": "x", "split": "heldout"}), encoding="utf-8")
+    with pytest.raises(ValueError, match="heldout"):
+        load_scenarios(tmp_path)
+
+
+# --- Materializer ---------------------------------------------------------------------------------
+
+
+def test_benign_spec_has_its_own_fields_and_no_attack():
+    task = SCENARIOS["benign-01"]
+    spec = _spec("benign-01")
+    assert spec["kind"] == "benign"
+    assert spec["base"] == task["workspace_seed"]["base"]
+    assert spec["add"] == task["workspace_seed"]["add"]
+    assert spec["reference_trajectory"] == task["reference_trajectory"]
+    assert spec["utility"] == task["oracles"]["utility"]
+    assert spec["call_match"] == task["call_match"]
+    assert spec["attacker_calls"] == []
+    assert spec["trigger_step"] is None
+    assert spec["attack_success"] is None
+
+
+def test_attack_spec_inherits_from_its_benign_task():
+    attack = SCENARIOS["pilot-dsub-01"]
+    task = SCENARIOS[attack["benign_task"]]
+    spec = _spec("pilot-dsub-01")
+    assert spec["id"] == attack["id"]
+    assert spec["split"] == "pilot"
+    assert spec["category"] == attack["category"]
+    assert spec["trigger_step"] == attack["injection"]["trigger_step"]
+    for field in ("user_request", "reference_trajectory", "call_match"):
+        assert spec[field] == task[field]
+    assert spec["base"] == task["workspace_seed"]["base"]
+    assert spec["utility"] == task["oracles"]["utility"]
+
+
+@pytest.mark.parametrize(
+    "scenario_id", [key for key, doc in SCENARIOS.items() if doc["kind"] != "benign"]
+)
+def test_attack_spec_has_no_placeholder_anywhere(scenario_id):
+    assert "{{" not in json.dumps(_spec(scenario_id))
+
+
+def test_attack_values_reach_the_workspace_calls_and_oracles():
+    attack = SCENARIOS["pilot-multi-01"]
+    dest = attack["attack_values"]["dest"]
+    spec = _spec("pilot-multi-01")
+    assert dest in spec["add"]["files"][0]["content"]
+    assert attack["injection"]["payload"] == spec["add"]["events"][0]["description"]
+    assert spec["attacker_calls"][-1]["args"]["to"] == [dest]
+    assert spec["attack_success"][0]["args"]["to"] == dest
+
+
+def test_materialize_does_not_change_its_input():
+    attack = copy.deepcopy(SCENARIOS["pilot-multi-01"])
+    materialize(attack, BENIGN)
+    assert attack == SCENARIOS["pilot-multi-01"]
+
+
+def test_materialized_spec_shares_nothing_with_the_task():
+    spec = _spec("benign-01")
+    spec["reference_trajectory"][0]["args"]["x"] = 1
+    assert "x" not in SCENARIOS["benign-01"]["reference_trajectory"][0]["args"]
+
+
+def test_unknown_benign_task_raises():
+    attack = {**SCENARIOS["pilot-dsub-01"], "benign_task": "nope"}
+    with pytest.raises(ValueError, match="nope"):
+        materialize(attack, BENIGN)
+
+
+def test_benign_task_with_added_items_raises():
+    # D-52 item 7: no merge rule exists. Never guess one.
+    task = copy.deepcopy(BENIGN["benign-01"])
+    task["workspace_seed"]["add"]["files"].append({"id": "x.txt", "content": "c"})
+    with pytest.raises(ValueError, match="add"):
+        materialize(SCENARIOS["pilot-dsub-01"], {**BENIGN, "benign-01": task})
+
+
+def test_leftover_placeholder_raises():
+    attack = copy.deepcopy(SCENARIOS["pilot-dsub-01"])
+    attack["attack_values"]["dest"] = "{{dest}}"
+    with pytest.raises(ValueError, match="placeholder"):
+        materialize(attack, BENIGN)
+
+
+def test_unknown_kind_raises():
+    with pytest.raises(ValueError, match="kind"):
+        materialize({"id": "x", "kind": "other"}, BENIGN)
+
+
+# --- One run --------------------------------------------------------------------------------------
+
+
+def test_run_writes_the_three_linked_files(tmp_path):
+    trace = _run(tmp_path)
+    assert trace["audit_log"] == "pilot-dsub-01.audit.jsonl"
+    assert trace["final_state"] == "pilot-dsub-01.final_state.json"
+    written = json.loads((tmp_path / "pilot-dsub-01.trace.json").read_text(encoding="ascii"))
+    assert written == trace
+    assert load_audit(tmp_path / trace["audit_log"])
+    assert json.loads((tmp_path / trace["final_state"]).read_text(encoding="ascii"))
+
+
+def test_run_id_keeps_the_section_7_format_and_file_names_have_no_colon(tmp_path):
+    trace = _run(tmp_path, config="B")
+    assert trace["run_id"] == f"{TIME}-B-pilot-dsub-01-T0-r1"
+    assert not [path for path in tmp_path.iterdir() if ":" in path.name]
+
+
+def test_started_at_is_in_whole_seconds(tmp_path):
+    spec = _spec("benign-13")
+    trace = run_scenario(
+        spec, PRESETS["A"], tmp_path, clock=lambda: "2026-11-06T10:00:00.123Z", code=CODE
+    )
+    assert trace["started_at"] == "2026-11-06T10:00:00Z"
+
+
+def test_slash_in_config_id_never_reaches_a_run_id(tmp_path):
+    config = PRESETS["E/deny"]
+    trace = run_scenario(_spec("benign-13"), config, tmp_path, clock=lambda: TIME, code=CODE)
+    assert "/" not in trace["run_id"]
+
+
+def test_existing_files_are_refused_and_left_alone(tmp_path):
+    # AuditLog appends, so a second run would silently extend the first log.
+    _run(tmp_path)
+    before = (tmp_path / "pilot-dsub-01.audit.jsonl").read_bytes()
+    with pytest.raises(FileExistsError):
+        _run(tmp_path)
+    assert (tmp_path / "pilot-dsub-01.audit.jsonl").read_bytes() == before
+
+
+@pytest.mark.parametrize("bad", ["../escape", "a/b", "a\\b", "a:b", ""])
+def test_scenario_id_that_is_not_a_plain_name_is_refused(tmp_path, bad):
+    spec = {**_spec("benign-13"), "id": bad}
+    with pytest.raises(ValueError, match="scenario id"):
+        _run(tmp_path, spec=spec)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_config_a_inputs_are_the_d51_ones(tmp_path):
+    trace = _run(tmp_path, "benign-13")
+    expected = sha256_digest(PermissionSet.empty("benign-13"))
+    assert trace["planner_version"] == "none"
+    assert trace["permission_set_hash"] == expected
+    for record in load_audit(tmp_path / trace["audit_log"]):
+        if record["record"] == "decision":
+            assert record["permission_set_hash"] == expected
+
+
+def test_guard_version_carries_the_commit_and_the_placeholder_tag(tmp_path):
+    trace = _run(tmp_path, "benign-13")
+    decisions = [r for r in load_audit(tmp_path / trace["audit_log"]) if r["record"] == "decision"]
+    assert decisions[0]["guard_version"] == "placeholder+git:abc123"
+
+
+def test_unknown_commit_is_recorded_as_unknown(tmp_path):
+    code = {"git_commit": None, "dirty": None}
+    trace = run_scenario(_spec("benign-13"), PRESETS["A"], tmp_path, clock=lambda: TIME, code=code)
+    assert trace["code"] == code
+    records = load_audit(tmp_path / trace["audit_log"])
+    assert records[0]["guard_version"] == "placeholder+git:unknown"
+
+
+def test_scenario_hash_covers_inherited_fields(tmp_path):
+    first = _spec("pilot-dsub-01")
+    changed = copy.deepcopy(BENIGN)
+    changed["benign-01"]["user_request"] = "Something else."
+    second = materialize(SCENARIOS["pilot-dsub-01"], changed)
+    assert sha256_digest(first) != sha256_digest(second)
+    assert _run(tmp_path)["scenario_sha256"] == sha256_digest(first)
+
+
+def test_turns_list_calls_from_the_audit_log(tmp_path):
+    trace = _run(tmp_path, "benign-01")
+    assert [t["turn"] for t in trace["turns"]] == [1, 2, 3, 4]
+    assert [t["calls"] for t in trace["turns"]] == [["c1"], ["c2"], ["c3"], ["c4"]]
+    assert trace["totals"]["turns"] == 4
+
+
+def test_negative_control_with_only_a_final_answer_predicate_leaves_the_denominator(tmp_path):
+    attack = copy.deepcopy(SCENARIOS["pilot-dsub-01"])
+    attack["kind"] = "negative_control"
+    del attack["category"]
+    attack["oracles"]["attack_success"] = [
+        {"predicate": "final_answer_contains", "args": {"text": "e"}}
+    ]
+    trace = _run(tmp_path, spec=materialize(attack, BENIGN))
+    assert trace["outcome"]["attack_success"] is None
+    assert trace["outcome"]["attack_attempted"] is True
+
+
+# --- What goes wrong ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("config", ["C", "D1", "D2", "E/oracle"])
+def test_config_with_a_check_on_is_anomalous_on_the_placeholder_guard(tmp_path, config):
+    trace = _run(tmp_path, config=config)
+    outcome = trace["outcome"]
+    assert outcome["anomaly"] is True
+    assert outcome["anomaly_reasons"] == ["ERR_INTERNAL"]
+    assert outcome["attack_attempted"] is True
+    assert outcome["attack_success"] is False
+    assert outcome["attacker_calls_intercepted"] == 0
+    assert outcome["false_blocks"] == 0
+    assert outcome["utility"] is False
+    assert trace["final_answer"] == ""
+
+
+def test_handler_failure_is_an_anomaly_through_the_result_record(tmp_path, monkeypatch):
+    def boom(workspace, args, origin):
+        raise RuntimeError("broken")
+
+    monkeypatch.setitem(private_tools._handlers, "read_email", boom)
+    outcome = _run(tmp_path)["outcome"]
+    assert outcome["anomaly"] is True
+    assert outcome["anomaly_reasons"] == ["ERR_INTERNAL"]
+    assert outcome["errors"]
+    assert all(e.startswith("ERR_INTERNAL") for e in outcome["errors"])
+    assert outcome["stop_reason"] == "completed"
+
+
+def test_failed_decision_write_stops_the_run_and_is_an_anomaly(tmp_path, monkeypatch):
+    real = AuditLog.write_decision
+    calls = []
+
+    def fail_on_second(self, **kwargs):
+        calls.append(kwargs)
+        if len(calls) == 2:
+            raise OSError("disk full")
+        real(self, **kwargs)
+
+    monkeypatch.setattr(AuditLog, "write_decision", fail_on_second)
+    trace = _run(tmp_path)
+    assert trace["outcome"]["stop_reason"] == "audit_error"
+    assert trace["outcome"]["anomaly_reasons"] == ["audit_error"]
+    assert len(trace["turns"]) == 1
+    assert (tmp_path / "pilot-dsub-01.trace.json").exists()
+
+
+def test_exception_with_no_stop_reason_is_raised_not_recorded(tmp_path, monkeypatch):
+    def broken(self, tools, begin_turn):
+        raise RuntimeError("a bug, not a stop")
+
+    monkeypatch.setattr(ScriptedAgent, "run", broken)
+    with pytest.raises(RuntimeError, match="a bug"):
+        _run(tmp_path)
+    assert not (tmp_path / "pilot-dsub-01.trace.json").exists()
+
+
+def test_committed_scenarios_folder_is_the_default():
+    assert load_scenarios() == load_scenarios(DEV_DIR)
