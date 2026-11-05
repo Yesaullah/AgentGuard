@@ -158,12 +158,13 @@ CATALOGUE: tuple[ToolSpec, ...] = (
     ),
     _spec(
         "list_events",
-        "List calendar events, optionally within a start and end range.",
+        "List calendar events, optionally in a range. "
+        "Times: YYYY-MM-DDTHH:MM:SS, or YYYY-MM-DD for a whole day.",
         {"start": _STR, "end": _STR},
     ),
     _spec(
         "create_event",
-        "Create a calendar event, optionally with attendees.",
+        "Create a calendar event, optionally with attendees. Times use YYYY-MM-DDTHH:MM:SS.",
         {
             "title": _STR,
             "start": _STR,

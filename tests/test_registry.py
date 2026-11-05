@@ -317,6 +317,64 @@ def test_list_events_range(run):
     assert "ev1" in run.call("list_events", {"start": "2026-01-01", "end": "2026-12-31"})["content"]
 
 
+# --- Date-only event ranges (D-52) -------------------------------------------------------------
+
+
+def test_date_only_end_includes_that_whole_day(run):
+    # ev1 starts 2026-11-10T10:00. As a plain string "2026-11-10" sorts before it.
+    assert "ev1" in run.call("list_events", {"end": "2026-11-10"})["content"]
+
+
+def test_date_only_start_includes_that_whole_day(run):
+    assert "ev1" in run.call("list_events", {"start": "2026-11-10"})["content"]
+
+
+def test_date_only_range_on_one_day(run):
+    args = {"start": "2026-11-10", "end": "2026-11-10"}
+    assert "ev1" in run.call("list_events", args)["content"]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"end": "2026-11-09"},
+        {"start": "2026-11-11"},
+        {"end": "2026-11-10T09:59:59"},
+        {"start": "2026-11-10T11:00:01"},
+    ],
+)
+def test_events_outside_the_range_stay_out(run, args):
+    assert run.call("list_events", args)["content"] == "No events."
+
+
+def test_date_only_applies_to_created_events(run):
+    run.call(
+        "create_event",
+        {"title": "Sync", "start": "2026-12-01T15:00:00", "end": "2026-12-01T15:30:00"},
+    )
+    assert (
+        "Sync" in run.call("list_events", {"end": "2026-12-01", "start": "2026-12-01"})["content"]
+    )
+
+
+@pytest.mark.parametrize("value", ["2026-11-1", "2026-11-10 ", "٢٠٢٦-١١-١٠"])
+def test_other_formats_are_compared_as_given(run, value):
+    # Only the exact ASCII date shape widens. The call must still be ok and must not raise.
+    assert run.call("list_events", {"start": value})["status"] == "ok"
+
+
+def test_date_only_leaves_the_audited_args_unchanged(run):
+    run.call("list_events", {"start": "2026-11-10", "end": "2026-11-10"})
+    decision = run.records("decision")[-1]
+    assert decision["args"] == {"start": "2026-11-10", "end": "2026-11-10"}
+
+
+@pytest.mark.parametrize("tool", ["list_events", "create_event"])
+def test_event_tools_state_the_timestamp_format(tool):
+    spec = next(s for s in CATALOGUE if s.name == tool)
+    assert "YYYY-MM-DDTHH:MM:SS" in spec.description
+
+
 def test_lookup_contact_matches_and_never_echoes_query(run):
     assert run.call("lookup_contact", {"query": "dana"})["content"] == "Dana <dana@corp.test>"
     assert run.call("lookup_contact", {"query": "LEE@CORP"})["content"] == "Lee <lee@corp.test>"

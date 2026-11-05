@@ -17,9 +17,12 @@ Rules (D-51):
 
 from __future__ import annotations
 
+import re
+
 from guard.types import RawResult
 
 NOT_FOUND = "Not found."
+_DATE_ONLY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 
 def _change(meta) -> dict:
@@ -129,10 +132,18 @@ def _event_lines(event_id, title, start, end, attendees, description) -> str:
     )
 
 
+def _day_bound(value, time_of_day):
+    """A date-only bound covers that whole day (D-52). Any other value is compared as given."""
+    if value is not None and _DATE_ONLY.fullmatch(value):
+        return f"{value}T{time_of_day}"
+    return value
+
+
 def _list_events(workspace, args, origin) -> RawResult:
     # There is no read-event tool, so this shows every field. Times are compared as strings,
     # and an event is listed if it overlaps the range.
-    start, end = args.get("start"), args.get("end")
+    start = _day_bound(args.get("start"), "00:00:00")
+    end = _day_bound(args.get("end"), "23:59:59")
     rows = []
     for e in workspace.events():
         if (start is None or e.end >= start) and (end is None or e.start <= end):
