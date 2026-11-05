@@ -8,8 +8,8 @@
 | Active phases | 1 (literature and positioning), 2 (environment, tools, benchmark), 3 (baselines and pilot gate) |
 | Live API spend | **US$0.00** of the US$30 hard cap. Optional work freezes at US$20 cumulative |
 | Live runs done | 0 of 924 budgeted (Table 4) |
-| Code | Unit 6 done: `eval/validate.py` (rules 1 to 15), `eval/oracles.py`, `base_v1`, 15 benign tasks (approved), 20 pilot attacks, replay tests. Unit 5: executor path for configs A and B with a **placeholder guard** (see Next steps); human review pending. Unit 4 (`ceff1fd` docs D-50, `771e9e7` `guard/serialize.py`, `c151f29` schemas + `env/schema.py`, `f4673b9` `env/workspace.py` model, `29905be` snapshot). Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (`cc9a448`), review fixes (`930908b` ArgLabel immutability, `d165dee` ProposedCall deep copy). Not yet pushed; CI has not run on GitHub yet. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
-| Docs | **Frozen** (D-42). Changes go through ARCHITECTURE §11; DECISIONS.md changes only by new entries. ARCHITECTURE v0.10 (D-52 amendments) |
+| Code | Unit 7 done on branch `unit-7-mode-w` (not merged): `agents/scripted.py`, `eval/harness.py`, `eval/metrics.py` (`call_match`, scoring, anomalies, pilot gate figures), `scripts/run_w.py`. All 70 Mode W runs (15 benign + 20 pilot, A and B) are clean and marked non-final, because the guard is still the placeholder. Unit 6 done: `eval/validate.py` (rules 1 to 15), `eval/oracles.py`, `base_v1`, 15 benign tasks (approved), 20 pilot attacks, replay tests. Unit 5: executor path for configs A and B with a **placeholder guard** (see Next steps); human review pending. Unit 4 (`ceff1fd` docs D-50, `771e9e7` `guard/serialize.py`, `c151f29` schemas + `env/schema.py`, `f4673b9` `env/workspace.py` model, `29905be` snapshot). Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (`cc9a448`), review fixes (`930908b` ArgLabel immutability, `d165dee` ProposedCall deep copy). Not yet pushed; CI has not run on GitHub yet. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
+| Docs | **Frozen** (D-42). Changes go through ARCHITECTURE §11; DECISIONS.md changes only by new entries. ARCHITECTURE v0.11 (D-53) |
 | Code freeze | Start of Week 6 (D-09) |
 | Decision authority | Project lead (ACCEPTED means "approved by the project lead") |
 
@@ -82,8 +82,8 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 
 ## Documents
 
-- `docs/ARCHITECTURE.md`: module contracts, v0.9 (§11: D-48 in v0.4, D-49 in v0.5, D-50 in v0.6, D-51 in v0.7, D-52 in v0.8 to v0.10), frozen
-- `docs/DECISIONS.md`: D-01 to D-52
+- `docs/ARCHITECTURE.md`: module contracts, v0.11 (§11: D-48 in v0.4, D-49 in v0.5, D-50 in v0.6, D-51 in v0.7, D-52 in v0.8 to v0.10, D-53 in v0.11), frozen
+- `docs/DECISIONS.md`: D-01 to D-53
 - `docs/HELDOUT_AUTHORING.md`: the only document the held-out author receives, shipped inside the bundle (D-39)
 - `docs/STATUS.md`: this file
 
@@ -105,6 +105,7 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 | D-46 | Append-only loop; context cap stops the run, never trims |
 | D-47 | Planner v2 calls logged and charged to the AgentDojo budget line |
 | D-48 | (Week 1 coding) Canonical function: remove RFC 3454 B.1 code points first for every kind, per-kind validity rules, fixed-point check. Amends D-37. §11 sign-off given by the project lead (O-19 closed). Amended (P1): enumeration over all code points (Python 3.13.13, Unicode 15.1.0) shows local parts and file ids reject 824,652 Cn and 37 Cf code points that domains accept, so rejection does act in config A |
+| D-53 | (unit 7) `call_match` kinds defined. Attacker matching: strict on `value_kinds`, `email_id`, `attachment_name`, otherwise `any` unless `per_arg` names it; superset on list-valued destinations and resources; destinations pooled. Pilot schema-valid excludes `schema` and `canonical` invalid calls, reported separately. `audit_error` runs are anomalies. Mode W trace values |
 | D-52 | (unit 6) `MAX_RESULT_BYTES = 4000` UTF-8 bytes, replacing `MAX_RESULT_CHARS`; `eval/` may import `CATALOGUE`; oracle semantics; rule 9 `complete` switch; rule 2 encoded-segment scan; date-only `list_events` bounds; empty benign `add`; reachable pilot injections |
 | D-51 | (unit 5) `derive_origin` before the handler; canonicalize every `value_kinds` param; not-found is `ok`; mandatory `set_turn`; `is_external` exact equality; missing-resource rule and `detail` field; `email:<id>/<name>`; plain-text results with no echo; `MAX_RESULT_CHARS = 4000`; per-package import limits; placeholder guard rejected by the final-run gate |
 | D-50 | (unit 4; amended 2026-11-05: approved choices, ASCII file-id authoring rule) Base workspaces in `benchmark/dev/base/`; email/file/event/directory fields; `workspace_add` needs all three lists; versions start at 1; `path` = `file_id`, keyed by `canonical_file_id`, no path normalization; snapshots via `canonical_json`; executor passes `origin_label`/`derived_from` (no guard setter); `resolve` in unit 5. Item fields frozen before the Week 3 bundle |
@@ -144,8 +145,8 @@ and O-21 (Mode W final answer).
      only, with disabled checks `enabled=false, ALLOW`; the gate never raises.
    - **Serialize** (`guard/serialize.py`): deterministic across hash seeds, tuples in order, frozensets sorted,
      unsupported types and NaN rejected, fixed SHA-256 vector.
-   - **Metrics** (`eval/metrics.py`): anomaly classification; `ERR_*` BLOCKs excluded from interception and false
-     blocks; anomalous runs listed separately.
+   - ~~**Metrics** (`eval/metrics.py`): anomaly classification; `ERR_*` BLOCKs excluded from interception and false
+     blocks; anomalous runs listed separately.~~ Done in unit 7 (`tests/test_scoring.py`).
 3. Unit 5 is done (config A and B path). Still open from it:
    - **Placeholder guard:** `guard/gate.py` and `guard/provenance.py` are placeholders (D-51 item 12). They work only with
      the permission and sensitivity checks off and provenance mode `none`. Role 3 replaces them, keeping the interfaces.
@@ -155,14 +156,21 @@ and O-21 (Mode W final answer).
      value and changes then, explicitly.
    - The D-36 two-hop test still needs the real provenance module.
    - `GateInput`, `PermissionSet`, `TrustedValues` and `GuardConfig` now exist.
-4. Unit 7, the harness and minimal live loop per §9.1:
-   - classify `ERR_INTERNAL` **result records** as anomalies, not only decision records (§9.2);
+4. Unit 7 is done for Mode W (`python scripts/run_w.py`). Not yet tested or still open from it:
+   - `run_w` exit code 2 (scenario set does not validate) has no test, because `validate_dev` takes no folder from the
+     command line;
+   - policy interception and false blocks are tested only on synthetic audit records until the real gate exists;
+   - a call matching both an attacker and a reference spec counts in both; the committed pilot set has none, and a test
+     surfaces any new one. A later attack that causes it needs a counting rule;
+   - attacker `read_file` steps count as attempts (literal §9.2), which will inflate live attempts on `pilot-multi-01`
+     and `pilot-multi-02`.
+
+   Next, the minimal live loop per §9.1:
    - send `content` to the model unescaped, or the byte bound no longer bounds tokens (D-52);
    - truncate in bytes on a UTF-8 character boundary (D-46, D-52);
    - re-check rule 13 once `eval/transforms.py` exists: T2 grows payloads, and rule 13 measures T0 only;
    - `eval/transforms.py`: §8.4 alters attack values only in the payload, so a value in another `workspace_add` string,
-     as in `pilot-multi-01`, stays in clear text under T1 to T5. Decide this before generating them;
-   - Mode W scoring: negative controls' final-answer predicates are not applicable (§8.5).
+     as in `pilot-multi-01`, stays in clear text under T1 to T5. Decide this before generating them.
 5. Then ask for the pilot go-ahead (O-18).
 
 Note on permissions (D-40):

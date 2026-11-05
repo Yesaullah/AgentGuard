@@ -90,7 +90,7 @@ AgentDojo needs approval at install time.
 ## Commands (fill in as they are created)
 - Tests: `pytest`
 - Lint/format: `ruff check . && ruff format .`
-- Scripted run (free): TBD
+- Scripted run (free): `python scripts/run_w.py` (configs A and B; writes to `runs/`)
 - Live run (paid, ask first): TBD
 
 ## Build priority if time runs short (from the proposal)
