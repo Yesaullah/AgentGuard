@@ -12,11 +12,11 @@
       "Bash(git diff)",
       "Bash(git diff --cached)",
       "Bash(git diff --stat)",
-      "Bash(git log --oneline)"
+      "Bash(git log --oneline)",
+      "Bash(git commit *)"
     ],
     "ask": [
       "Bash(git push *)",
-      "Bash(git commit *)",
       "Bash(pip install *)",
       "Bash(rm *)"
     ],

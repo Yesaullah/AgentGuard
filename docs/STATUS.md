@@ -163,4 +163,5 @@ Note on permissions (D-40):
 - Only exact command forms are pre-approved: `git status`, `git diff`, `git diff --cached`, `git diff --stat`,
   `git log --oneline`, `ruff check .`, `ruff format .`, `ruff format --check .`, and `pytest` /
   `pytest tests/*`.
-- Other variants, any `rm`, `git commit`, `git push` and `pip install` ask first.
+- `git commit *` is allowed (D-40 amendment, 2026-11-06).
+- Other variants, any `rm`, `git push` and `pip install` ask first.

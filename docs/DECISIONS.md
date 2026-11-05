@@ -725,6 +725,8 @@ a section of the proposal and does not change its objectives, scope, methodology
   the machine's checkouts. It does not rely on permission rules.
 
   The full target file is the one supplied with this amendment (STATUS O-17). It replaces the earlier JSON above.
+- **Amended 2026-11-06 (project lead):** `Bash(git commit *)` moved from `ask` to `allow` in `.claude/settings.json`, by the
+  project lead's own edit. `git push` still asks.
 
 ## D-41: No `copy_file` tool
 - **Status:** ACCEPTED, 2026-11-04. Resolves STATUS O-14.
