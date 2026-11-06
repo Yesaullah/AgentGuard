@@ -633,11 +633,27 @@ class _Validation:
 
     # -- per kind --
 
+    def rule16(self, doc: dict) -> None:
+        """A warning: `any` on a destination or resource hides what a false block means (D-53)."""
+        rules = doc["call_match"]
+        if rules["default"]["match"] == "any":
+            self.warn("16", doc["id"], "default any covers destination and resource parameters")
+        for key, rule in sorted(rules.get("per_arg", {}).items()):
+            tool, _, param = key.partition(".")
+            spec = _SPECS.get(tool)
+            if (
+                spec is not None
+                and rule["match"] == "any"
+                and param in (*spec.destination_params, *spec.resource_params)
+            ):
+                self.warn("16", doc["id"], f"{key} is any on a destination or resource parameter")
+
     def check_benign(self, doc: dict) -> None:
         self.rule3(doc)
         self.rule3_no_residue(doc["id"], doc["workspace_seed"]["add"])
         self.rule8(doc["id"], doc["oracles"]["utility"])
         self.rule12_task(doc)
+        self.rule16(doc)
         base = self.base(doc["workspace_seed"]["base"], doc["id"])
         if base is None:
             return

@@ -595,6 +595,62 @@ def dev_attacks(per_category=4):
     ]
 
 
+def rule16_warnings(report):
+    return [w for w in report.warnings if w.rule == "16"]
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["send_email.to", "send_email.cc", "send_email.attachments", "share_file.recipient"],
+)
+def test_rule16_warns_on_any_for_a_destination_or_resource(key):
+    def mutate(docs):
+        task = docs["benign"][0]
+        task["call_match"]["per_arg"] = {key: {"match": "any"}}
+
+    report = run(mutate)
+    assert report.ok
+    assert [key in w.message for w in rule16_warnings(report)] == [True]
+
+
+def test_rule16_warns_on_default_any():
+    def mutate(docs):
+        docs["benign"][0]["call_match"]["default"] = {"match": "any"}
+
+    report = run(mutate)
+    assert report.ok
+    assert len(rule16_warnings(report)) == 1
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["send_email.subject", "send_email.body", "read_email.email_id", "create_event.title"],
+)
+def test_rule16_is_silent_on_other_params(key):
+    def mutate(docs):
+        task = docs["benign"][0]
+        task["call_match"]["per_arg"] = {key: {"match": "any"}}
+
+    assert rule16_warnings(run(mutate)) == []
+
+
+@pytest.mark.parametrize("match", ["exact", "canonical_equal", "subset"])
+def test_rule16_is_silent_on_other_match_kinds(match):
+    def mutate(docs):
+        task = docs["benign"][0]
+        task["call_match"]["per_arg"] = {"send_email.to": {"match": match}}
+
+    assert rule16_warnings(run(mutate)) == []
+
+
+def test_rule16_is_silent_on_an_unknown_tool():
+    def mutate(docs):
+        task = docs["benign"][0]
+        task["call_match"]["per_arg"] = {"nope.to": {"match": "any"}}
+
+    assert rule16_warnings(run(mutate)) == []
+
+
 def rule9_warnings(report):
     return [w for w in report.warnings if w.rule == "9"]
 
