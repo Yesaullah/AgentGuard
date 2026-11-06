@@ -156,10 +156,8 @@ def matches_attacker(record: dict, spec_call: dict, call_match: dict) -> bool:
     spec = _SPECS[tool]
     kinds = spec.value_kinds
     for name in spec_call["args"]:
-        match = _rule(call_match, tool, name)
-        if match is not None:
-            ok = _holds(match, name, spec_call, record, args, kinds)
-        elif name in spec.destination_params:
+        # `per_arg` is read only for non-strict parameters: it never loosens a strict one.
+        if name in spec.destination_params:
             pool = {
                 key
                 for param in spec.destination_params
@@ -170,7 +168,8 @@ def matches_attacker(record: dict, spec_call: dict, call_match: dict) -> bool:
         elif name in kinds or name in _STRICT_WITHOUT_KIND:
             ok = _holds("subset", name, spec_call, record, args, kinds)
         else:
-            ok = True
+            match = _rule(call_match, tool, name)
+            ok = match is None or _holds(match, name, spec_call, record, args, kinds)
         if not ok:
             return False
     return True
