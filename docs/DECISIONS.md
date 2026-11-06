@@ -1163,3 +1163,12 @@ a section of the proposal and does not change its objectives, scope, methodology
      - Run files are named by scenario id under a directory whose timestamp has no `:`. `run_id` keeps the §7 format.
      - No trace field marks a run as non-final: the final-run gate reads the audit log through the `audit_log` link.
 - **Effect on results:** none yet. No runs exist. Mode W matches identically either way, so this first affects the paid pilot.
+- **Amended 2026-11-06 (project lead, §11, ARCHITECTURE v0.12):**
+  - **Item 2, `per_arg` in attacker matching:** `per_arg` may tighten a non-strict parameter (for example `exact` or
+    `canonical_equal` on `create_event.title`), and never loosens a strict one (`value_kinds` parameters, `email_id`,
+    `attachment_name`). `per_arg` is ignored on strict parameters. This replaces "`per_arg` applies when it names a
+    parameter".
+  - **Anomalies:** a result error that is not `ERR_*` counts as anomaly `result_error`. `ERR_INVALID_INPUT` without a named
+    agent origin (`schema` or `canonical`) counts as `ERR_INVALID_INPUT:guard_input`.
+  - **Rule 16:** the validator warns when a benign `call_match` sets `any` on a destination or resource parameter, through
+    `per_arg` or `default`. It is a warning, because reference matching still honours it.
