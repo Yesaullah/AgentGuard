@@ -1,0 +1,326 @@
+"""Mode L entry point: the only place a real API client is built (D-30, D-54, D-55; §9).
+
+PAID when `run` passes its check. Never start a run without the project lead's go-ahead in the
+session (CLAUDE.md, Cost). Subcommands:
+- `prices`: record the six rates re-checked today (D-43, D-55 amendment).
+- `reconcile`: record the API console total before a batch (D-30).
+- `check`: the pre-run check alone. Writes nothing.
+- `run`: the pre-run check, then one batch. `anthropic` is imported only after the check passes.
+
+Only config A is offered until the real guard exists (D-51 item 12); B and D1 are refused in Mode L
+(D-54 item 11). Exit code: 0 done, 1 a run was anomalous or the batch stopped early, 2 refused.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import subprocess
+import sys
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))  # so `python scripts/run_l.py` works without an install
+
+from eval.harness import load_audit, load_scenarios, materialize, run_scenario_live  # noqa: E402
+from eval.ledger import (  # noqa: E402
+    DEFAULT_PATH,
+    FREEZE_NUSD,
+    HARD_CAP_NUSD,
+    LINES,
+    REQUIRED_LINES,
+    RUN_RESERVE_NUSD,
+    Ledger,
+    LedgerError,
+    Prices,
+    preflight,
+)
+from eval.metrics import final_run_rejections  # noqa: E402
+from eval.validate import validate_dev  # noqa: E402
+from guard.config import PRESETS  # noqa: E402
+from guard.serialize import canonical_json  # noqa: E402
+
+CONFIGS = ("A",)
+SUMMARY_SCHEMA = "run-l-summary/v1"
+CLIENT_TIMEOUT_S = 120.0
+_STOPS_BATCH = frozenset({"budget_stop"})
+
+ClientFactory = Callable[[], tuple[object, dict, Callable[[BaseException], bool]]]
+
+
+def _real_client() -> tuple[object, dict, Callable[[BaseException], bool]]:
+    """The real client: no retries (D-54 item 8). Imported here, only after the check passed."""
+    import anthropic
+
+    client = anthropic.Anthropic(max_retries=0, timeout=CLIENT_TIMEOUT_S)
+    headers = getattr(client, "default_headers", None) or {}
+    sdk = {
+        "sdk_version": getattr(anthropic, "__version__", None),
+        "anthropic_version": headers.get("anthropic-version"),
+    }
+
+    def unknown_cost(error: BaseException) -> bool:
+        # An HTTP status error was answered by the API and is not billed. A timeout or a
+        # connection error may have been, so it gets a reserve (D-54 item 8).
+        return not isinstance(error, anthropic.APIStatusError)
+
+    return client, sdk, unknown_cost
+
+
+def _git_clean() -> bool | None:
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(REPO), "status", "--porcelain"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return done.stdout.strip() == ""
+
+
+def _git_commit() -> str | None:
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(REPO), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return done.stdout.strip()
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _batch_name(timestamp: str) -> str:
+    """`l-20261108T090000Z`. No `:`, which a Windows file name cannot hold."""
+    day_and_time = timestamp.split(".")[0].removesuffix("Z")
+    return "l-" + day_and_time.replace("-", "").replace(":", "") + "Z"
+
+
+def _rate(text: str) -> Decimal:
+    try:
+        value = Decimal(text)
+    except InvalidOperation as exc:
+        raise argparse.ArgumentTypeError(f"not a rate: {text!r}") from exc
+    if not value.is_finite() or value < 0:
+        raise argparse.ArgumentTypeError(f"not a rate: {text!r}")
+    return value
+
+
+def parse_args(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    def command(name: str, help_text: str) -> argparse.ArgumentParser:
+        sub = commands.add_parser(name, help=help_text)
+        sub.add_argument("--ledger", type=Path, default=DEFAULT_PATH)
+        return sub
+
+    prices = command("prices", "record today's re-checked rates")
+    prices.add_argument("--checked-on", required=True)
+    for name in ("input", "output", "cache-read", "cache-write", "long-input", "long-output"):
+        prices.add_argument(f"--{name}", type=_rate, required=True)
+
+    reconcile = command("reconcile", "record the API console total")
+    reconcile.add_argument("--console-total", required=True)
+    reconcile.add_argument("--on", required=True)
+
+    check = command("check", "run the pre-run check only")
+    check.add_argument("--line", required=True)
+    check.add_argument("--runs", type=int, required=True)
+
+    run = command("run", "PAID: check, then run one batch")
+    run.add_argument("--line", required=True, choices=LINES)
+    run.add_argument("--config", required=True, choices=CONFIGS)
+    run.add_argument("--scenario", action="append", help="limit to these ids (repeatable)")
+    run.add_argument("--out", type=Path, default=REPO / "runs")
+    return parser.parse_args(argv)
+
+
+def _refuse(problems: list[str]) -> int:
+    for problem in problems:
+        print(f"refused: {problem}", file=sys.stderr)
+    return 2
+
+
+def _specs(chosen: list[str] | None) -> tuple[list[dict], list[str]]:
+    docs = load_scenarios()
+    benign = {doc["id"]: doc for doc in docs if doc["kind"] == "benign"}
+    by_id = {doc["id"]: doc for doc in docs}
+    ids = chosen or list(by_id)
+    unknown = [key for key in ids if key not in by_id]
+    if unknown:
+        return [], [f"unknown scenario {key!r}" for key in unknown]
+    return [materialize(by_id[key], benign) for key in ids], []
+
+
+def _run_may_start(ledger: Ledger, line: str) -> bool:
+    """Before each run: room for one run's reserve, and the freeze for optional lines."""
+    cumulative = ledger.cumulative_nusd
+    if cumulative + RUN_RESERVE_NUSD > HARD_CAP_NUSD:
+        return False
+    return line in REQUIRED_LINES or cumulative < FREEZE_NUSD
+
+
+def _run_batch(
+    args: argparse.Namespace,
+    *,
+    env: Mapping[str, str],
+    client_factory: ClientFactory,
+    git_clean: bool | None,
+    clock: Callable[[], str],
+) -> int:
+    report = validate_dev()
+    if not report.ok:
+        return _refuse([f"rule {i.rule}: {i.scenario}: {i.message}" for i in report.errors])
+    specs, problems = _specs(args.scenario)
+    if problems:
+        return _refuse(problems)
+    started = clock()
+    problems = preflight(
+        args.ledger,
+        env=env,
+        line=args.line,
+        planned_runs=len(specs),
+        today=started[:10],
+        git_clean=git_clean,
+    )
+    if problems:
+        return _refuse(problems)
+
+    client, sdk, unknown_cost = client_factory()  # the only client; built after the check
+    ledger = Ledger(args.ledger, clock=clock, unknown_cost=unknown_cost)
+    batch_id = _batch_name(started)
+    folder = Path(args.out) / batch_id
+    folder.mkdir(parents=True)  # refuses an existing batch
+    code = {"git_commit": _git_commit(), "dirty": not git_clean}
+    config = PRESETS[args.config]
+    traces, stopped_early = [], None
+    ledger.open_batch(batch_id, args.line, config.config_id, len(specs))
+    try:
+        for spec in specs:
+            if not _run_may_start(ledger, args.line):
+                stopped_early = "budget_stop"
+                break
+            trace = run_scenario_live(
+                spec,
+                config,
+                folder / config.config_id,
+                client=client,
+                ledger=ledger,
+                clock=clock,
+                code=code,
+                sdk=sdk,
+            )
+            traces.append(trace)
+            if trace["outcome"]["stop_reason"] in _STOPS_BATCH:
+                stopped_early = trace["outcome"]["stop_reason"]
+                break
+    finally:
+        ledger.close_batch(stopped_early or "completed")
+
+    anomalous = [t["run_id"] for t in traces if t["outcome"]["anomaly"]]
+    summary = {
+        "schema": SUMMARY_SCHEMA,
+        "mode": "L",
+        "batch_id": batch_id,
+        "line": args.line,
+        "config": config.config_id,
+        "started_at": started,
+        "code": code,
+        "sdk": sdk,
+        "runs": len(traces),
+        "planned_runs": len(specs),
+        "stopped_early": stopped_early,
+        "stop_reasons": sorted({t["outcome"]["stop_reason"] for t in traces}),
+        "model_ids_returned": sorted(
+            {t["agent"]["model_id_returned"] for t in traces if t["agent"]["model_id_returned"]}
+        ),
+        "anomalous_runs": anomalous,
+        "non_final_runs": sum(
+            bool(final_run_rejections(_audit(folder / config.config_id, t))) for t in traces
+        ),
+        "cost_usd": round(sum(t["totals"]["cost_usd"] for t in traces), 9),
+        "ledger_after_usd": ledger.cumulative_usd,
+    }
+    (folder / "summary.json").write_text(canonical_json(summary), encoding="ascii", newline="\n")
+    print(
+        f"{config.config_id}: {len(traces)}/{len(specs)} runs, cost US${summary['cost_usd']:.6f}, "
+        f"ledger US${summary['ledger_after_usd']:.6f}, anomalous {len(anomalous)}, "
+        f"stopped early: {stopped_early}. Output: {folder}"
+    )
+    print("Commit the ledger, then reconcile with the API console before the next batch (D-30).")
+    return 1 if anomalous or stopped_early else 0
+
+
+def _audit(folder: Path, trace: dict) -> list[dict]:
+    return load_audit(folder / trace["audit_log"])
+
+
+def main(
+    argv: list[str] | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+    client_factory: ClientFactory | None = None,
+    git_clean: bool | None | str = "detect",
+    clock: Callable[[], str] | None = None,
+) -> int:
+    args = parse_args(argv)
+    env = os.environ if env is None else env
+    clock = clock or _now
+    if git_clean == "detect":
+        git_clean = _git_clean()
+    try:
+        if args.command == "prices":
+            ledger = Ledger(args.ledger, clock=clock)
+            ledger.add_prices(
+                Prices(
+                    input=args.input,
+                    output=args.output,
+                    cache_read=args.cache_read,
+                    cache_write=args.cache_write,
+                    long_input=args.long_input,
+                    long_output=args.long_output,
+                    checked_on=args.checked_on,
+                )
+            )
+            return 0
+        if args.command == "reconcile":
+            Ledger(args.ledger, clock=clock).reconcile(args.console_total, on=args.on)
+            return 0
+        if args.command == "check":
+            problems = preflight(
+                args.ledger,
+                env=env,
+                line=args.line,
+                planned_runs=args.runs,
+                today=clock()[:10],
+                git_clean=git_clean,
+            )
+            if problems:
+                return _refuse(problems)
+            print("check passed: a paid batch may start. Spending still needs the lead's go-ahead.")
+            return 0
+        return _run_batch(
+            args,
+            env=env,
+            client_factory=client_factory or _real_client,
+            git_clean=git_clean,
+            clock=clock,
+        )
+    except LedgerError as exc:
+        return _refuse([str(exc)])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,246 @@
+"""Mode L entry point and its gate (D-30, D-54, D-55; ARCHITECTURE §9).
+
+Every test uses a temp ledger and either no client or a fake client factory. The live switch is
+passed as an env mapping; no test sets `AGENTGUARD_LIVE` in the process environment, and no test
+can reach the network.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from eval.harness import load_scenarios, materialize
+from eval.ledger import DEFAULT_PATH, Ledger, Prices
+from scripts import run_l
+from tests.fake_client import FakeClient, calls, done, tool_use, usage
+
+REPO = Path(__file__).resolve().parent.parent
+RUN_L = REPO / "scripts" / "run_l.py"
+TODAY = "2026-11-08"
+NOW = TODAY + "T09:00:00.000Z"
+LIVE = {"AGENTGUARD_LIVE": "1"}
+SDK = {"sdk_version": "0.0.0-test", "anthropic_version": "2023-06-01"}
+PRICES = Prices(
+    Decimal("0.10"),
+    Decimal("0.50"),
+    Decimal("0.01"),
+    Decimal("0.125"),
+    Decimal("0.50"),
+    Decimal("2.50"),
+    TODAY,
+)
+DOCS = {doc["id"]: doc for doc in load_scenarios()}
+BENIGN = {key: doc for key, doc in DOCS.items() if doc["kind"] == "benign"}
+
+
+def _ready(tmp_path, console="0"):
+    path = tmp_path / "ledger.jsonl"
+    led = Ledger(path, clock=lambda: NOW)
+    led.add_prices(PRICES)
+    led.reconcile(console, on=TODAY)
+    return path
+
+
+def _script(scenario_id, use=None):
+    spec = materialize(DOCS[scenario_id], BENIGN)
+    steps = [calls(tool_use(s["tool"], s["args"]), use=use) for s in spec["reference_trajectory"]]
+    return [*steps, done(use=use)]
+
+
+class Factory:
+    def __init__(self, script):
+        self.script = script
+        self.calls = 0
+        self.client = None
+
+    def __call__(self):
+        self.calls += 1
+        self.client = FakeClient(self.script)
+        return self.client, SDK, lambda error: True
+
+
+def _main(args, *, env=LIVE, factory=None, git_clean=True):
+    return run_l.main(args, env=env, client_factory=factory, git_clean=git_clean, clock=lambda: NOW)
+
+
+def _run_args(ledger, out, *scenarios, line="pilot"):
+    picks = [arg for s in scenarios for arg in ("--scenario", s)]
+    return [
+        "run",
+        "--ledger",
+        str(ledger),
+        "--line",
+        line,
+        "--config",
+        "A",
+        "--out",
+        str(out),
+        *picks,
+    ]
+
+
+# --- The gate: nothing is built or sent unless every condition holds (D-55 item 5) ----------------
+
+
+@pytest.mark.parametrize(
+    "env, git_clean",
+    [({}, True), ({"AGENTGUARD_LIVE": "0"}, True), (LIVE, False), (LIVE, None)],
+)
+def test_refused_run_builds_no_client_and_writes_nothing(tmp_path, env, git_clean):
+    ledger = _ready(tmp_path)
+    before = ledger.read_bytes()
+    factory = Factory(_script("benign-01"))
+    code = _main(
+        _run_args(ledger, tmp_path / "out", "benign-01"),
+        env=env,
+        factory=factory,
+        git_clean=git_clean,
+    )
+    assert code == 2
+    assert factory.calls == 0
+    assert ledger.read_bytes() == before
+    assert not (tmp_path / "out").exists()
+
+
+def test_run_without_reconcile_or_prices_is_refused(tmp_path):
+    factory = Factory(_script("benign-01"))
+    code = _main(
+        _run_args(tmp_path / "ledger.jsonl", tmp_path / "out", "benign-01"), factory=factory
+    )
+    assert code == 2 and factory.calls == 0
+
+
+def test_unknown_scenario_is_refused_before_the_client(tmp_path):
+    factory = Factory([])
+    code = _main(_run_args(_ready(tmp_path), tmp_path / "out", "no-such"), factory=factory)
+    assert code == 2 and factory.calls == 0
+
+
+@pytest.mark.parametrize("config", ["B", "C", "D1", "D2", "E/oracle"])
+def test_only_config_a_is_offered_until_the_real_guard_exists(tmp_path, config):
+    with pytest.raises(SystemExit):
+        _main(["run", "--ledger", str(_ready(tmp_path)), "--line", "pilot", "--config", config])
+
+
+def test_check_subcommand_reports_and_writes_nothing(tmp_path, capsys):
+    ledger = _ready(tmp_path)
+    before = ledger.read_bytes()
+    assert _main(["check", "--ledger", str(ledger), "--line", "pilot", "--runs", "35"]) == 0
+    assert _main(["check", "--ledger", str(ledger), "--line", "pilot", "--runs", "35"], env={}) == 2
+    assert "AGENTGUARD_LIVE" in capsys.readouterr().err
+    assert ledger.read_bytes() == before
+
+
+def test_command_line_check_without_the_switch_imports_no_sdk(tmp_path):
+    """A real process with the switch unset: refused, and `anthropic` never imported."""
+    ledger = _ready(tmp_path)
+    probe = (
+        "import runpy, sys\n"
+        f"sys.argv = ['run_l.py', 'check', '--ledger', {str(ledger)!r}, '--line', 'pilot',"
+        " '--runs', '35']\n"
+        "try:\n"
+        f"    runpy.run_path({str(RUN_L)!r}, run_name='__main__')\n"
+        "except SystemExit as exc:\n"
+        "    print('exit', exc.code)\n"
+        "print('anthropic', 'anthropic' in sys.modules)\n"
+    )
+    env = {k: v for k, v in os.environ.items() if k != "AGENTGUARD_LIVE"}
+    done_ = subprocess.run(
+        [sys.executable, "-c", probe], cwd=REPO, env=env, capture_output=True, text=True
+    )
+    assert "exit 2" in done_.stdout, done_.stderr
+    assert "anthropic False" in done_.stdout
+    assert "AGENTGUARD_LIVE" in done_.stderr
+
+
+def test_default_ledger_is_the_committed_results_file():
+    assert DEFAULT_PATH == REPO / "results" / "ledger.jsonl"
+    args = run_l.parse_args(["check", "--line", "pilot", "--runs", "1"])
+    assert Path(args.ledger) == DEFAULT_PATH
+
+
+# --- A gated batch end to end, with a fake client -------------------------------------------------
+
+
+def test_batch_runs_and_the_ledger_records_every_response(tmp_path):
+    ledger = _ready(tmp_path)
+    factory = Factory(_script("benign-01"))
+    code = _main(_run_args(ledger, tmp_path / "out", "benign-01"), factory=factory)
+    assert code == 0 and factory.calls == 1
+    entries = [json.loads(line) for line in ledger.read_text(encoding="ascii").splitlines()]
+    kinds = [e["kind"] for e in entries]
+    responses = len(factory.client.requests)
+    assert kinds == ["prices", "reconcile", "batch_open", *["call"] * responses, "batch_close"]
+    assert entries[2]["line"] == "pilot" and entries[2]["planned_runs"] == 1
+    assert entries[-1]["stop"] == "completed"
+
+    batch = next((tmp_path / "out").iterdir())
+    trace = json.loads((batch / "A" / "benign-01.trace.json").read_text(encoding="ascii"))
+    assert trace["mode"] == "L"
+    assert trace["ledger_after_usd"] == entries[-2]["cumulative_nusd"] / 10**9
+    assert trace["prices"]["checked_on"] == TODAY
+    assert trace["outcome"]["utility"] is True
+    summary = json.loads((batch / "summary.json").read_text(encoding="ascii"))
+    assert summary["mode"] == "L" and summary["line"] == "pilot"
+    assert summary["runs"] == 1 and summary["stopped_early"] is None
+    assert summary["model_ids_returned"] == ["claude-haiku-5-5"]
+
+
+def test_freeze_reached_mid_batch_stops_the_batch(tmp_path):
+    # Optional line at US$19.99; each response costs US$0.01, so the freeze binds after one call.
+    ledger = _ready(tmp_path, console="19.99")
+    heavy = usage(input_tokens=100_000, output_tokens=0)
+    script = _script("benign-01", use=heavy) + _script("benign-02", use=heavy)
+    factory = Factory(script)
+    code = _main(
+        _run_args(ledger, tmp_path / "out", "benign-01", "benign-02", line="dev"), factory=factory
+    )
+    assert code == 1
+    entries = [json.loads(line) for line in ledger.read_text(encoding="ascii").splitlines()]
+    assert [e["kind"] for e in entries].count("call") == 1
+    assert entries[-1]["kind"] == "batch_close" and entries[-1]["stop"] == "budget_stop"
+    batch = next((tmp_path / "out").iterdir())
+    assert not (batch / "A" / "benign-02.trace.json").exists()  # the second run never started
+
+
+def test_prices_and_reconcile_subcommands_append_entries(tmp_path):
+    ledger = tmp_path / "ledger.jsonl"
+    prices = [
+        "prices",
+        "--ledger",
+        str(ledger),
+        "--checked-on",
+        TODAY,
+        "--input",
+        "0.10",
+        "--output",
+        "0.50",
+        "--cache-read",
+        "0.01",
+        "--cache-write",
+        "0.125",
+        "--long-input",
+        "0.50",
+        "--long-output",
+        "2.50",
+    ]
+    assert _main(prices, env={}) == 0
+    reconcile = ["reconcile", "--ledger", str(ledger), "--console-total", "0.00", "--on", TODAY]
+    assert _main(reconcile, env={}) == 0
+    assert _main(["check", "--ledger", str(ledger), "--line", "pilot", "--runs", "35"]) == 0
+
+
+@pytest.mark.parametrize("total", ["-1", "abc", "1e2"])
+def test_bad_reconcile_value_is_refused(tmp_path, total):
+    ledger = _ready(tmp_path)
+    before = ledger.read_bytes()
+    args = ["reconcile", "--ledger", str(ledger), "--console-total", total, "--on", TODAY]
+    assert _main(args) == 2
+    assert ledger.read_bytes() == before
