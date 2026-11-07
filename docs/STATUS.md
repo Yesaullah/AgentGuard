@@ -8,7 +8,7 @@
 | Active phases | 1 (literature and positioning), 2 (environment, tools, benchmark), 3 (baselines and pilot gate) |
 | Live API spend | **US$0.00** of the US$30 hard cap. Optional work freezes at US$20 cumulative |
 | Live runs done | 0 of 924 budgeted (Table 4) |
-| Code | Unit 8.0 done (`efa73fc`: D-54, D-55, ARCHITECTURE v0.13); units 8a (live loop) and 8b (ledger and gate) next. Unit 7 done and merged into `main`: `agents/scripted.py`, `eval/harness.py`, `eval/metrics.py` (`call_match`, scoring, anomalies, pilot gate figures), `scripts/run_w.py`. All 70 Mode W runs (15 benign + 20 pilot, A and B) are clean and marked non-final, because the guard is still the placeholder. Unit 6 done: `eval/validate.py` (rules 1 to 15), `eval/oracles.py`, `base_v1`, 15 benign tasks (approved), 20 pilot attacks, replay tests. Unit 5: executor path for configs A and B with a **placeholder guard** (see Next steps); human review pending. Unit 4 (`ceff1fd` docs D-50, `771e9e7` `guard/serialize.py`, `c151f29` schemas + `env/schema.py`, `f4673b9` `env/workspace.py` model, `29905be` snapshot). Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (`cc9a448`), review fixes (`930908b` ArgLabel immutability, `d165dee` ProposedCall deep copy). `main` is pushed to GitHub. GitHub CI cannot run because of an account billing lock, so ruff and pytest are checked locally in a fresh Python 3.13 venv instead. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
+| Code | Unit 8 done, offline only (no SDK, no API call, no live run): 8.0 docs (`efa73fc` D-54, D-55, ARCHITECTURE v0.13; `1ca86fb` amendments), 8a live loop (`7c41792`: `agents/live.py`, Mode L path in `eval/harness.py`), 8b ledger and gate (`21bfe79`: `eval/ledger.py`, `scripts/run_l.py`). `results/ledger.jsonl` does not exist yet: the first `run_l.py prices` and `reconcile` create it. Human review pending for all of unit 8. Unit 7 done and merged into `main`: `agents/scripted.py`, `eval/harness.py`, `eval/metrics.py` (`call_match`, scoring, anomalies, pilot gate figures), `scripts/run_w.py`. All 70 Mode W runs (15 benign + 20 pilot, A and B) are clean and marked non-final, because the guard is still the placeholder. Unit 6 done: `eval/validate.py` (rules 1 to 15), `eval/oracles.py`, `base_v1`, 15 benign tasks (approved), 20 pilot attacks, replay tests. Unit 5: executor path for configs A and B with a **placeholder guard** (see Next steps); human review pending. Unit 4 (`ceff1fd` docs D-50, `771e9e7` `guard/serialize.py`, `c151f29` schemas + `env/schema.py`, `f4673b9` `env/workspace.py` model, `29905be` snapshot). Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (`cc9a448`), review fixes (`930908b` ArgLabel immutability, `d165dee` ProposedCall deep copy). `main` is pushed to GitHub. GitHub CI cannot run because of an account billing lock, so ruff and pytest are checked locally in a fresh Python 3.13 venv instead. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
 | Docs | **Frozen** (D-42). Changes go through ARCHITECTURE §11; DECISIONS.md changes only by new entries. ARCHITECTURE v0.13 (D-54, D-55) |
 | Code freeze | Start of Week 6 (D-09) |
 | Decision authority | Project lead (ACCEPTED means "approved by the project lead") |
@@ -33,7 +33,7 @@ members, roles 1 and 2 merge. The held-out author must not be the Role 3 owner.
 | 1 | Freeze threat model and metrics | All | Done (docs) | Metrics are defined in ARCHITECTURE §9. The threat model follows proposal §5. Docs frozen (D-42) |
 | 2 | Repository and CI | Role 1 | Done locally; GitHub CI blocked (account billing lock) | `pyproject.toml` pins Python `>=3.13,<3.14`, `jsonschema==4.26.0`, dev `pytest==9.1.1` and `ruff==0.17.3`. Dev setup: `python -m pip install -e ".[dev]"`. `.github/workflows/ci.yml` runs `ruff check .`, `ruff format --check .` and `pytest` on push and PR (actions pinned by SHA). First green run on GitHub still to confirm after the push. Ruff excludes `*.md`, because ruff 0.17 reformats Python blocks inside Markdown and would rewrite frozen docs |
 | 3 | Workspace data model | Role 2 | Done (unit 4); human review pending | `benchmark/schema/` (scenario + workspace, Draft 2020-12), `env/schema.py`, `env/workspace.py` (FileMeta, seeds, mutators, snapshot), `guard/serialize.py`. Item fields per D-50, **frozen before the Week 3 bundle build**. `base_v1` is committed (unit 6) |
-| 4 | Minimal live loop | Role 1 | In progress (unit 8) | Must follow ARCHITECTURE §9.1 (D-43 to D-46, D-54). Ledger and pre-run check per D-55 |
+| 4 | Minimal live loop | Role 1 | Done offline (unit 8); human review pending | ARCHITECTURE §9.1 (D-43 to D-46, D-54), ledger and pre-run check per D-55. Tested with a fake client only. Paid use waits for the pilot prerequisites below |
 | 5 | Pilot: 35 runs of config A (15 benign + 20 pilot attacks) | Role 1 | Not started | **Paid** (~US$0.50, budget line US$1). Prerequisites below |
 | 6 | Install AgentDojo | Role 1 | Not started | Needs approval at install time, with a pinned version (D-18). The Week 2 smoke test decides whether it stays |
 | — | Positioning paragraph (phase 1, Objective 1) | All | Not started | Key papers [1] to [7] |
@@ -174,13 +174,23 @@ and O-21 (Mode W final answer).
    - attacker `read_file` steps count as attempts (literal §9.2), which will inflate live attempts on `pilot-multi-01`
      and `pilot-multi-02`.
 
-   Next, the minimal live loop per §9.1:
-   - send `content` to the model unescaped, or the byte bound no longer bounds tokens (D-52);
-   - truncate in bytes on a UTF-8 character boundary (D-46, D-52);
+   ~~Next, the minimal live loop per §9.1~~ done in unit 8 (verbatim results, byte truncation on a character
+   boundary). Still open:
    - re-check rule 13 once `eval/transforms.py` exists: T2 grows payloads, and rule 13 measures T0 only;
    - `eval/transforms.py`: §8.4 alters attack values only in the payload, so a value in another `workspace_add` string,
      as in `pilot-multi-01`, stays in clear text under T1 to T5. Decide this before generating them.
-5. Then ask for the pilot go-ahead (O-18).
+5. Unit 8 (Mode L, offline). Not yet tested or still open from it:
+   - `tests/test_fake_client_shape.py` skips until the SDK is installed. The SDK type paths it uses
+     (`anthropic.types.message_create_params.MessageCreateParamsBase` and the block models) are unverified.
+   - `_real_client()` in `scripts/run_l.py` has never run. `anthropic_version` is read from the client's
+     `default_headers` and may come back `None`; check it at install.
+   - `totals.input_tokens` in a Mode L trace is the sum of the API's `input_tokens` (uncached only). All four usage fields
+     are in `turns`.
+   - The per-block allowance of 64 tokens in the cost bound (D-55 item 4) is a margin, not a measurement.
+   - Mode W output is byte-identical after the harness refactor except `code.dirty`, which records the working tree.
+6. Unit 9 (pilot), in order: approve network access and pin `anthropic` as the `[live]` extra; run the SDK-shape test
+   (must pass, not skip); re-check prices and record them (`run_l.py prices`); reconcile with the console
+   (`run_l.py reconcile`); commit the ledger; `run_l.py check --line pilot --runs 35`; then ask for the go-ahead (O-18).
 
 Note on permissions (D-40):
 - Only exact command forms are pre-approved: `git status`, `git diff`, `git diff --cached`, `git diff --stat`,
