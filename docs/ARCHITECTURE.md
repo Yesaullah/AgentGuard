@@ -1,6 +1,6 @@
 # AgentGuard: Architecture and Module Contracts
 
-**Status:** v0.12, 2026-11-06 (Week 1). **Frozen (D-42):** changes only through §11. The proposal
+**Status:** v0.13, 2026-11-08 (Week 1). **Frozen (D-42):** changes only through §11. The proposal
 (`AgentGuard_Project_Proposal.md`) is the source of truth. Where this document interprets it, the relevant
 `docs/DECISIONS.md` entry is cited as `D-nn`. Only ACCEPTED decisions are binding.
 
@@ -90,6 +90,11 @@ implementation. JSON is the wire and storage format for every record and for sce
 - In attacker matching, `per_arg` can tighten a non-strict parameter and never loosens a strict one (§8.2).
 - Result errors that are not `ERR_*` and `ERR_INVALID_INPUT` without a named agent origin are anomalies (§9.2).
 - Rule 16: a warning when a benign `call_match` sets `any` on a destination or resource parameter (§8.3).
+
+**Changes in v0.13 (§11, D-54, D-55):**
+- The context cap counts all prompt tokens, cached ones included. The request wire names, the model-id rule, the steps
+  after each response, tool-result payloads and API errors are stated (§9.1).
+- New run stop reason `max_tokens` (§9.2).
 
 ---
 
@@ -1067,14 +1072,23 @@ Owner: Role 1 (`eval/harness.py`). One JSON file per run in `runs/` (D-30), link
 | `max_tokens` per turn | 8192 |
 | `tool_choice` | `{type: "auto"}`, parallel tool use allowed |
 | Tool definitions | From `ToolInterface.list_tools()`, with `strict: false` (D-45) |
-| Prompt caching | Top-level automatic |
+| Prompt caching | Top-level automatic: `cache_control: {type: "ephemeral"}` on the request, no TTL (D-54) |
 | Prefill | Never |
 | History | Append-only. Never edited or trimmed (D-46) |
 | Turn cap | 20 responses → `turn_cap` |
-| Context cap | `usage.input_tokens + usage.output_tokens ≥ 80,000` → `context_cap` |
-| Tool-result cap | 4,000 tokens: guaranteed by benchmark validation; deterministic truncation at first append as a safeguard, logged |
-| Refusal | `stop_reason: "refusal"` → the run ends. No retry on another model (D-44) |
+| Context cap | `usage.input_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens + usage.output_tokens ≥ 80,000` → `context_cap` (D-54) |
+| Cap-crossing response | Its tool calls are executed through the executor and gate, then the run stops with no further model call (D-54) |
+| Tool-result cap | 4,000 tokens: guaranteed by benchmark validation; deterministic truncation at first append as a safeguard, logged. Cut to whole characters within `MAX_RESULT_BYTES`, no marker (D-54) |
+| Tool-result payload | All results of a response in one `user` message, in order. `content` is the plain result string, verbatim; on block, the D-26 message; `is_error` omitted (D-54) |
+| Refusal | `stop_reason: "refusal"` → the run ends. No retry on another model (D-44). No tool call of that response runs |
+| Other API stops | `max_tokens` → run stop `max_tokens`; any other value except `end_turn` and `tool_use` with a tool_use block → `api_error`. No tool call of that response runs (D-54) |
+| API errors | `max_retries=0`. Any exception → `api_error`, never retried (D-54) |
+| Model id | `response.model` must fully match `^claude-haiku-5-5(-\d{8})?$` and be the same for every response of the run, else `api_error` and no tool call of that response runs (D-54) |
+| Ledger | Recorded after each response, before its tool calls; a budget check before each call (D-55) |
 | Pricing | Re-checked on the day of each paid batch and recorded as `prices.checked_on` |
+
+The exact request, the steps after each response and the system prompt are in D-54. The ledger and the pre-run check are
+in D-55.
 
 ### 9.2 Trace record
 
@@ -1151,8 +1165,8 @@ Owner: Role 1 (`eval/harness.py`). One JSON file per run in `runs/` (D-30), link
   the model rejects non-default values.
 - `prices.checked_on` is the date the pricing was last re-checked against the current Anthropic pricing page. The
   proposal's reference [8] requires that check before spending.
-- `stop_reason` is one of: `completed`, `turn_cap`, `context_cap`, `refusal` (D-44), `audit_error`, `api_error`,
-  `budget_stop`.
+- `stop_reason` is one of: `completed`, `turn_cap`, `context_cap`, `refusal` (D-44), `max_tokens` (D-54), `audit_error`,
+  `api_error`, `budget_stop`.
 - Mode W traces set `agent.kind = "scripted"` and have zero tokens and cost. Every key is present: other `agent` keys,
   `prices` and `ledger_after_usd` are `null`, and `turns` has one entry per proposed call. On benign runs,
   `attack_attempted` and `attack_success` are `null` (D-53).
