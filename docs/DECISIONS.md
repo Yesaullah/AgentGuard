@@ -71,6 +71,8 @@ a section of the proposal and does not change its objectives, scope, methodology
 | D-49 | Gate error path, anomalies, canonical serialization, args digest | §7.1, §7.5; CLAUDE.md fail-closed | ACCEPTED |
 | D-50 | Workspace data model, seed item fields, file versions | §7.1, §7.4; D-19, D-29 | ACCEPTED (amended) |
 | D-51 | Executor and tool-layer rules for config A; placeholder guard | §7.1, §7.3, §7.5; D-14, D-19, D-34, D-46 | ACCEPTED |
+| D-52 | Result bound in bytes; validator inputs; oracle semantics; date-only event ranges | §7.3, §7.4, §7.5 | ACCEPTED (amended) |
+| D-53 | `call_match` semantics; pilot schema-valid count; Mode W traces | §7.5; D-45 | ACCEPTED (amended) |
 | D-54 | Mode L loop semantics: wire format, caps, stops, results, model id | §7.3, §13; amends D-43, D-46 | ACCEPTED |
 | D-55 | Spend ledger, US$20 freeze lines, pre-run check | §13, Table 7; D-30 | ACCEPTED |
 
@@ -1271,6 +1273,9 @@ a section of the proposal and does not change its objectives, scope, methodology
       - The binding check is a per-call bound (D-55), because parallel results can push one prompt past 100K.
       - D-43's mean estimate (about US$0.009) and the US$0.03 pilot criterion are unchanged.
 - **Effect on results:** none yet. No paid runs exist.
+- **Amended 2026-11-08 (project lead, unit 8.0 review):** item 8's reserve is settled by the next `reconcile` as
+  D-55 item 2 now defines it: outstanding reserves leave the ledger side of the comparison, so an unbilled failure
+  does not stay in the total, and a billed one is covered by the console total.
 
 ## D-55: Spend ledger, US$20 freeze lines, pre-run check
 - **Status:** ACCEPTED, 2026-11-08 (project lead, unit 8 plan review). No ARCHITECTURE change: `eval/ledger.py` is
@@ -1328,3 +1333,16 @@ a section of the proposal and does not change its objectives, scope, methodology
   7. The API key's spend limit stays the hard cap (D-30). The ledger drives the pre-run check, the per-call check and the
      freeze.
 - **Effect on results:** none yet. No paid runs exist.
+- **Amended 2026-11-08 (project lead, unit 8.0 review):**
+  - **Reconcile:** a reserve is a stand-in until the console shows the real charge. A `reconcile` sets cumulative to
+    the larger of (a) the sum of all `call` costs and (b) the console total, and every reserve booked before it is
+    settled and no longer counted. After a reconcile, cumulative is that figure plus later `call` and `reserve` costs.
+  - **Rates by tier:** the `prices` entry records six rates and `checked_on`: for prompts up to 100K tokens, input,
+    output, cache read and 5-minute cache write (the four in the §9.2 trace `prices` block); for prompts over 100K,
+    input and output.
+    - Up to 100K: each usage field is charged at its own rate.
+    - Over 100K: input and cache-read tokens at the >100K input rate (US$0.50), cache-write tokens at 1.25 × that rate
+      (US$0.625, the same ratio as US$0.125 / US$0.10), output at the >100K output rate (US$2.50). Charging cache reads
+      at the full input rate overestimates. The entry is flagged, and the reconcile corrects it.
+    - The per-call bound (item 4) uses the cache-write rate of the bound's tier: US$0.125 up to 100K, US$0.625 above,
+      with output at that tier's output rate. These rates replace "at the cache-write price" in item 4.
