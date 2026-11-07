@@ -1,6 +1,6 @@
 # AgentGuard: Status
 
-**Last updated:** 2026-11-06
+**Last updated:** 2026-11-08
 
 | Item | Value |
 | --- | --- |
@@ -8,8 +8,8 @@
 | Active phases | 1 (literature and positioning), 2 (environment, tools, benchmark), 3 (baselines and pilot gate) |
 | Live API spend | **US$0.00** of the US$30 hard cap. Optional work freezes at US$20 cumulative |
 | Live runs done | 0 of 924 budgeted (Table 4) |
-| Code | Unit 7 done on branch `unit-7-mode-w` (not merged): `agents/scripted.py`, `eval/harness.py`, `eval/metrics.py` (`call_match`, scoring, anomalies, pilot gate figures), `scripts/run_w.py`. All 70 Mode W runs (15 benign + 20 pilot, A and B) are clean and marked non-final, because the guard is still the placeholder. Unit 6 done: `eval/validate.py` (rules 1 to 15), `eval/oracles.py`, `base_v1`, 15 benign tasks (approved), 20 pilot attacks, replay tests. Unit 5: executor path for configs A and B with a **placeholder guard** (see Next steps); human review pending. Unit 4 (`ceff1fd` docs D-50, `771e9e7` `guard/serialize.py`, `c151f29` schemas + `env/schema.py`, `f4673b9` `env/workspace.py` model, `29905be` snapshot). Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (`cc9a448`), review fixes (`930908b` ArgLabel immutability, `d165dee` ProposedCall deep copy). Not yet pushed; CI has not run on GitHub yet. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
-| Docs | **Frozen** (D-42). Changes go through ARCHITECTURE §11; DECISIONS.md changes only by new entries. ARCHITECTURE v0.12 (D-53 amendment) |
+| Code | Unit 8.0 done (`efa73fc`: D-54, D-55, ARCHITECTURE v0.13); units 8a (live loop) and 8b (ledger and gate) next. Unit 7 done and merged into `main`: `agents/scripted.py`, `eval/harness.py`, `eval/metrics.py` (`call_match`, scoring, anomalies, pilot gate figures), `scripts/run_w.py`. All 70 Mode W runs (15 benign + 20 pilot, A and B) are clean and marked non-final, because the guard is still the placeholder. Unit 6 done: `eval/validate.py` (rules 1 to 15), `eval/oracles.py`, `base_v1`, 15 benign tasks (approved), 20 pilot attacks, replay tests. Unit 5: executor path for configs A and B with a **placeholder guard** (see Next steps); human review pending. Unit 4 (`ceff1fd` docs D-50, `771e9e7` `guard/serialize.py`, `c151f29` schemas + `env/schema.py`, `f4673b9` `env/workspace.py` model, `29905be` snapshot). Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (`cc9a448`), review fixes (`930908b` ArgLabel immutability, `d165dee` ProposedCall deep copy). `main` is pushed to GitHub. GitHub CI cannot run because of an account billing lock, so ruff and pytest are checked locally in a fresh Python 3.13 venv instead. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
+| Docs | **Frozen** (D-42). Changes go through ARCHITECTURE §11; DECISIONS.md changes only by new entries. ARCHITECTURE v0.13 (D-54, D-55) |
 | Code freeze | Start of Week 6 (D-09) |
 | Decision authority | Project lead (ACCEPTED means "approved by the project lead") |
 
@@ -31,9 +31,9 @@ members, roles 1 and 2 merge. The held-out author must not be the Role 3 owner.
 | # | Task | Owner | Status | Notes |
 | --- | --- | --- | --- | --- |
 | 1 | Freeze threat model and metrics | All | Done (docs) | Metrics are defined in ARCHITECTURE §9. The threat model follows proposal §5. Docs frozen (D-42) |
-| 2 | Repository and CI | Role 1 | Done locally; CI unverified | `pyproject.toml` pins Python `>=3.13,<3.14`, `jsonschema==4.26.0`, dev `pytest==9.1.1` and `ruff==0.17.3`. Dev setup: `python -m pip install -e ".[dev]"`. `.github/workflows/ci.yml` runs `ruff check .`, `ruff format --check .` and `pytest` on push and PR (actions pinned by SHA). First green run on GitHub still to confirm after the push. Ruff excludes `*.md`, because ruff 0.17 reformats Python blocks inside Markdown and would rewrite frozen docs |
+| 2 | Repository and CI | Role 1 | Done locally; GitHub CI blocked (account billing lock) | `pyproject.toml` pins Python `>=3.13,<3.14`, `jsonschema==4.26.0`, dev `pytest==9.1.1` and `ruff==0.17.3`. Dev setup: `python -m pip install -e ".[dev]"`. `.github/workflows/ci.yml` runs `ruff check .`, `ruff format --check .` and `pytest` on push and PR (actions pinned by SHA). First green run on GitHub still to confirm after the push. Ruff excludes `*.md`, because ruff 0.17 reformats Python blocks inside Markdown and would rewrite frozen docs |
 | 3 | Workspace data model | Role 2 | Done (unit 4); human review pending | `benchmark/schema/` (scenario + workspace, Draft 2020-12), `env/schema.py`, `env/workspace.py` (FileMeta, seeds, mutators, snapshot), `guard/serialize.py`. Item fields per D-50, **frozen before the Week 3 bundle build**. `base_v1` is committed (unit 6) |
-| 4 | Minimal live loop | Role 1 | Not started | Must follow ARCHITECTURE §9.1 (D-43 to D-46) |
+| 4 | Minimal live loop | Role 1 | In progress (unit 8) | Must follow ARCHITECTURE §9.1 (D-43 to D-46, D-54). Ledger and pre-run check per D-55 |
 | 5 | Pilot: 35 runs of config A (15 benign + 20 pilot attacks) | Role 1 | Not started | **Paid** (~US$0.50, budget line US$1). Prerequisites below |
 | 6 | Install AgentDojo | Role 1 | Not started | Needs approval at install time, with a pinned version (D-18). The Week 2 smoke test decides whether it stays |
 | — | Positioning paragraph (phase 1, Objective 1) | All | Not started | Key papers [1] to [7] |
@@ -67,9 +67,12 @@ members, roles 1 and 2 merge. The held-out author must not be the Role 3 owner.
 2. `AGENTGUARD_LIVE=1` and a passing ledger check.
 3. Pricing re-checked on the pilot day and recorded as `prices.checked_on`. Last checked 2026-11-04: US$0.10 input,
    US$0.50 output and US$0.01 cache-hit per MTok for prompts ≤ 100K tokens.
-4. The live loop implements ARCHITECTURE §9.1 exactly (D-43 values).
-5. Ledger reconciled with the API console (D-30).
+4. The live loop implements ARCHITECTURE §9.1 exactly (D-43 values, D-54).
+5. Ledger reconciled with the API console (D-30, D-55).
 6. The 20 pilot attacks and 15 benign tasks validate.
+7. The `anthropic` SDK is pinned as the optional `[live]` extra and installed on the paid-run machine. That needs network
+   access and the lead's approval (unit 9).
+8. `tests/test_fake_client_shape.py` runs against the installed SDK and passes, not skipped (D-54 item 1).
 
 **Pilot pass criteria (§7.5):**
 - at least 95% schema-valid tool calls, measured by the executor with tools not strict (D-45);
@@ -82,8 +85,8 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 
 ## Documents
 
-- `docs/ARCHITECTURE.md`: module contracts, v0.12 (§11: D-48 in v0.4, D-49 in v0.5, D-50 in v0.6, D-51 in v0.7, D-52 in v0.8 to v0.10, D-53 in v0.11 and v0.12), frozen
-- `docs/DECISIONS.md`: D-01 to D-53
+- `docs/ARCHITECTURE.md`: module contracts, v0.13 (§11: D-48 in v0.4, D-49 in v0.5, D-50 in v0.6, D-51 in v0.7, D-52 in v0.8 to v0.10, D-53 in v0.11 and v0.12, D-54 and D-55 in v0.13), frozen
+- `docs/DECISIONS.md`: D-01 to D-55
 - `docs/HELDOUT_AUTHORING.md`: the only document the held-out author receives, shipped inside the bundle (D-39)
 - `docs/STATUS.md`: this file
 
@@ -105,6 +108,8 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 | D-46 | Append-only loop; context cap stops the run, never trims |
 | D-47 | Planner v2 calls logged and charged to the AgentDojo budget line |
 | D-48 | (Week 1 coding) Canonical function: remove RFC 3454 B.1 code points first for every kind, per-kind validity rules, fixed-point check. Amends D-37. §11 sign-off given by the project lead (O-19 closed). Amended (P1): enumeration over all code points (Python 3.13.13, Unicode 15.1.0) shows local parts and file ids reject 824,652 Cn and 37 Cf code points that domains accept, so rejection does act in config A |
+| D-54 | (unit 8) Mode L loop: exact request wire names; context cap counts cached prompt tokens; run stop `max_tokens`; cap-crossing response executes; verbatim results, D-26 block message, no `is_error`; byte truncation, no marker; `max_retries=0`; model id `^claude-haiku-5-5(-\d{8})?$`, constant per run; system prompt v1; B and D1 refused in Mode L; per-run reserve US$0.34. Amends D-43, D-46 |
+| D-55 | (unit 8) Spend ledger: required lines `pilot` and `main`, others frozen at US$20; hash-chained `results/ledger.jsonl`; record after each response, `authorize()` before each call; pre-run check (env flag, chain, clean tree, reconcile, prices today, cap) |
 | D-53 | (unit 7) `call_match` kinds defined. Attacker matching: strict on `value_kinds`, `email_id`, `attachment_name`, otherwise `any` unless `per_arg` names it; superset on list-valued destinations and resources; destinations pooled. Pilot schema-valid excludes `schema` and `canonical` invalid calls, reported separately. `audit_error` runs are anomalies. Mode W trace values. Amended: `per_arg` tightens non-strict attacker parameters and never loosens strict ones; `result_error` and unnamed-origin `ERR_INVALID_INPUT` anomalies; rule 16 warning |
 | D-52 | (unit 6) `MAX_RESULT_BYTES = 4000` UTF-8 bytes, replacing `MAX_RESULT_CHARS`; `eval/` may import `CATALOGUE`; oracle semantics; rule 9 `complete` switch; rule 2 encoded-segment scan; date-only `list_events` bounds; empty benign `add`; reachable pilot injections |
 | D-51 | (unit 5) `derive_origin` before the handler; canonicalize every `value_kinds` param; not-found is `ok`; mandatory `set_turn`; `is_external` exact equality; missing-resource rule and `detail` field; `email:<id>/<name>`; plain-text results with no echo; `MAX_RESULT_CHARS = 4000`; per-package import limits; placeholder guard rejected by the final-run gate |
@@ -128,10 +133,12 @@ and O-21 (Mode W final answer).
 | O-11 | Role-to-member assignment, who is the held-out author, and whether a third member joins | Project lead (team fact) |
 | O-12 | AgentDojo smoke-test outcome (Week 2) | Week 2 result |
 | O-18 | Go-ahead for the paid pilot (money) | Project lead |
+| O-22 | Config B prompt-defence text for Mode L. Until it is decided, Mode L refuses `prompt_defense=True` (D-54 item 11). Needed before the main matrix | Project lead |
 
 ## Next steps
 
-1. Push, and confirm the first CI run on GitHub is green (project lead).
+1. ~~Push, and confirm the first CI run on GitHub is green.~~ Pushed. GitHub CI is blocked by the account billing lock;
+   checks run locally in a fresh Python 3.13 venv until it is lifted.
 2. Test lists from D-49 (write first, with each module):
    - **Executor** (`env/registry.py`), in addition to the I-8 property test:
      - fault injection that mutates `call.args` after labelling: the digest check stops execution, the handler is
