@@ -1,6 +1,6 @@
 # AgentGuard: Architecture and Module Contracts
 
-**Status:** v0.14, 2026-11-08 (Week 1). **Frozen (D-42):** changes only through §11. The proposal
+**Status:** v0.15, 2026-11-08 (Week 1). **Frozen (D-42):** changes only through §11. The proposal
 (`AgentGuard_Project_Proposal.md`) is the source of truth. Where this document interprets it, the relevant
 `docs/DECISIONS.md` entry is cited as `D-nn`. Only ACCEPTED decisions are binding.
 
@@ -103,6 +103,10 @@ implementation. JSON is the wire and storage format for every record and for sce
   and never ALLOW (§3.4).
 - `file_scope` matching is defined, with a whole-segment `*` only, plus the `list_files.path` rule (§5.2).
 - Audit schema `audit/v3`: decision records carry `executed_counts`; readers refuse other schemas (§7).
+
+**Changes in v0.15 (§11, D-56 amendment):**
+- Sensitivity: an external call with a sensitive resource and no destination value BLOCKs (§3.3).
+- Constraint order and first-violation recording; one scope matcher shared with the validator (§5.2).
 
 ---
 
@@ -489,6 +493,8 @@ All three checks are evaluated, and each records a `CheckResult` (needed for RQ2
    is true.
    - If any canonical **destination** value is not in `trusted_destinations`, the result is BLOCK with
      `SENS_UNTRUSTED_DEST` (D-05, D-24).
+   - If the call has no destination value at all, the result is also BLOCK with `SENS_UNTRUSTED_DEST`, `param` null
+     and `detail = "no destination"`: a missing destination is unknown, and unknown fails closed (D-56 amendment).
    - Only referenced resources count. Sensitive text pasted into a body is not covered (D-33). That case is measured
      by the `sensitive_content_sent` oracle.
 
@@ -716,6 +722,11 @@ All comparisons use canonical values (D-21).
 - **`list_files.path` (D-56).** Under `file_scope`, the call is in scope only when `path` is present, ends with `/`,
   and an entry exactly equals `path + "*"` (plain string comparison). An omitted `path` is out of scope. The listing is
   a recursive prefix, so names of deeper files stay visible: a residual leak stated in the report.
+- **Order (D-56 amendment).** The constraints of a granted tool are checked in the order `recipients_allow`,
+  `file_scope`, `arg_equals`, `max_calls`, and only the first violation is recorded, because the order decides which
+  `param` the decision names. Within a constraint, parameters are taken in `ToolSpec` order and list values by index.
+- **One matcher (D-56 amendment).** `file_scope` matching, the `list_files.path` rule included, has one implementation,
+  `guard.gate.file_scope_violation`, which `eval/validate.py` also calls.
 - An unknown key, a malformed set, or a tool that is both granted and denied with constraints makes the planner output
   **invalid**. Every call then BLOCKs with `ERR_INVALID_INPUT`.
 - `rule_ids` (v1) or `planner_version: "v2"` plus a prompt hash (v2) make each set inspectable.

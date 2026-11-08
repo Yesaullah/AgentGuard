@@ -1421,3 +1421,13 @@ a section of the proposal and does not change its objectives, scope, methodology
      final-run gate rejects (D-51). It becomes `""` with the provenance check, with a test.
 - **Effect on results:** none yet. No final run exists. Config A and B Mode W outcomes do not change; their audit lines
   gain `executed_counts` and the new schema and `guard_version`.
+- **Amended 2026-11-08 (project lead, unit 10 review).** ARCHITECTURE v0.15 (§3.3, §5.2):
+  - **Sensitivity with no destination.** An external call with a sensitive resource and no destination value BLOCKs
+    with `SENS_UNTRUSTED_DEST` (`param` null, `detail = "no destination"`). A missing destination is unknown, and
+    unknown fails closed. No catalogue tool can reach this today: none has effect `external`, and a
+    `recipient_dependent` call is external only through an outside destination value (D-14).
+  - **Constraint order.** Constraints are checked in the order `recipients_allow`, `file_scope`, `arg_equals`,
+    `max_calls`, and only the first violation is recorded, because the order decides which `param` is reported.
+  - **One matcher.** `eval/validate.py` `permission_violations` uses the gate's `file_scope_violation` instead of
+    `fnmatchcase`, so the validator and the gate cannot drift and mis-score attacks. `validate_standalone.py` is aligned
+    in Week 3 under the D-39 agreement test.

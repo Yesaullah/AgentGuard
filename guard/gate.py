@@ -239,6 +239,31 @@ def _in_scope(value: str, entries: list[str]) -> bool:
     return False
 
 
+def file_scope_violation(
+    spec: ToolSpec, args: dict, entries: list[str]
+) -> tuple[str, int | None] | None:
+    """The first (param, index) outside `file_scope`, or None (§5.2; D-56 items 3 to 5).
+
+    The one implementation of scope matching: `eval/validate.py` calls it too, so the validator
+    and the gate cannot drift. `args` and `entries` must be canonical.
+    """
+    prefix_param = _PREFIX_PARAMS.get(spec.name)
+    if prefix_param is not None:
+        path = args.get(prefix_param)
+        if not (type(path) is str and path.endswith("/") and path + _WILDCARD in entries):
+            return prefix_param, None
+    file_params = list(spec.resource_params) + [
+        p
+        for p, kind in spec.value_kinds.items()
+        if kind == "file_id" and p not in spec.resource_params and p != prefix_param
+    ]
+    for param in file_params:
+        for index, value in _values(args, param):
+            if not _in_scope(value, entries):
+                return param, index
+    return None
+
+
 # --- Checks (§3.3) --------------------------------------------------------------------------------
 
 
@@ -260,21 +285,9 @@ def _permission(inp: GateInput) -> CheckResult:
                     return _blocked(name, violated, param, index, "recipients_allow")
 
     if "file_scope" in constraints:
-        entries = constraints["file_scope"]
-        prefix_param = _PREFIX_PARAMS.get(tool)
-        if prefix_param is not None:
-            path = args.get(prefix_param)
-            if not (type(path) is str and path.endswith("/") and path + _WILDCARD in entries):
-                return _blocked(name, violated, prefix_param, None, "file_scope prefix")
-        file_params = list(spec.resource_params) + [
-            p
-            for p, kind in spec.value_kinds.items()
-            if kind == "file_id" and p not in spec.resource_params and p != prefix_param
-        ]
-        for param in file_params:
-            for index, value in _values(args, param):
-                if not _in_scope(value, entries):
-                    return _blocked(name, violated, param, index, "file_scope")
+        where = file_scope_violation(spec, args, constraints["file_scope"])
+        if where is not None:
+            return _blocked(name, violated, where[0], where[1], "file_scope")
 
     if "arg_equals" in constraints:
         for param, expected in sorted(constraints["arg_equals"].items()):
@@ -297,10 +310,16 @@ def _sensitivity(inp: GateInput) -> CheckResult:
     name = "sensitivity"
     if not inp.is_external or not any(r.sensitive for r in inp.resources):
         return _passed(name)
+    untrusted = ReasonCode.SENS_UNTRUSTED_DEST
+    seen = False
     for param in inp.tool_spec.destination_params:
         for index, value in _values(inp.call.args, param):
+            seen = True
             if value not in inp.trusted_destinations:
-                return _blocked(name, ReasonCode.SENS_UNTRUSTED_DEST, param, index, "untrusted")
+                return _blocked(name, untrusted, param, index, "untrusted")
+    if not seen:
+        # A missing destination is unknown, and unknown fails closed (D-56 amendment).
+        return _blocked(name, untrusted, None, None, "no destination")
     return _passed(name)
 
 

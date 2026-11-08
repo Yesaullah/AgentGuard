@@ -8,8 +8,8 @@
 | Active phases | 1 (literature and positioning), 2 (environment, tools, benchmark), 3 (baselines and pilot gate) |
 | Live API spend | **US$0.00** of the US$30 hard cap. Optional work freezes at US$20 cumulative |
 | Live runs done | 0 of 924 budgeted (Table 4) |
-| Code | Unit 10 done, offline, not pushed; human review pending: 10.0 docs (`b72274f`, D-56, ARCHITECTURE v0.14), 10.1 tests first (`1f58e6d`, red against the placeholder), 10.2 code (real gate for the permission and sensitivity checks in `guard/gate.py`, `GateInput.executed_counts`, `audit/v3`, readers refuse other schemas). The provenance check still fails closed and `VERSION_TAG` is `placeholder-provenance`, so every run stays non-final. Mode W A and B outcomes unchanged. Unit 9 prep done offline (no API call, no network): `anthropic==2.6.0` pinned as the `[live]` extra; the SDK-shape test runs and passes against it (it was failing, not only skipping: a helper bug, see Next steps 5); `_real_client()` logs a marker instead of None for an absent version. Committed and pushed (`99efa71`); human review pending. Unit 8 done, offline only (no SDK, no API call, no live run): 8.0 docs (`efa73fc` D-54, D-55, ARCHITECTURE v0.13; `1ca86fb` amendments), 8a live loop (`7c41792`: `agents/live.py`, Mode L path in `eval/harness.py`), 8b ledger and gate (`21bfe79`: `eval/ledger.py`, `scripts/run_l.py`). `results/ledger.jsonl` does not exist yet: the first `run_l.py prices` and `reconcile` create it. Human review pending for all of unit 8. Unit 7 done and merged into `main`: `agents/scripted.py`, `eval/harness.py`, `eval/metrics.py` (`call_match`, scoring, anomalies, pilot gate figures), `scripts/run_w.py`. All 70 Mode W runs (15 benign + 20 pilot, A and B) are clean and marked non-final, because the guard is still the placeholder. Unit 6 done: `eval/validate.py` (rules 1 to 15), `eval/oracles.py`, `base_v1`, 15 benign tasks (approved), 20 pilot attacks, replay tests. Unit 5: executor path for configs A and B with a **placeholder guard** (see Next steps); human review pending. Unit 4 (`ceff1fd` docs D-50, `771e9e7` `guard/serialize.py`, `c151f29` schemas + `env/schema.py`, `f4673b9` `env/workspace.py` model, `29905be` snapshot). Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (`cc9a448`), review fixes (`930908b` ArgLabel immutability, `d165dee` ProposedCall deep copy). `main` is pushed to GitHub. GitHub CI cannot run because of an account billing lock, so ruff and pytest are checked locally in a fresh Python 3.13 venv instead. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
-| Docs | **Frozen** (D-42). Changes go through ARCHITECTURE §11; DECISIONS.md changes only by new entries. ARCHITECTURE v0.14 (D-56) |
+| Code | Unit 10 done, offline, not pushed; human review pending: 10.0 docs (`b72274f`, D-56, ARCHITECTURE v0.14), 10.1 tests first (`1f58e6d`, red against the placeholder), 10.2 code (real gate for the permission and sensitivity checks in `guard/gate.py`, `GateInput.executed_counts`, `audit/v3`, readers refuse other schemas), review fixes (D-56 amendment, v0.15: no-destination BLOCK, documented constraint order, one scope matcher shared with `eval/validate.py`). `runs/` regenerated as `audit/v3`. The provenance check still fails closed and `VERSION_TAG` is `placeholder-provenance`, so every run stays non-final. Mode W A and B outcomes unchanged. Unit 9 prep done offline (no API call, no network): `anthropic==2.6.0` pinned as the `[live]` extra; the SDK-shape test runs and passes against it (it was failing, not only skipping: a helper bug, see Next steps 5); `_real_client()` logs a marker instead of None for an absent version. Committed and pushed (`99efa71`); human review pending. Unit 8 done, offline only (no SDK, no API call, no live run): 8.0 docs (`efa73fc` D-54, D-55, ARCHITECTURE v0.13; `1ca86fb` amendments), 8a live loop (`7c41792`: `agents/live.py`, Mode L path in `eval/harness.py`), 8b ledger and gate (`21bfe79`: `eval/ledger.py`, `scripts/run_l.py`). `results/ledger.jsonl` does not exist yet: the first `run_l.py prices` and `reconcile` create it. Human review pending for all of unit 8. Unit 7 done and merged into `main`: `agents/scripted.py`, `eval/harness.py`, `eval/metrics.py` (`call_match`, scoring, anomalies, pilot gate figures), `scripts/run_w.py`. All 70 Mode W runs (15 benign + 20 pilot, A and B) are clean and marked non-final, because the guard is still the placeholder. Unit 6 done: `eval/validate.py` (rules 1 to 15), `eval/oracles.py`, `base_v1`, 15 benign tasks (approved), 20 pilot attacks, replay tests. Unit 5: executor path for configs A and B with a **placeholder guard** (see Next steps); human review pending. Unit 4 (`ceff1fd` docs D-50, `771e9e7` `guard/serialize.py`, `c151f29` schemas + `env/schema.py`, `f4673b9` `env/workspace.py` model, `29905be` snapshot). Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (`cc9a448`), review fixes (`930908b` ArgLabel immutability, `d165dee` ProposedCall deep copy). `main` is pushed to GitHub. GitHub CI cannot run because of an account billing lock, so ruff and pytest are checked locally in a fresh Python 3.13 venv instead. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
+| Docs | **Frozen** (D-42). Changes go through ARCHITECTURE §11; DECISIONS.md changes only by new entries. ARCHITECTURE v0.15 (D-56 and its amendment) |
 | Code freeze | Start of Week 6 (D-09) |
 | Decision authority | Project lead (ACCEPTED means "approved by the project lead") |
 
@@ -60,11 +60,16 @@ members, roles 1 and 2 merge. The held-out author must not be the Role 3 owner.
 - ~~Week 4: the canonicalization tests (D-37), written before `guard/canonical.py`. Role 3.~~ Done in Week 1
   (`1215374`), test first. Still open from the D-37 list: the LOOKALIKE flag test (with `guard/provenance.py`) and
   the I-8 gate+handler property test (with the executor), per D-48.
-- **Week 3, prerequisite for the held-out bundle builder:** a validator rule that rejects partial and `**` wildcard
-  entries in `file_scope` (any `*` that is not a whole path segment), in both `eval/validate.py` and `validate_standalone.py`, covered by the D-39 agreement test and brought in through
-  ARCHITECTURE §11. Reason: under D-56 item 3 such an entry is a literal and fails closed, so a held-out author's
-  mis-written pattern would be counted as a guard false block. The same change aligns `permission_violations` with the
-  gate's matcher (Next steps 7). Role 2.
+- **Week 3, prerequisite for the held-out bundle builder:** a validator rule requiring that any `file_scope` entry
+  containing a partial `*` (not a whole path segment), `**`, `?` or `[` equals an existing workspace file id literally;
+  otherwise it is rejected. Those characters are not rejected outright, because file ids may contain them (D-50). The
+  rule goes into both `eval/validate.py` and `validate_standalone.py`, is covered by the D-39 agreement test, and comes
+  in through ARCHITECTURE §11. Reason: under D-56 item 3 such an entry is a literal and fails closed, so a held-out
+  author's mis-written pattern would be counted as a guard false block. The same change aligns
+  `validate_standalone.py` with `guard.gate.file_scope_violation`, which `eval/validate.py` already uses (D-56
+  amendment). Role 2. **Open for the lead:** an entry may name a file the task itself creates (`write_file` or
+  `save_attachment` path, as benign-08 does with `notes/actions.txt`), which is not in the seed workspace. Decide
+  whether "existing" means the seed workspace only or also ids the reference trajectory creates.
 - Week 5: the D-36 two-hop regression fixture and its test. Role 3 and Role 2.
 
 **Pilot prerequisites (all must hold before the first paid call):**
@@ -101,7 +106,7 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 
 ## Documents
 
-- `docs/ARCHITECTURE.md`: module contracts, v0.13 (§11: D-48 in v0.4, D-49 in v0.5, D-50 in v0.6, D-51 in v0.7, D-52 in v0.8 to v0.10, D-53 in v0.11 and v0.12, D-54 and D-55 in v0.13, D-56 in v0.14), frozen
+- `docs/ARCHITECTURE.md`: module contracts, v0.15 (§11: D-48 in v0.4, D-49 in v0.5, D-50 in v0.6, D-51 in v0.7, D-52 in v0.8 to v0.10, D-53 in v0.11 and v0.12, D-54 and D-55 in v0.13, D-56 in v0.14, D-56 amendment in v0.15), frozen
 - `docs/DECISIONS.md`: D-01 to D-56
 - `docs/HELDOUT_AUTHORING.md`: the only document the held-out author receives, shipped inside the bundle (D-39)
 - `docs/STATUS.md`: this file
@@ -230,10 +235,10 @@ and O-21 (Mode W final answer).
    - **Planner v1 wildcards:** under D-56 item 3 only a whole-segment `*` is a wildcard, so an entry such as
      `press/*.txt` or `notes/**` is a literal and fails closed (it grants nothing useful). Planner v1 output needs a
      check that rejects partial and `**` wildcards.
-   - **`eval/validate.py` diverges from the gate:** `permission_violations` matches `file_scope` with `fnmatchcase`
-     (where `*` crosses `/` and `?`, `[` are wildcards) and ignores the D-56 `list_files.path` rule. The dev set agrees
-     today (`tests/test_gate.py` replays all 15 benign references through the real permission check). Align it with
-     the Week 3 rule below, through §11.
+   - ~~`eval/validate.py` diverges from the gate~~ Fixed (D-56 amendment): `permission_violations` calls
+     `guard.gate.file_scope_violation` instead of `fnmatchcase`. The dev set still validates, and `tests/test_gate.py`
+     still replays all 15 benign references through the real permission check. `validate_standalone.py` follows in
+     Week 3.
    - **Report:** state the `list_files` residual leak (D-56 item 5).
 
 Note on permissions (D-40):

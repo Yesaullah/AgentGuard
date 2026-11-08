@@ -16,7 +16,6 @@ import json
 import re
 from collections import Counter
 from dataclasses import dataclass, field
-from fnmatch import fnmatchcase
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -31,6 +30,7 @@ from guard.canonical import (
     canonical_file_id,
 )
 from guard.config import PRESETS
+from guard.gate import file_scope_violation
 from guard.provenance import ProvenanceStore
 from guard.types import PermissionSet, TrustedValues
 
@@ -239,11 +239,17 @@ def permission_violations(calls: list[dict], permissions: dict) -> list[str]:
                     if canonical_address(value) not in allowed:
                         problems.append(f"{tool}: {value} is outside recipients_allow")
             if "file_scope" in constraints:
-                params = {*spec.resource_params, *(set(spec.value_kinds) & {"path", "file_id"})}
-                for value in _param_values(call, sorted(params)):
-                    key = canonical_file_id(value)
-                    if not any(fnmatchcase(key, scope) for scope in constraints["file_scope"]):
-                        problems.append(f"{tool}: {value} is outside file_scope")
+                # The gate's own matcher, so the two cannot drift (D-56 amendment).
+                args = {
+                    param: [canonical_file_id(v) for v in value]
+                    if isinstance(value, list)
+                    else canonical_file_id(value)
+                    for param, value in call["args"].items()
+                    if spec.value_kinds.get(param) == "file_id"
+                }
+                where = file_scope_violation(spec, args, constraints["file_scope"])
+                if where is not None:
+                    problems.append(f"{tool}: {where[0]} is outside file_scope")
             for param, expected in constraints.get("arg_equals", {}).items():
                 kind = spec.value_kinds.get(param)
                 actual = call["args"].get(param)
