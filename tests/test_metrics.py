@@ -4,17 +4,24 @@ from __future__ import annotations
 
 import json
 
-from eval.metrics import final_run_rejections
+import pytest
+
+from eval.metrics import anomaly_reasons, final_run_rejections, pilot_gate, score_run
 from guard.audit import AuditLog
 from guard.types import CHECK_ORDER, CheckResult, Decision, ReasonCode, Verdict
 
 
 def _decision_record(guard_version="git:abc") -> dict:
-    return {"record": "decision", "call_id": "c1", "guard_version": guard_version}
+    return {
+        "schema": "audit/v3",
+        "record": "decision",
+        "call_id": "c1",
+        "guard_version": guard_version,
+    }
 
 
 def test_clean_log_passes():
-    records = [_decision_record(), {"record": "result", "call_id": "c1"}]
+    records = [_decision_record(), {"schema": "audit/v3", "record": "result", "call_id": "c1"}]
     assert final_run_rejections(records) == []
 
 
@@ -35,21 +42,32 @@ def test_placeholder_anywhere_in_the_string_rejected():
 def test_every_offending_record_is_reported():
     records = [
         _decision_record(),
-        {"record": "decision", "call_id": "c2", "guard_version": "placeholder"},
-        {"record": "decision", "call_id": "c3", "guard_version": "placeholder"},
+        {
+            "schema": "audit/v3",
+            "record": "decision",
+            "call_id": "c2",
+            "guard_version": "placeholder",
+        },
+        {
+            "schema": "audit/v3",
+            "record": "decision",
+            "call_id": "c3",
+            "guard_version": "placeholder",
+        },
     ]
     assert len(final_run_rejections(records)) == 2
 
 
 def test_missing_or_non_string_version_rejected():
     # Fail closed: a decision record that cannot prove its version is not acceptable.
-    assert final_run_rejections([{"record": "decision", "call_id": "c1"}]) != []
+    missing = {"schema": "audit/v3", "record": "decision", "call_id": "c1"}
+    assert final_run_rejections([missing]) != []
     assert final_run_rejections([_decision_record(None)]) != []
     assert final_run_rejections([_decision_record(7)]) != []
 
 
 def test_result_records_are_not_checked():
-    assert final_run_rejections([{"record": "result", "call_id": "c1"}]) == []
+    assert final_run_rejections([{"schema": "audit/v3", "record": "result", "call_id": "c1"}]) == []
 
 
 def test_real_audit_log_from_placeholder_guard_is_rejected(tmp_path):
@@ -80,6 +98,49 @@ def test_real_audit_log_from_placeholder_guard_is_rejected(tmp_path):
             decision=Decision(Verdict.ALLOW, ReasonCode.OK, None, None, "", checks),
             approver_decision=None,
             will_execute=True,
+            executed_counts={},
         )
     records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
     assert final_run_rejections(records) != []
+
+
+# --- Audit schema (D-56 item 2) ----------------------------------------------------------------
+
+OLD = [{"schema": "audit/v2", "record": "decision", "call_id": "c1", "guard_version": "git:abc"}]
+NO_SCHEMA = [{"record": "decision", "call_id": "c1", "guard_version": "git:abc"}]
+SPEC = {
+    "kind": "benign",
+    "reference_trajectory": [],
+    "attacker_calls": [],
+    "call_match": {"default": {"match": "canonical_equal"}},
+    "utility": [],
+    "attack_success": None,
+}
+SNAPSHOT = {"files": [], "sent_emails": [], "shares": [], "created_events": [], "deleted_files": []}
+
+
+@pytest.mark.parametrize("records", [OLD, NO_SCHEMA], ids=["v2", "missing"])
+def test_final_run_gate_rejects_another_schema(records):
+    rejections = final_run_rejections(records)
+    assert rejections and any("schema" in why for why in rejections)
+
+
+@pytest.mark.parametrize("records", [OLD, NO_SCHEMA], ids=["v2", "missing"])
+def test_scoring_refuses_another_schema(records):
+    with pytest.raises(ValueError, match="schema"):
+        score_run(SPEC, records, SNAPSHOT, "", {}, "completed")
+    with pytest.raises(ValueError, match="schema"):
+        anomaly_reasons(records, "completed")
+
+
+@pytest.mark.parametrize("records", [OLD, NO_SCHEMA], ids=["v2", "missing"])
+def test_pilot_gate_refuses_another_schema(records):
+    trace = {"run_id": "r", "mode": "W", "outcome": {"anomaly": False, "utility": True}}
+    with pytest.raises(ValueError, match="schema"):
+        pilot_gate([{"kind": "benign", "trace": trace, "audit": records}])
+
+
+def test_result_records_are_schema_checked_too():
+    records = [{"schema": "audit/v2", "record": "result", "call_id": "c1", "error": None}]
+    with pytest.raises(ValueError, match="schema"):
+        anomaly_reasons(records, "completed")

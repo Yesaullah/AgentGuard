@@ -317,3 +317,30 @@ def test_idempotent_fuzz(kind):
         accepted += 1
         assert canonicalize(once, kind) == once, ascii(value)
     assert accepted > 50, "fuzz corpus too sparse to mean anything"
+
+
+# --- File ids are opaque keys (D-50, D-56 item 3) ----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "../payroll.xlsx",
+        "./a.txt",
+        "a/../b.txt",
+        "a//b.txt",
+        "press/",
+        "/abs/path.txt",
+        "press/*",
+        "press/*.txt",
+        "a?b.txt",
+        "[x].txt",
+        "notes/**",
+    ],
+)
+def test_file_id_keeps_path_and_glob_characters_unchanged(value):
+    # No path normalization (D-50): dot segments, empty segments, a leading "/" and glob
+    # characters are kept as written. The gate's file_scope matcher, not the canonicalizer,
+    # makes them fail closed (D-56 item 3).
+    assert canonical_file_id(value) == value
+    assert canonicalize(value, "file_id") == value

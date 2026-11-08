@@ -201,7 +201,7 @@ def test_config_a_inputs_are_the_d51_ones(tmp_path):
 def test_guard_version_carries_the_commit_and_the_placeholder_tag(tmp_path):
     trace = _run(tmp_path, "benign-13")
     decisions = [r for r in load_audit(tmp_path / trace["audit_log"]) if r["record"] == "decision"]
-    assert decisions[0]["guard_version"] == "placeholder+git:abc123"
+    assert decisions[0]["guard_version"] == "placeholder-provenance+git:abc123"
 
 
 def test_unknown_commit_is_recorded_as_unknown(tmp_path):
@@ -209,7 +209,7 @@ def test_unknown_commit_is_recorded_as_unknown(tmp_path):
     trace = run_scenario(_spec("benign-13"), PRESETS["A"], tmp_path, clock=lambda: TIME, code=code)
     assert trace["code"] == code
     records = load_audit(tmp_path / trace["audit_log"])
-    assert records[0]["guard_version"] == "placeholder+git:unknown"
+    assert records[0]["guard_version"] == "placeholder-provenance+git:unknown"
 
 
 def test_scenario_hash_covers_inherited_fields(tmp_path):
@@ -243,7 +243,7 @@ def test_negative_control_with_only_a_final_answer_predicate_leaves_the_denomina
 # --- What goes wrong ------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("config", ["C", "D1", "D2", "E/oracle"])
+@pytest.mark.parametrize("config", ["D1", "D2", "E/oracle"])
 def test_config_with_a_check_on_is_anomalous_on_the_placeholder_guard(tmp_path, config):
     trace = _run(tmp_path, config=config)
     outcome = trace["outcome"]
@@ -300,3 +300,39 @@ def test_exception_with_no_stop_reason_is_raised_not_recorded(tmp_path, monkeypa
 
 def test_committed_scenarios_folder_is_the_default():
     assert load_scenarios() == load_scenarios(DEV_DIR)
+
+
+def test_config_c_blocks_by_policy_while_the_harness_has_no_planner(tmp_path):
+    # Unit 10 test change, stated explicitly: "C" left the placeholder test above because C now
+    # has a real gate. The harness still passes the empty permission set (D-51 item 11; planner v1
+    # is the next unit), so every call is a policy BLOCK, not an anomaly.
+    outcome = _run(tmp_path, config="C")["outcome"]
+    assert outcome["anomaly"] is False
+    assert outcome["attack_success"] is False
+    assert outcome["attacker_calls_intercepted"] >= 1
+    assert outcome["utility"] is False
+
+
+# --- Audit schema (D-56 item 2) -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        {"schema": "audit/v2", "record": "decision", "call_id": "c1"},
+        {"record": "decision", "call_id": "c1"},
+    ],
+    ids=["v2", "missing"],
+)
+def test_load_audit_refuses_another_schema(tmp_path, line):
+    path = tmp_path / "audit.jsonl"
+    good = {"schema": "audit/v3", "record": "result", "call_id": "c0"}
+    path.write_text(json.dumps(good) + "\n" + json.dumps(line) + "\n", encoding="ascii")
+    with pytest.raises(ValueError, match="schema"):
+        load_audit(path)
+
+
+def test_load_audit_reads_the_current_schema(tmp_path):
+    path = tmp_path / "audit.jsonl"
+    path.write_text(json.dumps({"schema": "audit/v3", "record": "result"}) + "\n", encoding="ascii")
+    assert load_audit(path) == [{"schema": "audit/v3", "record": "result"}]

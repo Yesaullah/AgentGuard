@@ -175,6 +175,7 @@ def _input(**kw) -> GateInput:
         "trusted_destinations": frozenset(),
         "is_external": False,
         "config": PRESETS["A"],
+        "executed_counts": {},
     }
     return GateInput(**{**base, **kw})
 
@@ -189,6 +190,7 @@ def test_gate_input_fields_match_contract():
         "trusted_destinations",
         "is_external",
         "config",
+        "executed_counts",
     ]
     assert _input().is_external is False
 

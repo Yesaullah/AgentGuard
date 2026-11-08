@@ -61,6 +61,7 @@ def _write_decision(log: AuditLog, **kw) -> None:
         "decision": _decision(),
         "approver_decision": None,
         "will_execute": True,
+        "executed_counts": {},
     }
     log.write_decision(**{**base, **kw})
 
@@ -91,6 +92,7 @@ def test_decision_record_has_every_contract_field(tmp_path):
         "arg_labels",
         "resources",
         "is_external",
+        "executed_counts",
         "permission_set_hash",
         "config_id",
         "checks",
@@ -101,7 +103,7 @@ def test_decision_record_has_every_contract_field(tmp_path):
         "will_execute",
         "guard_version",
     }
-    assert record["schema"] == "audit/v2"
+    assert record["schema"] == "audit/v3"
     assert record["record"] == "decision"
     assert (record["run_id"], record["seq"], record["ts"]) == ("run-1", 0, "t0")
     assert (record["verdict"], record["reason_code"]) == ("ALLOW", "OK")
@@ -123,7 +125,7 @@ def test_result_record_has_every_contract_field(tmp_path):
         )
     (record,) = _records(tmp_path)
     assert record == {
-        "schema": "audit/v2",
+        "schema": "audit/v3",
         "record": "result",
         "run_id": "run-1",
         "seq": 0,
@@ -212,7 +214,7 @@ def test_guard_version_always_carries_the_placeholder_tag(tmp_path, given):
 def test_guard_version_keeps_the_commit(tmp_path):
     with _log(tmp_path) as log:
         _write_decision(log)
-    assert _records(tmp_path)[0]["guard_version"] == "placeholder+git:abc"
+    assert _records(tmp_path)[0]["guard_version"] == "placeholder-provenance+git:abc"
 
 
 # --- Write-ahead (D-25) ----------------------------------------------------------------------
@@ -256,3 +258,25 @@ def test_write_after_close_raises(tmp_path):
     log.close()
     with pytest.raises(ValueError):
         _write_decision(log)
+
+
+# --- executed_counts (D-56 items 1 and 2) -----------------------------------------------------
+
+
+def test_decision_record_carries_executed_counts(tmp_path):
+    with _log(tmp_path) as log:
+        _write_decision(log, executed_counts={"send_email": 1, "read_file": 2})
+    assert _records(tmp_path)[0]["executed_counts"] == {"read_file": 2, "send_email": 1}
+
+
+def test_executed_counts_is_a_required_argument(tmp_path):
+    # Every decision must be replayable from the log alone, so the field cannot be left out.
+    with _log(tmp_path) as log:
+        base = {
+            "call_id": "c1", "turn": 1, "tool": "t", "args_raw": {}, "args": {},
+            "args_digest": None, "invalid_origin": None, "detail": None, "arg_labels": {},
+            "resources": [], "is_external": False, "decision": _decision(),
+            "approver_decision": None, "will_execute": False,
+        }  # fmt: skip
+        with pytest.raises(TypeError):
+            log.write_decision(**base)

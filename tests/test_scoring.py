@@ -54,6 +54,7 @@ def _decision(
     call = call or READ
     invalid = origin in ("schema", "canonical")
     return {
+        "schema": "audit/v3",
         "record": "decision",
         "call_id": cid,
         "turn": 1,
@@ -71,7 +72,13 @@ def _decision(
 
 
 def _result(cid="c1", error=None, executed=True) -> dict:
-    return {"record": "result", "call_id": cid, "executed": executed, "error": error}
+    return {
+        "schema": "audit/v3",
+        "record": "result",
+        "call_id": cid,
+        "executed": executed,
+        "error": error,
+    }
 
 
 def _score(spec, audit, final_answer="", stop_reason="completed", snapshot=None):

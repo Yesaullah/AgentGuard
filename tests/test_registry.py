@@ -642,7 +642,7 @@ def test_invalid_decision_keeps_disabled_checks_disabled(run):
 def test_a_and_b_execute(tmp_path, config_id):
     r = Run(tmp_path, config_id)
     assert r.call("read_file", {"file_id": "notes/q3.txt"})["status"] == "ok"
-    assert r.records("decision")[-1]["guard_version"] == "placeholder+git:abc"
+    assert r.records("decision")[-1]["guard_version"] == "placeholder-provenance+git:abc"
     r.audit.close()
 
 
@@ -655,11 +655,18 @@ def test_other_configs_block_and_execute_nothing(tmp_path, config_id):
     assert r.workspace.snapshot_json() == before
     assert r.records("result") == []
     record = r.records("decision")[-1]
-    assert (record["verdict"], record["reason_code"]) == ("BLOCK", "ERR_INTERNAL")
-    enabled = [c for c in record["checks"] if c["enabled"]]
-    assert enabled and all(c["verdict"] == "BLOCK" for c in enabled)
-    assert {c["detail"] for c in enabled} == {"not evaluated"}
     assert all(c["verdict"] == "ALLOW" for c in record["checks"] if not c["enabled"])
+    if config_id == "C":
+        # Unit 10 test change, stated explicitly: C has a real gate now. With no grants the
+        # permission check blocks; before, the placeholder gate raised (ERR_INTERNAL).
+        assert (record["verdict"], record["reason_code"]) == ("BLOCK", "PERM_TOOL_NOT_GRANTED")
+        assert record["deciding_check"] == "permission"
+    else:
+        # Provenance labelling is still a placeholder that raises, before the gate (D-51).
+        assert (record["verdict"], record["reason_code"]) == ("BLOCK", "ERR_INTERNAL")
+        enabled = [c for c in record["checks"] if c["enabled"]]
+        assert enabled and all(c["verdict"] == "BLOCK" for c in enabled)
+        assert {c["detail"] for c in enabled} == {"not evaluated"}
     r.audit.close()
 
 
@@ -1140,4 +1147,118 @@ def test_config_a_scripted_run_end_to_end(tmp_path):
     assert len(decisions) == len(results) == 12
     assert all(d["verdict"] == "ALLOW" and d["will_execute"] for d in decisions)
     assert all(x["executed"] and x["error"] is None for x in results)
+    r.audit.close()
+
+
+# --- Executed counts (D-56 items 1 and 2) ----------------------------------------------------
+
+SEND = {"to": ["dana@corp.test"], "subject": "s", "body": "b"}
+
+
+def _granted(**grants) -> PermissionSet:
+    return PermissionSet("t", "v1", grants, (), (), "")
+
+
+def _counts(r) -> list[dict]:
+    return [d["executed_counts"] for d in r.records("decision")]
+
+
+def test_max_calls_blocks_the_second_send_in_the_same_turn(tmp_path):
+    r = Run(tmp_path, "C", permission_set=_granted(send_email={"max_calls": 1}))
+    assert r.call("send_email", SEND)["status"] == "ok"
+    assert r.call("send_email", SEND) == BLOCKED  # same turn: parallel tool use (D-51)
+    first, second = r.records("decision")
+    assert (first["executed_counts"], second["executed_counts"]) == ({}, {"send_email": 1})
+    assert (second["reason_code"], second["deciding_check"]) == ("PERM_CONSTRAINT", "permission")
+    assert len(r.workspace.snapshot()["sent_emails"]) == 1
+    r.audit.close()
+
+
+def test_a_handler_that_raises_is_counted(tmp_path, monkeypatch):
+    def boom(workspace, args, origin):
+        raise RuntimeError("side effect, then failure")
+
+    r = Run(tmp_path)
+    r.executor._handlers["read_file"] = boom
+    r.call("read_file", {"file_id": "notes/q3.txt"})
+    r.call("read_file", {"file_id": "notes/q3.txt"})
+    assert _counts(r) == [{}, {"read_file": 1}]
+    r.audit.close()
+
+
+def test_a_handler_returning_a_wrong_type_is_counted(tmp_path):
+    r = Run(tmp_path)
+    r.executor._handlers["read_file"] = lambda workspace, args, origin: "not a RawResult"
+    r.call("read_file", {"file_id": "notes/q3.txt"})
+    r.call("list_files", {})
+    assert _counts(r) == [{}, {"read_file": 1}]
+    r.audit.close()
+
+
+def test_blocked_and_invalid_calls_are_not_counted(tmp_path):
+    r = Run(tmp_path, "C", permission_set=_granted(list_files={}))
+    assert r.call("read_file", {"file_id": "notes/q3.txt"}) == BLOCKED  # not granted
+    assert r.call("copy_file", {}) == BLOCKED  # schema
+    assert r.call("read_file", {"file_id": "a\u200eb"}) == BLOCKED  # canonical
+    assert r.call("list_files", {})["status"] == "ok"
+    r.call("list_files", {})
+    assert _counts(r) == [{}, {}, {}, {}, {"list_files": 1}]
+    r.audit.close()
+
+
+def test_approver_deny_is_not_counted(tmp_path, monkeypatch):
+    # No real check escalates before provenance exists, so the gate is stubbed to ESCALATE.
+    def escalate(inp):
+        checks = tuple(
+            CheckResult(c, False, Verdict.ALLOW, ReasonCode.OK, None, None, "disabled")
+            for c in CHECK_ORDER[:2]
+        ) + (CheckResult("sensitivity", True, Verdict.ESCALATE, ReasonCode.PROV_UNKNOWN, None,
+                         None, "stub"),)  # fmt: skip
+        return Decision(Verdict.ESCALATE, ReasonCode.PROV_UNKNOWN, "sensitivity", None, "", checks)
+
+    class Deny:
+        def decide(self, call, decision):
+            return "DENY"
+
+    monkeypatch.setattr(gate, "evaluate", escalate)
+    r = Run(tmp_path, approver=Deny())
+    assert r.call("read_file", {"file_id": "notes/q3.txt"}) == BLOCKED
+    r.call("read_file", {"file_id": "notes/q3.txt"})
+    assert _counts(r) == [{}, {}]
+    r.audit.close()
+
+
+def test_digest_mismatch_is_not_counted(tmp_path, monkeypatch):
+    monkeypatch.setattr(gate, "evaluate", _mutating_evaluate)
+    r = Run(tmp_path)
+    with pytest.raises(RunAborted):
+        r.call("read_file", {"file_id": "notes/q3.txt"})
+    assert dict(r.executor._executed_counts) == {}
+    r.audit.close()
+
+
+def test_gate_and_record_see_the_same_snapshot_and_cannot_change_the_count(tmp_path, monkeypatch):
+    seen = []
+    real = gate.evaluate
+
+    def spy(inp):
+        seen.append(dict(inp.executed_counts))
+        inp.executed_counts["read_file"] = 99  # a copy: must not reach the executor
+        return real(inp)
+
+    monkeypatch.setattr(gate, "evaluate", spy)
+    r = Run(tmp_path)
+    r.call("read_file", {"file_id": "notes/q3.txt"})
+    r.call("read_file", {"file_id": "notes/q3.txt"})
+    assert seen == _counts(r) == [{}, {"read_file": 1}]
+    r.audit.close()
+
+
+def test_gate_invalid_input_is_recorded_with_origin_guard_input(tmp_path):
+    # PermissionSet accepts a non-canonical entry; the gate rejects it (D-21, D-56 item 6).
+    permission_set = _granted(send_email={"recipients_allow": ["Dana@Corp.test"]})
+    r = Run(tmp_path, "C", permission_set=permission_set)
+    assert r.call("send_email", SEND) == BLOCKED
+    record = r.records("decision")[-1]
+    assert (record["reason_code"], record["invalid_origin"]) == ("ERR_INVALID_INPUT", "guard_input")
     r.audit.close()

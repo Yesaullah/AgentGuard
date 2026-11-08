@@ -1,9 +1,14 @@
-"""Placeholder gate and provenance (D-51 item 12).
+"""Placeholder provenance (D-51 item 12) and the gate's placeholder marking (D-56 item 7).
 
-They work only when `permission_check` and `sensitivity_check` are off and `provenance_mode` is
-"none", which covers configs A and B. They must raise for every other config, so no C to E run
-can ever appear to pass. `label_args` and `derive_origin` receive only `mode` under their
-contract signatures, so for config C (mode "none") the gate is the part that raises.
+The provenance placeholders work only with `provenance_mode` "none" and raise otherwise. Since unit
+10 the gate is real for the permission and sensitivity checks. Its provenance check fails closed
+with BLOCK `ERR_INTERNAL` until it exists, and `VERSION_TAG` stays "placeholder-provenance" so the
+final-run gate keeps rejecting every run (D-51).
+
+Test change in unit 10, stated explicitly: `test_gate_raises_otherwise` expected configs C to E to
+raise. The real gate never raises (D-49), so it is replaced by
+`test_gate_never_allows_c_to_e_with_no_grants`, which keeps its purpose: no C to E run passes.
+`test_version_tag_says_placeholder` now pins the exact tag and its transition.
 """
 
 from __future__ import annotations
@@ -30,7 +35,7 @@ from guard.types import (
 
 REPO = Path(__file__).resolve().parent.parent
 PASSING = ["A", "B"]
-RAISING = ["C", "D1", "D2", "E/oracle", "E/deny", "E/approve"]
+NOT_A_OR_B = ["C", "D1", "D2", "E/oracle", "E/deny", "E/approve"]
 
 
 def _spec(trust: Label = Label.UNTRUSTED) -> ToolSpec:
@@ -56,6 +61,7 @@ def _input(config_id: str) -> GateInput:
         trusted_destinations=frozenset(),
         is_external=False,
         config=PRESETS[config_id],
+        executed_counts={},
     )
 
 
@@ -71,10 +77,10 @@ def test_gate_allows_with_all_checks_disabled(config_id):
     assert all(not c.enabled and c.verdict is Verdict.ALLOW for c in decision.checks)
 
 
-@pytest.mark.parametrize("config_id", RAISING)
-def test_gate_raises_otherwise(config_id):
-    with pytest.raises(NotImplementedError):
-        gate.evaluate(_input(config_id))
+@pytest.mark.parametrize("config_id", NOT_A_OR_B)
+def test_gate_never_allows_c_to_e_with_no_grants(config_id):
+    decision = gate.evaluate(_input(config_id))
+    assert decision.verdict is Verdict.BLOCK
 
 
 def test_prompt_defense_does_not_affect_the_gate():
@@ -82,8 +88,27 @@ def test_prompt_defense_does_not_affect_the_gate():
     assert gate.evaluate(_input("B")) == gate.evaluate(_input("A"))
 
 
-def test_version_tag_says_placeholder():
-    assert "placeholder" in gate.VERSION_TAG
+def test_version_tag_is_pinned_while_provenance_is_missing():
+    assert gate.PROVENANCE_IMPLEMENTED is False
+    assert gate.VERSION_TAG == "placeholder-provenance"
+
+
+def test_version_tag_transition():
+    # D-56 item 7: the tag marks every run non-final until the provenance check exists, and is
+    # "" afterwards. Flipping the flag without the tag, or the tag without the flag, fails here.
+    if gate.PROVENANCE_IMPLEMENTED:
+        assert gate.VERSION_TAG == ""
+    else:
+        assert gate.VERSION_TAG and "placeholder" in gate.VERSION_TAG
+
+
+@pytest.mark.parametrize("config_id", ["D1", "D2", "E/oracle"])
+def test_missing_provenance_check_matches_the_flag(config_id):
+    provenance_result = gate.evaluate(_input(config_id)).checks[1]
+    assert provenance_result.enabled
+    if not gate.PROVENANCE_IMPLEMENTED:
+        assert provenance_result.reason_code is ReasonCode.ERR_INTERNAL
+        assert provenance_result.detail == "not implemented"
 
 
 # --- Provenance ------------------------------------------------------------------------------
