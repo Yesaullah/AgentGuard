@@ -193,6 +193,24 @@ def test_batch_runs_and_the_ledger_records_every_response(tmp_path):
     assert summary["model_ids_returned"] == ["claude-haiku-5-5"]
 
 
+def test_trace_cost_is_the_sum_of_the_runs_ledger_call_costs(tmp_path):
+    # D-54 amendment: the pilot cost criterion uses ledger call costs, which totals.cost_usd sums.
+    ledger = _ready(tmp_path)
+    use = usage(input_tokens=1234, output_tokens=567, cache_read=8901, cache_creation=2345)
+    factory = Factory(_script("benign-01", use=use))
+    assert _main(_run_args(ledger, tmp_path / "out", "benign-01"), factory=factory) == 0
+    entries = [json.loads(line) for line in ledger.read_text(encoding="ascii").splitlines()]
+    batch = next((tmp_path / "out").iterdir())
+    trace = json.loads((batch / "A" / "benign-01.trace.json").read_text(encoding="ascii"))
+    ledger_nusd = sum(
+        e["cost_nusd"] for e in entries if e["kind"] == "call" and e["run_id"] == trace["run_id"]
+    )
+    assert ledger_nusd > 0
+    assert trace["totals"]["cost_usd"] == ledger_nusd / 10**9
+    # totals.input_tokens stays the uncached count; the turns hold all four fields.
+    assert trace["totals"]["input_tokens"] == 1234 * len(trace["turns"])
+
+
 def test_freeze_reached_mid_batch_stops_the_batch(tmp_path):
     # Optional line at US$19.99; each response costs US$0.01, so the freeze binds after one call.
     ledger = _ready(tmp_path, console="19.99")
@@ -208,6 +226,38 @@ def test_freeze_reached_mid_batch_stops_the_batch(tmp_path):
     assert entries[-1]["kind"] == "batch_close" and entries[-1]["stop"] == "budget_stop"
     batch = next((tmp_path / "out").iterdir())
     assert not (batch / "A" / "benign-02.trace.json").exists()  # the second run never started
+
+
+RATES = [
+    "--input",
+    "0.10",
+    "--output",
+    "0.50",
+    "--cache-read",
+    "0.01",
+    "--cache-write",
+    "0.125",
+    "--long-input",
+    "0.50",
+    "--long-output",
+    "2.50",
+]
+
+
+def test_prices_default_to_the_utc_date_of_the_clock(tmp_path):
+    ledger = tmp_path / "ledger.jsonl"
+    # 23:30 at UTC+5 is 18:30 UTC: still the 8th. The clock is UTC, so the entry says the 8th.
+    assert _main(["prices", "--ledger", str(ledger), *RATES], env={}) == 0
+    entry = json.loads(ledger.read_text(encoding="ascii").splitlines()[0])
+    assert entry["checked_on"] == TODAY
+
+
+@pytest.mark.parametrize("day", ["2026-11-07", "2026-11-09"])
+def test_prices_for_a_date_other_than_utc_today_are_refused(tmp_path, day):
+    ledger = tmp_path / "ledger.jsonl"
+    args = ["prices", "--ledger", str(ledger), "--checked-on", day, *RATES]
+    assert _main(args, env={}) == 2
+    assert not ledger.exists()
 
 
 def test_prices_and_reconcile_subcommands_append_entries(tmp_path):

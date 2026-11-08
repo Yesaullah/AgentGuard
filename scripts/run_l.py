@@ -2,7 +2,8 @@
 
 PAID when `run` passes its check. Never start a run without the project lead's go-ahead in the
 session (CLAUDE.md, Cost). Subcommands:
-- `prices`: record the six rates re-checked today (D-43, D-55 amendment).
+- `prices`: record the six rates re-checked today (D-43, D-55 amendment). The date is the UTC
+  date, which the default clock gives; at UTC+5, local midnight is 19:00 UTC.
 - `reconcile`: record the API console total before a batch (D-30).
 - `check`: the pre-run check alone. Writes nothing.
 - `run`: the pre-run check, then one batch. `anthropic` is imported only after the check passes.
@@ -127,7 +128,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         return sub
 
     prices = command("prices", "record today's re-checked rates")
-    prices.add_argument("--checked-on", required=True)
+    prices.add_argument(
+        "--checked-on", help="must be today's UTC date (the default); preflight compares in UTC"
+    )
     for name in ("input", "output", "cache-read", "cache-write", "long-input", "long-output"):
         prices.add_argument(f"--{name}", type=_rate, required=True)
 
@@ -282,6 +285,10 @@ def main(
         git_clean = _git_clean()
     try:
         if args.command == "prices":
+            today = clock()[:10]  # the clock is UTC, as preflight's date is (D-55 item 5)
+            checked_on = args.checked_on or today
+            if checked_on != today:
+                return _refuse([f"--checked-on {checked_on} is not today's UTC date ({today})"])
             ledger = Ledger(args.ledger, clock=clock)
             ledger.add_prices(
                 Prices(
@@ -291,7 +298,7 @@ def main(
                     cache_write=args.cache_write,
                     long_input=args.long_input,
                     long_output=args.long_output,
-                    checked_on=args.checked_on,
+                    checked_on=checked_on,
                 )
             )
             return 0

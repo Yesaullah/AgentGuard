@@ -1276,6 +1276,15 @@ a section of the proposal and does not change its objectives, scope, methodology
 - **Amended 2026-11-08 (project lead, unit 8.0 review):** item 8's reserve is settled by the next `reconcile` as
   D-55 item 2 now defines it: outstanding reserves leave the ledger side of the comparison, so an unbilled failure
   does not stay in the total, and a billed one is covered by the console total.
+- **Amended 2026-11-08, second (project lead, unit 8 review):**
+  - **Totals:** `totals.input_tokens` is the sum of the API's uncached `input_tokens`; each `turns[]` record holds
+    all four usage fields. `totals.cost_usd` is the sum of that run's ledger `call` costs, so §9.2's "cost from
+    `totals`" is a ledger cost. The pilot cost criterion uses ledger `call` costs, never token counts times rates.
+    Reserves are not run costs.
+  - **Unbilled errors (item 8):** an HTTP status error (any 4xx or 5xx answered by the API) books no reserve. Only a
+    timeout or a connection error does. The reconcile after each batch corrects any drift.
+  - **Dates:** `prices.checked_on` is the UTC date, as in the pre-run check. `run_l.py prices` records today's UTC
+    date by default and refuses any other.
 
 ## D-55: Spend ledger, US$20 freeze lines, pre-run check
 - **Status:** ACCEPTED, 2026-11-08 (project lead, unit 8 plan review). No ARCHITECTURE change: `eval/ledger.py` is

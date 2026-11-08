@@ -65,8 +65,10 @@ members, roles 1 and 2 merge. The held-out author must not be the Role 3 owner.
 **Pilot prerequisites (all must hold before the first paid call):**
 1. Explicit go-ahead in session from the project lead. **This is the only spending decision outstanding.**
 2. `AGENTGUARD_LIVE=1` and a passing ledger check.
-3. Pricing re-checked on the pilot day and recorded as `prices.checked_on`. Last checked 2026-11-04: US$0.10 input,
-   US$0.50 output and US$0.01 cache-hit per MTok for prompts ≤ 100K tokens.
+3. Pricing re-checked on the pilot day and recorded as `prices.checked_on`, with the **UTC** date (`run_l.py prices`
+   defaults to it and refuses any other). Local midnight at UTC+5 is 19:00 UTC, so after 19:00 local time the UTC date
+   is still the previous day. Last checked 2026-11-04: US$0.10 input, US$0.50 output and US$0.01 cache-hit per MTok
+   for prompts ≤ 100K tokens.
 4. The live loop implements ARCHITECTURE §9.1 exactly (D-43 values, D-54).
 5. Ledger reconciled with the API console (D-30, D-55).
 6. The 20 pilot attacks and 15 benign tasks validate.
@@ -184,8 +186,8 @@ and O-21 (Mode W final answer).
      (`anthropic.types.message_create_params.MessageCreateParamsBase` and the block models) are unverified.
    - `_real_client()` in `scripts/run_l.py` has never run. `anthropic_version` is read from the client's
      `default_headers` and may come back `None`; check it at install.
-   - `totals.input_tokens` in a Mode L trace is the sum of the API's `input_tokens` (uncached only). All four usage fields
-     are in `turns`.
+   - ~~`totals.input_tokens` is the uncached count~~ Decided (D-54 second amendment): it stays the uncached count. The
+     pilot cost criterion uses ledger `call` costs, which `totals.cost_usd` sums (pinned by a test).
    - The per-block allowance of 64 tokens in the cost bound (D-55 item 4) is a margin, not a measurement.
    - Mode W output is byte-identical after the harness refactor except `code.dirty`, which records the working tree.
 6. Unit 9 (pilot), in order: approve network access and pin `anthropic` as the `[live]` extra; run the SDK-shape test
