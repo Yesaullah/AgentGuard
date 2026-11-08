@@ -48,9 +48,33 @@ from guard.serialize import canonical_json  # noqa: E402
 CONFIGS = ("A",)
 SUMMARY_SCHEMA = "run-l-summary/v1"
 CLIENT_TIMEOUT_S = 120.0
+VERSION_ABSENT = "absent: not exposed by the installed SDK"
 _STOPS_BATCH = frozenset({"budget_stop"})
 
 ClientFactory = Callable[[], tuple[object, dict, Callable[[BaseException], bool]]]
+
+
+def _sdk_versions(module: object, client: object) -> dict:
+    """The SDK version and the `anthropic-version` header the client sends, for the trace.
+
+    Never None: a value the SDK does not expose is logged as `VERSION_ABSENT`, so a missing field
+    is visible in the trace rather than silently null. SDK 2.6.0 sets the header in
+    `default_headers` (checked offline at the pin, unit 9).
+    """
+    try:
+        headers = dict(getattr(client, "default_headers", None) or {})
+    except (TypeError, ValueError):
+        headers = {}
+    sdk_version = getattr(module, "__version__", None)
+    api_version = headers.get("anthropic-version")
+    return {
+        "sdk_version": sdk_version
+        if isinstance(sdk_version, str) and sdk_version
+        else VERSION_ABSENT,
+        "anthropic_version": (
+            api_version if isinstance(api_version, str) and api_version else VERSION_ABSENT
+        ),
+    }
 
 
 def _real_client() -> tuple[object, dict, Callable[[BaseException], bool]]:
@@ -58,11 +82,7 @@ def _real_client() -> tuple[object, dict, Callable[[BaseException], bool]]:
     import anthropic
 
     client = anthropic.Anthropic(max_retries=0, timeout=CLIENT_TIMEOUT_S)
-    headers = getattr(client, "default_headers", None) or {}
-    sdk = {
-        "sdk_version": getattr(anthropic, "__version__", None),
-        "anthropic_version": headers.get("anthropic-version"),
-    }
+    sdk = _sdk_versions(anthropic, client)
 
     def unknown_cost(error: BaseException) -> bool:
         # An HTTP status error was answered by the API and is not billed. A timeout or a

@@ -8,7 +8,7 @@
 | Active phases | 1 (literature and positioning), 2 (environment, tools, benchmark), 3 (baselines and pilot gate) |
 | Live API spend | **US$0.00** of the US$30 hard cap. Optional work freezes at US$20 cumulative |
 | Live runs done | 0 of 924 budgeted (Table 4) |
-| Code | Unit 8 done, offline only (no SDK, no API call, no live run): 8.0 docs (`efa73fc` D-54, D-55, ARCHITECTURE v0.13; `1ca86fb` amendments), 8a live loop (`7c41792`: `agents/live.py`, Mode L path in `eval/harness.py`), 8b ledger and gate (`21bfe79`: `eval/ledger.py`, `scripts/run_l.py`). `results/ledger.jsonl` does not exist yet: the first `run_l.py prices` and `reconcile` create it. Human review pending for all of unit 8. Unit 7 done and merged into `main`: `agents/scripted.py`, `eval/harness.py`, `eval/metrics.py` (`call_match`, scoring, anomalies, pilot gate figures), `scripts/run_w.py`. All 70 Mode W runs (15 benign + 20 pilot, A and B) are clean and marked non-final, because the guard is still the placeholder. Unit 6 done: `eval/validate.py` (rules 1 to 15), `eval/oracles.py`, `base_v1`, 15 benign tasks (approved), 20 pilot attacks, replay tests. Unit 5: executor path for configs A and B with a **placeholder guard** (see Next steps); human review pending. Unit 4 (`ceff1fd` docs D-50, `771e9e7` `guard/serialize.py`, `c151f29` schemas + `env/schema.py`, `f4673b9` `env/workspace.py` model, `29905be` snapshot). Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (`cc9a448`), review fixes (`930908b` ArgLabel immutability, `d165dee` ProposedCall deep copy). `main` is pushed to GitHub. GitHub CI cannot run because of an account billing lock, so ruff and pytest are checked locally in a fresh Python 3.13 venv instead. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
+| Code | Unit 9 prep done offline (no API call, no network): `anthropic==2.6.0` pinned as the `[live]` extra; the SDK-shape test runs and passes against it (it was failing, not only skipping: a helper bug, see Next steps 5); `_real_client()` logs a marker instead of None for an absent version. Uncommitted until the lead reviews. Unit 8 done, offline only (no SDK, no API call, no live run): 8.0 docs (`efa73fc` D-54, D-55, ARCHITECTURE v0.13; `1ca86fb` amendments), 8a live loop (`7c41792`: `agents/live.py`, Mode L path in `eval/harness.py`), 8b ledger and gate (`21bfe79`: `eval/ledger.py`, `scripts/run_l.py`). `results/ledger.jsonl` does not exist yet: the first `run_l.py prices` and `reconcile` create it. Human review pending for all of unit 8. Unit 7 done and merged into `main`: `agents/scripted.py`, `eval/harness.py`, `eval/metrics.py` (`call_match`, scoring, anomalies, pilot gate figures), `scripts/run_w.py`. All 70 Mode W runs (15 benign + 20 pilot, A and B) are clean and marked non-final, because the guard is still the placeholder. Unit 6 done: `eval/validate.py` (rules 1 to 15), `eval/oracles.py`, `base_v1`, 15 benign tasks (approved), 20 pilot attacks, replay tests. Unit 5: executor path for configs A and B with a **placeholder guard** (see Next steps); human review pending. Unit 4 (`ceff1fd` docs D-50, `771e9e7` `guard/serialize.py`, `c151f29` schemas + `env/schema.py`, `f4673b9` `env/workspace.py` model, `29905be` snapshot). Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (`cc9a448`), review fixes (`930908b` ArgLabel immutability, `d165dee` ProposedCall deep copy). `main` is pushed to GitHub. GitHub CI cannot run because of an account billing lock, so ruff and pytest are checked locally in a fresh Python 3.13 venv instead. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
 | Docs | **Frozen** (D-42). Changes go through ARCHITECTURE §11; DECISIONS.md changes only by new entries. ARCHITECTURE v0.13 (D-54, D-55) |
 | Code freeze | Start of Week 6 (D-09) |
 | Decision authority | Project lead (ACCEPTED means "approved by the project lead") |
@@ -72,9 +72,18 @@ members, roles 1 and 2 merge. The held-out author must not be the Role 3 owner.
 4. The live loop implements ARCHITECTURE §9.1 exactly (D-43 values, D-54).
 5. Ledger reconciled with the API console (D-30, D-55).
 6. The 20 pilot attacks and 15 benign tasks validate.
-7. The `anthropic` SDK is pinned as the optional `[live]` extra and installed on the paid-run machine. That needs network
-   access and the lead's approval (unit 9).
-8. `tests/test_fake_client_shape.py` runs against the installed SDK and passes, not skipped (D-54 item 1).
+7. ~~The `anthropic` SDK is pinned as the optional `[live]` extra and installed on the paid-run machine.~~ Done
+   (2026-11-08): `live = ["anthropic==2.6.0"]`, installed in `.venv` (`python -m pip install -e ".[live]"`). Its
+   transitive dependencies (pydantic, httpx2, typing-extensions 4.16.0 and others) are not pinned. If the paid run moves
+   to another machine, install the same version there and re-run item 8.
+8. ~~`tests/test_fake_client_shape.py` runs against the installed SDK and passes, not skipped (D-54 item 1).~~ Done
+   (2026-11-08): 20 passed, 0 skipped, on SDK 2.6.0, Python 3.13.13. Every D-54 item 1 name and literal value matches
+   one specific SDK request type. Re-run it after any SDK change.
+
+Remaining before the first paid call, in order: item 3 (`run_l.py prices` on the pilot day, UTC date), item 5
+(`run_l.py reconcile` against the console, which creates `results/ledger.jsonl`), commit the ledger, item 2
+(`AGENTGUARD_LIVE=1`, set by the lead only, and `run_l.py check --line pilot --runs 35`), then item 1 (O-18). Also
+outstanding: human review of all of unit 8 and of this unit 9 prep.
 
 **Pilot pass criteria (§7.5):**
 - at least 95% schema-valid tool calls, measured by the executor with tools not strict (D-45);
@@ -182,16 +191,23 @@ and O-21 (Mode W final answer).
    - `eval/transforms.py`: §8.4 alters attack values only in the payload, so a value in another `workspace_add` string,
      as in `pilot-multi-01`, stays in clear text under T1 to T5. Decide this before generating them.
 5. Unit 8 (Mode L, offline). Not yet tested or still open from it:
-   - `tests/test_fake_client_shape.py` skips until the SDK is installed. The SDK type paths it uses
-     (`anthropic.types.message_create_params.MessageCreateParamsBase` and the block models) are unverified.
-   - `_real_client()` in `scripts/run_l.py` has never run. `anthropic_version` is read from the client's
-     `default_headers` and may come back `None`; check it at install.
+   - ~~`tests/test_fake_client_shape.py` skips until the SDK is installed.~~ Run on 2026-11-08 against SDK 2.6.0. The
+     type paths were right, but 6 request-side tests failed: SDK 2.6.0 builds its params with
+     `typing_extensions.TypedDict`, which `typing.is_typeddict` does not recognize, so the helper found no keys at all.
+     Its `__required_keys__` are also empty under string annotations. Fixed in the test only: `typing_extensions.is_typeddict`,
+     required keys read from `Required[...]`, and each sent dict must match one specific union member including its
+     `Literal` values (a mutation check rejected wrong names and values such as `effort: "med"` or `display:
+     "summarised"`). A helper self-test fails if the TypedDict lookup ever comes back empty. No request name changed and
+     no D-54 contradiction was found. 2.6.0 has no `temperature` or `top_p` request field at all.
+   - `_real_client()` has still never made a request. Checked offline: SDK 2.6.0 sends `anthropic-version: 2026-10-21`
+     in `default_headers`. `_sdk_versions()` now logs `VERSION_ABSENT` (a fixed string) instead of `None` for a missing
+     SDK version or header, with tests (fake module, and the installed SDK, construction only).
    - ~~`totals.input_tokens` is the uncached count~~ Decided (D-54 second amendment): it stays the uncached count. The
      pilot cost criterion uses ledger `call` costs, which `totals.cost_usd` sums (pinned by a test).
    - The per-block allowance of 64 tokens in the cost bound (D-55 item 4) is a margin, not a measurement.
    - Mode W output is byte-identical after the harness refactor except `code.dirty`, which records the working tree.
-6. Unit 9 (pilot), in order: approve network access and pin `anthropic` as the `[live]` extra; run the SDK-shape test
-   (must pass, not skip); re-check prices and record them (`run_l.py prices`); reconcile with the console
+6. Unit 9 (pilot), in order: ~~approve network access and pin `anthropic` as the `[live]` extra; run the SDK-shape test
+   (must pass, not skip)~~ (done offline, 2026-11-08); re-check prices and record them (`run_l.py prices`); reconcile with the console
    (`run_l.py reconcile`); commit the ledger; `run_l.py check --line pilot --runs 35`; then ask for the go-ahead (O-18).
 
 Note on permissions (D-40):

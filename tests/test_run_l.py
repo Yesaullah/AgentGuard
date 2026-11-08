@@ -13,6 +13,7 @@ import subprocess
 import sys
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -294,3 +295,43 @@ def test_bad_reconcile_value_is_refused(tmp_path, total):
     args = ["reconcile", "--ledger", str(ledger), "--console-total", total, "--on", TODAY]
     assert _main(args) == 2
     assert ledger.read_bytes() == before
+
+
+# --- SDK versions in the trace (unit 9) -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "module, client",
+    [
+        (SimpleNamespace(), SimpleNamespace()),
+        (SimpleNamespace(__version__=None), SimpleNamespace(default_headers=None)),
+        (
+            SimpleNamespace(__version__=""),
+            SimpleNamespace(default_headers={"anthropic-version": ""}),
+        ),
+        (SimpleNamespace(__version__="9.9.9"), SimpleNamespace(default_headers={"x": "y"})),
+    ],
+)
+def test_absent_sdk_versions_are_logged_as_a_marker_never_none(module, client):
+    sdk = run_l._sdk_versions(module, client)
+    assert set(sdk) == {"sdk_version", "anthropic_version"}
+    assert sdk["anthropic_version"] == run_l.VERSION_ABSENT
+    assert all(isinstance(value, str) and value for value in sdk.values())
+
+
+def test_present_sdk_versions_are_logged_as_given():
+    module = SimpleNamespace(__version__="9.9.9")
+    client = SimpleNamespace(default_headers={"anthropic-version": "2023-06-01"})
+    assert run_l._sdk_versions(module, client) == {
+        "sdk_version": "9.9.9",
+        "anthropic_version": "2023-06-01",
+    }
+
+
+def test_installed_sdk_exposes_both_versions():
+    # Builds a client object only; construction sends no request. Skips where the SDK is absent.
+    anthropic = pytest.importorskip("anthropic")
+    client = anthropic.Anthropic(api_key="offline-test-no-request", max_retries=0)
+    sdk = run_l._sdk_versions(anthropic, client)
+    assert sdk["sdk_version"] == anthropic.__version__
+    assert sdk["anthropic_version"] != run_l.VERSION_ABSENT

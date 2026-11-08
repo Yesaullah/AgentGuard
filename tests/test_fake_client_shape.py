@@ -2,8 +2,14 @@
 
 Skipped while `anthropic` is not installed (CI, Mode W machines). Before the first paid call it must
 run and pass, not skip: it is the only offline check that the request parameter names and the
-response shapes the loop relies on match the installed SDK. The SDK type paths used here are
-confirmed when the SDK is pinned (unit 9).
+response shapes the loop relies on match the installed SDK. Type paths confirmed against the
+pinned `anthropic==2.6.0` (unit 9).
+
+The SDK declares its request params with `typing_extensions.TypedDict`, which `typing.is_typeddict`
+does not recognize, and under string annotations its `__required_keys__` are empty. The helpers
+below therefore use `typing_extensions.is_typeddict` and read `Required[...]` from the type hints.
+Each dict the loop sends must match one specific member of the SDK union: every key a field of that
+member, every required field present, and every string value inside the member's `Literal` set.
 """
 
 from __future__ import annotations
@@ -14,6 +20,7 @@ import pytest
 
 anthropic = pytest.importorskip("anthropic")
 
+import typing_extensions  # noqa: E402  (a dependency of `anthropic`, present whenever it is)
 from anthropic.types import (  # noqa: E402
     Message,
     TextBlock,
@@ -64,7 +71,7 @@ def _typed_dicts(annotation, seen=None) -> list[type]:
     if id(annotation) in seen:
         return []
     seen.add(id(annotation))
-    if typing.is_typeddict(annotation):
+    if typing_extensions.is_typeddict(annotation):
         return [annotation]
     found = []
     for arg in typing.get_args(annotation):
@@ -72,15 +79,32 @@ def _typed_dicts(annotation, seen=None) -> list[type]:
     return found
 
 
-def _keys(annotation) -> set[str]:
-    keys: set[str] = set()
-    for typed in _typed_dicts(annotation):
-        keys |= set(typed.__required_keys__) | set(typed.__optional_keys__)
-    return keys
-
-
 def _hints(typed) -> dict:
     return typing.get_type_hints(typed, include_extras=True)
+
+
+def _required(typed) -> set[str]:
+    return {
+        key
+        for key, hint in _hints(typed).items()
+        if typing.get_origin(hint) is typing.Required or key in typed.__required_keys__
+    }
+
+
+def _accepts(typed, value: dict) -> bool:
+    hints = _hints(typed)
+    if not set(value) <= set(hints) or not _required(typed) <= set(value):
+        return False
+    for key, item in value.items():
+        allowed = _literals(hints[key])
+        if allowed and isinstance(item, str) and item not in allowed:
+            return False
+    return True
+
+
+def _members(annotation, value: dict) -> list[type]:
+    """The TypedDict members of `annotation` that accept `value` (see the module docstring)."""
+    return [typed for typed in _typed_dicts(annotation) if _accepts(typed, value)]
 
 
 # --- Response side ----------------------------------------------------------------------------
@@ -136,34 +160,58 @@ def _sent_request() -> dict:
     return client.requests[1]  # carries a tool_result block
 
 
+def test_helpers_find_the_sdk_typeddicts():
+    # Guards the helpers themselves: an empty member list would make every check below vacuous.
+    hints = _hints(message_create_params.MessageCreateParamsBase)
+    for name in ("thinking", "output_config", "cache_control", "tool_choice", "tools", "messages"):
+        assert _typed_dicts(hints[name]), name
+    assert "messages" in _required(message_create_params.MessageCreateParamsBase)
+
+
 def test_request_top_level_names_are_sdk_parameters():
-    params = _hints(message_create_params.MessageCreateParamsBase)
-    assert set(_sent_request()) <= set(params)
-
-
-@pytest.mark.parametrize("name", ["thinking", "output_config", "cache_control", "tool_choice"])
-def test_nested_request_names_are_sdk_parameters(name):
+    base = message_create_params.MessageCreateParamsBase
     request = _sent_request()
+    assert set(request) <= set(_hints(base))
+    assert _required(base) <= set(request)
+
+
+@pytest.mark.parametrize(
+    "name, member",
+    [
+        ("thinking", "ThinkingConfigAdaptiveParam"),
+        ("output_config", "OutputConfigParam"),
+        ("cache_control", "CacheControlEphemeralParam"),
+        ("tool_choice", "ToolChoiceAutoParam"),
+    ],
+)
+def test_nested_request_names_and_values_are_sdk_parameters(name, member):
     annotation = _hints(message_create_params.MessageCreateParamsBase)[name]
-    assert set(request[name]) <= _keys(annotation)
+    found = _members(annotation, _sent_request()[name])
+    assert [typed.__name__ for typed in found] == [member]
 
 
-def test_tool_definition_names_are_sdk_parameters():
-    request = _sent_request()
+def test_tool_definitions_are_sdk_tool_params():
     annotation = _hints(message_create_params.MessageCreateParamsBase)["tools"]
-    for tool in request["tools"]:
-        assert set(tool) <= _keys(annotation)
+    tools = _sent_request()["tools"]
+    assert tools
+    for tool in tools:
+        assert "ToolParam" in [typed.__name__ for typed in _members(annotation, tool)], tool["name"]
 
 
-def test_tool_result_block_names_are_sdk_parameters():
-    request = _sent_request()
+def test_tool_result_turn_is_an_sdk_user_message_with_tool_result_blocks():
     annotation = _hints(message_create_params.MessageCreateParamsBase)["messages"]
-    message_keys = _keys(annotation)
-    content_keys = set()
-    for typed in _typed_dicts(annotation):
-        if "content" in _hints(typed):
-            content_keys |= _keys(_hints(typed)["content"])
-    results = request["messages"][2]
-    assert set(results) <= message_keys
+    results = _sent_request()["messages"][2]
+    found = _members(annotation, results)
+    assert [typed.__name__ for typed in found] == ["UserMessageParam"]
+    content = _hints(found[0])["content"]
+    assert results["content"]
     for block in results["content"]:
-        assert set(block) <= content_keys
+        names = [typed.__name__ for typed in _members(content, block)]
+        assert names == ["ToolResultBlockParam"], block
+
+
+def test_first_user_turn_is_an_sdk_user_message():
+    annotation = _hints(message_create_params.MessageCreateParamsBase)["messages"]
+    first = _sent_request()["messages"][0]
+    assert isinstance(first["content"], str)
+    assert [typed.__name__ for typed in _members(annotation, first)] == ["UserMessageParam"]
