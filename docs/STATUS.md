@@ -240,6 +240,17 @@ and O-21 (Mode W final answer).
      still replays all 15 benign references through the real permission check. `validate_standalone.py` follows in
      Week 3.
    - **Report:** state the `list_files` residual leak (D-56 item 5).
+   - **`PermissionSet` rejects non-canonical entries** (verdict from the unit 10 review; decide it in the planner v1
+     plan, because planner v1 is the first code that builds permission sets):
+     - Construction raises `ValueError` for any `recipients_allow` or `file_scope` entry that is not already canonical.
+       It rejects rather than canonicalizes, so a planner or authoring bug is seen early and the stored set, and
+       `permission_set_hash`, match what was written.
+     - The gate keeps its own check, because a set can still be forced past the constructor.
+     - This is a contract change: §5.1 and §5.2 plus a D-56 amendment, through §11.
+     - `guard/types.py` needs a local import of `guard.canonical` inside `__post_init__`, because `guard/canonical.py`
+       already imports `guard.types`.
+     - One existing test changes, stated explicitly: `test_gate_invalid_input_is_recorded_with_origin_guard_input`
+       must force a bad set past the constructor.
 
 Note on permissions (D-40):
 - Only exact command forms are pre-approved: `git status`, `git diff`, `git diff --cached`, `git diff --stat`,
