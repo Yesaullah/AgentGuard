@@ -1355,3 +1355,69 @@ a section of the proposal and does not change its objectives, scope, methodology
       at the full input rate overestimates. The entry is flagged, and the reconcile corrects it.
     - The per-call bound (item 4) uses the cache-write rate of the bound's tier: US$0.125 up to 100K, US$0.625 above,
       with output at that tier's output rate. These rates replace "at the cache-write price" in item 4.
+
+## D-56: Gate inputs for `max_calls`; `file_scope` matching; malformed gate input
+- **Status:** ACCEPTED, 2026-11-08 (project lead, unit 10 plan review). Contract change: ARCHITECTURE v0.14 (§3.1,
+  §3.4, §4.3, §5.2, §7).
+- **Interprets:** §7.1 (least privilege), §7.3 (fail closed), and gaps in ARCHITECTURE §3, §5.2 and §7.
+- **Problem:**
+  - §5.2 makes `max_calls` depend on how often a tool has run, but the gate is a pure function (§3), and `GateInput`
+    carried no count.
+  - §5.2 allows "path globs" in `file_scope` without defining them, and does not say how a `list_files` prefix is
+    scoped.
+  - §3.4 says malformed input gives `ERR_INVALID_INPUT`, but not what the per-check results are.
+- **Decision:**
+  1. **Executed counts.**
+     - `GateInput` gains `executed_counts: dict[str, int]`: tool name → the number of calls in this run whose handler was
+       invoked, whether it returned or raised, because a failing call may still have had side effects.
+     - A call whose handler is never invoked is not counted: a BLOCK, an approver DENY, an invalid call, or a digest
+       mismatch.
+     - The executor increments the count right after each invocation, before the result record, and passes a copy into
+       every `GateInput`. Calls from one response are gated one after another, so each sees the counts of those before
+       it.
+     - `max_calls` is violated when `executed_counts.get(tool, 0) >= max_calls`. This replaces "counting executed calls
+       only" in §5.2: "executed" means "handler invoked".
+  2. **Audit.**
+     - The decision record carries `executed_counts`, the copy the gate saw, so every decision can be replayed from the
+       log alone. The audit schema becomes `audit/v3` for both record kinds.
+     - Every reader of audit logs refuses any `schema` other than the current one. A v2 log read as v3 would lack
+       `executed_counts` and could not be replayed, so it must fail loudly rather than be read partly.
+     - Earlier `runs/` output (all non-final, D-51) is regenerated rather than converted.
+  3. **`file_scope` matching.**
+     - Entries and values are canonical file ids (`canonical_file_id`).
+     - An entry that contains no segment equal to `*` is compared by exact string equality.
+     - Otherwise the entry is a pattern. Both are split on `/`. They match when the number of segments is equal and each
+       entry segment is either exactly `*` or equal to the value segment. A `*` segment matches exactly one non-empty
+       segment and never crosses `/`.
+     - No other character is a wildcard: `?`, `[`, `]`, `**` and a `*` inside a longer segment are literal. `fnmatch` is
+       not used, so a file id containing these characters (allowed by the D-50 ASCII rule) is never read as a pattern.
+     - A value with an empty, `.` or `..` segment, or a leading `/`, never matches a pattern entry. It can still equal an
+       exact entry. File ids are opaque keys (D-50) and nothing traverses them, so this is hardening, not a traversal
+       fix. `canonical_file_id` is unchanged (D-37, D-48).
+  4. **Which arguments `file_scope` covers:** every resource parameter and every other `value_kinds == "file_id"`
+     parameter that is present in the call, with `list_files.path` under item 5.
+  5. **`list_files.path` under `file_scope`.**
+     - The call is in scope only when `path` is present, ends with `/`, and the list contains an entry exactly equal to
+       `path + "*"`. This is plain string comparison, not item 3 matching: the trailing `/` makes an empty last
+       segment, which item 3 would reject.
+     - Otherwise it is violated, including an omitted `path` (list everything) and a prefix without a trailing `/`.
+     - This is the strictest rule that still lets a permission set grant one directory listing. All 15 benign tasks
+       keep their expected permissions under it: the four that use `list_files` (benign-03, 11, 12, 14) grant it with no
+       `file_scope`.
+     - **Residual leak, to be stated in the report:** the listing is a recursive string prefix (`env/tools.py`, D-50).
+       A permitted `list_files("press/")` therefore also shows the names of deeper files such as `press/x/y.txt`,
+       which `press/*` does not grant. When `list_files` is granted without `file_scope`, as in all four benign tasks,
+       every file name in the workspace is visible. Contents stay behind `read_file` and its own scope. The rule trades
+       privilege against utility in favour of utility.
+  6. **Malformed gate input.** The gate checks the shape of its input before any check runs, whichever checks are
+     enabled:
+     - if the input is not a well-formed `GateInput` but its `config` is a readable `GuardConfig`, each enabled check
+       records BLOCK `ERR_INVALID_INPUT` and each disabled check records `enabled=false, ALLOW`;
+     - if the config cannot be read, all three checks record BLOCK `ERR_INVALID_INPUT`;
+     - the `Decision` is BLOCK `ERR_INVALID_INPUT` in both cases. A malformed input never gives ALLOW, even with every
+       check disabled, and the gate never raises.
+  7. **Version tag.** Until the provenance check exists, an enabled provenance check records BLOCK `ERR_INTERNAL`
+     (`detail = "not implemented"`), and `guard/gate.py` keeps `VERSION_TAG = "placeholder-provenance"`, which the
+     final-run gate rejects (D-51). It becomes `""` with the provenance check, with a test.
+- **Effect on results:** none yet. No final run exists. Config A and B Mode W outcomes do not change; their audit lines
+  gain `executed_counts` and the new schema and `guard_version`.

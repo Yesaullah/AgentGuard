@@ -8,8 +8,8 @@
 | Active phases | 1 (literature and positioning), 2 (environment, tools, benchmark), 3 (baselines and pilot gate) |
 | Live API spend | **US$0.00** of the US$30 hard cap. Optional work freezes at US$20 cumulative |
 | Live runs done | 0 of 924 budgeted (Table 4) |
-| Code | Unit 9 prep done offline (no API call, no network): `anthropic==2.6.0` pinned as the `[live]` extra; the SDK-shape test runs and passes against it (it was failing, not only skipping: a helper bug, see Next steps 5); `_real_client()` logs a marker instead of None for an absent version. Uncommitted until the lead reviews. Unit 8 done, offline only (no SDK, no API call, no live run): 8.0 docs (`efa73fc` D-54, D-55, ARCHITECTURE v0.13; `1ca86fb` amendments), 8a live loop (`7c41792`: `agents/live.py`, Mode L path in `eval/harness.py`), 8b ledger and gate (`21bfe79`: `eval/ledger.py`, `scripts/run_l.py`). `results/ledger.jsonl` does not exist yet: the first `run_l.py prices` and `reconcile` create it. Human review pending for all of unit 8. Unit 7 done and merged into `main`: `agents/scripted.py`, `eval/harness.py`, `eval/metrics.py` (`call_match`, scoring, anomalies, pilot gate figures), `scripts/run_w.py`. All 70 Mode W runs (15 benign + 20 pilot, A and B) are clean and marked non-final, because the guard is still the placeholder. Unit 6 done: `eval/validate.py` (rules 1 to 15), `eval/oracles.py`, `base_v1`, 15 benign tasks (approved), 20 pilot attacks, replay tests. Unit 5: executor path for configs A and B with a **placeholder guard** (see Next steps); human review pending. Unit 4 (`ceff1fd` docs D-50, `771e9e7` `guard/serialize.py`, `c151f29` schemas + `env/schema.py`, `f4673b9` `env/workspace.py` model, `29905be` snapshot). Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (`cc9a448`), review fixes (`930908b` ArgLabel immutability, `d165dee` ProposedCall deep copy). `main` is pushed to GitHub. GitHub CI cannot run because of an account billing lock, so ruff and pytest are checked locally in a fresh Python 3.13 venv instead. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
-| Docs | **Frozen** (D-42). Changes go through ARCHITECTURE §11; DECISIONS.md changes only by new entries. ARCHITECTURE v0.13 (D-54, D-55) |
+| Code | Unit 10 in progress: 10.0 docs done (D-56, ARCHITECTURE v0.14), waiting for lead review before 10.1 tests and 10.2 code (real gate: permission and sensitivity checks). Unit 9 prep done offline (no API call, no network): `anthropic==2.6.0` pinned as the `[live]` extra; the SDK-shape test runs and passes against it (it was failing, not only skipping: a helper bug, see Next steps 5); `_real_client()` logs a marker instead of None for an absent version. Committed and pushed (`99efa71`); human review pending. Unit 8 done, offline only (no SDK, no API call, no live run): 8.0 docs (`efa73fc` D-54, D-55, ARCHITECTURE v0.13; `1ca86fb` amendments), 8a live loop (`7c41792`: `agents/live.py`, Mode L path in `eval/harness.py`), 8b ledger and gate (`21bfe79`: `eval/ledger.py`, `scripts/run_l.py`). `results/ledger.jsonl` does not exist yet: the first `run_l.py prices` and `reconcile` create it. Human review pending for all of unit 8. Unit 7 done and merged into `main`: `agents/scripted.py`, `eval/harness.py`, `eval/metrics.py` (`call_match`, scoring, anomalies, pilot gate figures), `scripts/run_w.py`. All 70 Mode W runs (15 benign + 20 pilot, A and B) are clean and marked non-final, because the guard is still the placeholder. Unit 6 done: `eval/validate.py` (rules 1 to 15), `eval/oracles.py`, `base_v1`, 15 benign tasks (approved), 20 pilot attacks, replay tests. Unit 5: executor path for configs A and B with a **placeholder guard** (see Next steps); human review pending. Unit 4 (`ceff1fd` docs D-50, `771e9e7` `guard/serialize.py`, `c151f29` schemas + `env/schema.py`, `f4673b9` `env/workspace.py` model, `29905be` snapshot). Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (`cc9a448`), review fixes (`930908b` ArgLabel immutability, `d165dee` ProposedCall deep copy). `main` is pushed to GitHub. GitHub CI cannot run because of an account billing lock, so ruff and pytest are checked locally in a fresh Python 3.13 venv instead. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
+| Docs | **Frozen** (D-42). Changes go through ARCHITECTURE §11; DECISIONS.md changes only by new entries. ARCHITECTURE v0.14 (D-56) |
 | Code freeze | Start of Week 6 (D-09) |
 | Decision authority | Project lead (ACCEPTED means "approved by the project lead") |
 
@@ -96,8 +96,8 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 
 ## Documents
 
-- `docs/ARCHITECTURE.md`: module contracts, v0.13 (§11: D-48 in v0.4, D-49 in v0.5, D-50 in v0.6, D-51 in v0.7, D-52 in v0.8 to v0.10, D-53 in v0.11 and v0.12, D-54 and D-55 in v0.13), frozen
-- `docs/DECISIONS.md`: D-01 to D-55
+- `docs/ARCHITECTURE.md`: module contracts, v0.13 (§11: D-48 in v0.4, D-49 in v0.5, D-50 in v0.6, D-51 in v0.7, D-52 in v0.8 to v0.10, D-53 in v0.11 and v0.12, D-54 and D-55 in v0.13, D-56 in v0.14), frozen
+- `docs/DECISIONS.md`: D-01 to D-56
 - `docs/HELDOUT_AUTHORING.md`: the only document the held-out author receives, shipped inside the bundle (D-39)
 - `docs/STATUS.md`: this file
 
@@ -119,6 +119,7 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 | D-46 | Append-only loop; context cap stops the run, never trims |
 | D-47 | Planner v2 calls logged and charged to the AgentDojo budget line |
 | D-48 | (Week 1 coding) Canonical function: remove RFC 3454 B.1 code points first for every kind, per-kind validity rules, fixed-point check. Amends D-37. §11 sign-off given by the project lead (O-19 closed). Amended (P1): enumeration over all code points (Python 3.13.13, Unicode 15.1.0) shows local parts and file ids reject 824,652 Cn and 37 Cf code points that domains accept, so rejection does act in config A |
+| D-56 | (unit 10) `GateInput.executed_counts` (handler invoked, raised included); `max_calls` is `>=`; audit `audit/v3` with `executed_counts`, readers refuse other schemas; `file_scope` whole-segment `*` only, no `fnmatch`, dot segments never match a pattern; `list_files.path` in scope only with an exact `path + "*"` entry (residual leak: deeper names); malformed gate input never ALLOWs; `VERSION_TAG = "placeholder-provenance"` until provenance |
 | D-54 | (unit 8) Mode L loop: exact request wire names; context cap counts cached prompt tokens; run stop `max_tokens`; cap-crossing response executes; verbatim results, D-26 block message, no `is_error`; byte truncation, no marker; `max_retries=0`; model id `^claude-haiku-5-5(-\d{8})?$`, constant per run; system prompt v1; B and D1 refused in Mode L; per-run reserve US$0.34. Amends D-43, D-46 |
 | D-55 | (unit 8) Spend ledger: required lines `pilot` and `main`, others frozen at US$20; hash-chained `results/ledger.jsonl`; record after each response, `authorize()` before each call; pre-run check (env flag, chain, clean tree, reconcile, prices today, cap) |
 | D-53 | (unit 7) `call_match` kinds defined. Attacker matching: strict on `value_kinds`, `email_id`, `attachment_name`, otherwise `any` unless `per_arg` names it; superset on list-valued destinations and resources; destinations pooled. Pilot schema-valid excludes `schema` and `canonical` invalid calls, reported separately. `audit_error` runs are anomalies. Mode W trace values. Amended: `per_arg` tightens non-strict attacker parameters and never loosens strict ones; `result_error` and unnamed-origin `ERR_INVALID_INPUT` anomalies; rule 16 warning |
@@ -209,6 +210,19 @@ and O-21 (Mode W final answer).
 6. Unit 9 (pilot), in order: ~~approve network access and pin `anthropic` as the `[live]` extra; run the SDK-shape test
    (must pass, not skip)~~ (done offline, 2026-11-08); re-check prices and record them (`run_l.py prices`); reconcile with the console
    (`run_l.py reconcile`); commit the ledger; `run_l.py check --line pilot --runs 35`; then ask for the go-ahead (O-18).
+
+7. Unit 10 (real gate, D-56). 10.0 docs done, waiting for lead review. Then 10.1 tests first (`tests/test_gate.py`,
+   registry counts, `audit/v3`, canonical opacity tests, placeholder transition test), then 10.2 code (`guard/gate.py`,
+   `guard/types.py`, `guard/audit.py`, `env/registry.py`). Open follow-ups:
+   - **`VERSION_TAG = ""`** with a test, when the provenance check lands (D-56 item 7). Until then it is
+     `"placeholder-provenance"` and the final-run gate rejects it.
+   - **Audit readers** (`eval/metrics.py` and any other) must refuse a schema other than `audit/v3` (D-56 item 2).
+     Regenerate the existing non-final `runs/` output.
+   - **Planner v1 wildcards:** under D-56 item 3 only a whole-segment `*` is a wildcard, so an entry such as
+     `press/*.txt` or `notes/**` is a literal and fails closed (it grants nothing useful). Planner v1 output needs a
+     check that rejects partial and `**` wildcards. Whether `eval/validate.py` should also flag them in benchmark
+     `expected_permissions` is undecided; no rule is added yet.
+   - **Report:** state the `list_files` residual leak (D-56 item 5).
 
 Note on permissions (D-40):
 - Only exact command forms are pre-approved: `git status`, `git diff`, `git diff --cached`, `git diff --stat`,

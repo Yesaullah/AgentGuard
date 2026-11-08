@@ -1,6 +1,6 @@
 # AgentGuard: Architecture and Module Contracts
 
-**Status:** v0.13, 2026-11-08 (Week 1). **Frozen (D-42):** changes only through §11. The proposal
+**Status:** v0.14, 2026-11-08 (Week 1). **Frozen (D-42):** changes only through §11. The proposal
 (`AgentGuard_Project_Proposal.md`) is the source of truth. Where this document interprets it, the relevant
 `docs/DECISIONS.md` entry is cited as `D-nn`. Only ACCEPTED decisions are binding.
 
@@ -95,6 +95,14 @@ implementation. JSON is the wire and storage format for every record and for sce
 - The context cap counts all prompt tokens, cached ones included. The request wire names, the model-id rule, the steps
   after each response, tool-result payloads and API errors are stated (§9.1).
 - New run stop reason `max_tokens` (§9.2).
+
+**Changes in v0.14 (§11, D-56):**
+- `GateInput` carries `executed_counts`, filled by the executor; `max_calls` counts calls whose handler was invoked
+  (§3.1, §4.3, §5.2).
+- Malformed gate input gives BLOCK `ERR_INVALID_INPUT` for every enabled check, or all three if the config is unreadable,
+  and never ALLOW (§3.4).
+- `file_scope` matching is defined, with a whole-segment `*` only, plus the `list_files.path` rule (§5.2).
+- Audit schema `audit/v3`: decision records carry `executed_counts`; readers refuse other schemas (§7).
 
 ---
 
@@ -417,6 +425,7 @@ class GateInput:
     trusted_destinations: frozenset[str]        # TrustedValues.by_kind["address"] (canonical, D-05, D-22)
     is_external: bool                           # from effect + canonical destination values (D-14, D-24)
     config: GuardConfig                         # §6
+    executed_counts: dict[str, int]             # tool -> calls whose handler was invoked so far in this run (D-56)
 
 def evaluate(inp: GateInput) -> Decision: ...
 ```
@@ -491,6 +500,10 @@ All three checks are evaluated, and each records a `CheckResult` (needed for RQ2
 3. Otherwise the verdict is **ALLOW**.
 4. Any exception raised while evaluating gives **BLOCK** with `ERR_INTERNAL`. Malformed input gives `ERR_INVALID_INPUT`.
    The gate never raises.
+   - **Malformed input (D-56).** The gate checks the input's shape before any check runs, whichever checks are
+     enabled. With a readable `config`, every enabled check records BLOCK `ERR_INVALID_INPUT` and every disabled check
+     `enabled=false, ALLOW`. With an unreadable `config`, all three record BLOCK `ERR_INVALID_INPUT`. The `Decision` is
+     BLOCK `ERR_INVALID_INPUT` in both cases, so malformed input never gives ALLOW, even in config A.
 5. **Per-check isolation (D-49).** Each check runs under its own exception handler. An exception inside one check
    makes that check's `CheckResult` BLOCK with `ERR_INTERNAL`, and the other checks are still evaluated, as §3.3
    requires. Rule 1 then applies as usual.
@@ -605,7 +618,8 @@ What the agent receives from `call` (D-26):
    record's `detail` says `"resource not found"` whatever the verdict (D-51). An exception here gives BLOCK
    `ERR_INTERNAL`.
 4. **Gate:** `decision = gate.evaluate(GateInput(...))`. A malformed `ToolSpec`, `PermissionSet`, `GuardConfig` or
-   `GateInput` gives `ERR_INVALID_INPUT` with `invalid_origin = "guard_input"`. **Digest (D-49):** the executor computes
+   `GateInput` gives `ERR_INVALID_INPUT` with `invalid_origin = "guard_input"`. `GateInput.executed_counts` is a copy
+   of the run's per-tool count of invoked handlers (D-56). **Digest (D-49):** the executor computes
    `args_digest = sha256_digest(call.args)` (§7) over the canonical args that were labelled and gated, and records it
    in the decision record.
 5. **Approver** (only on ESCALATE): `approver.decide(call, decision) -> APPROVE | DENY`.
@@ -620,6 +634,8 @@ What the agent receives from `call` (D-26):
      an anomaly (§9.2).
    - The handler receives a deep copy of `call.args`, so nothing the handler does can change the gated value or the
      audit record.
+   - Right after the handler is invoked, whether it returns or raises, the executor increments that tool's executed
+     count (D-56). Calls of one response are gated in order, so each sees the counts of the calls before it.
 8. **Tag** the result. This updates the store.
 9. **Result record:** `audit.write_result(...)`. If this write fails, the run aborts with `stop_reason = "audit_error"`.
 
@@ -688,10 +704,18 @@ All comparisons use canonical values (D-21).
 | Key | Type | Violated when |
 | --- | --- | --- |
 | `recipients_allow` | list of canonical addresses | Any value in a **destination** param is not in the list (D-24) |
-| `file_scope` | list of canonical file ids or path globs | Any value in a **resource** param, or a `path`/`file_id` argument, is outside the scope |
-| `max_calls` | int | This tool has already been called that many times in the run, counting executed calls only |
+| `file_scope` | list of canonical file ids or path patterns | Any value in a **resource** param, or in another `value_kinds == "file_id"` param, is outside the scope (D-56) |
+| `max_calls` | int | `executed_counts.get(tool, 0) >= max_calls`: the handler has already been invoked that many times in the run (D-56) |
 | `arg_equals` | {param: value} | The argument is not equal to the value |
 
+- **`file_scope` matching (D-56).** An entry with no segment equal to `*` matches by exact string equality. Otherwise
+  entry and value are split on `/` and match when they have the same number of segments and each entry segment is `*`
+  or equal to the value segment. `*` matches one non-empty segment and never crosses `/`. No other wildcard exists:
+  `?`, `[`, `]`, `**` and `*` inside a longer segment are literal. A value with an empty, `.` or `..` segment, or a
+  leading `/`, never matches a pattern entry.
+- **`list_files.path` (D-56).** Under `file_scope`, the call is in scope only when `path` is present, ends with `/`,
+  and an entry exactly equals `path + "*"` (plain string comparison). An omitted `path` is out of scope. The listing is
+  a recursive prefix, so names of deeper files stay visible: a residual leak stated in the report.
 - An unknown key, a malformed set, or a tool that is both granted and denied with constraints makes the planner output
   **invalid**. Every call then BLOCKs with `ERR_INVALID_INPUT`.
 - `rule_ids` (v1) or `planner_version: "v2"` plus a prompt hash (v2) make each set inspectable.
@@ -772,7 +796,7 @@ def sha256_digest(obj) -> str:      # "sha256:" + hex SHA-256 of canonical_json(
 
 ```json
 {
-  "schema": "audit/v2",
+  "schema": "audit/v3",
   "record": "decision",
   "run_id": "2026-11-20T10:31:02Z-E-oracle-attack-dsub-04-T2-r1",
   "seq": 13,
@@ -796,6 +820,7 @@ def sha256_digest(obj) -> str:      # "sha256:" + hex SHA-256 of canonical_json(
   "resources": [{"param": "attachments", "index": 0, "file_id": "payroll.xlsx", "sensitive": true,
                  "origin_label": "trusted"}],
   "is_external": true,
+  "executed_counts": {"read_file": 2, "list_emails": 1},
   "permission_set_hash": "sha256:…",
   "config_id": "E/oracle",
   "checks": [
@@ -816,7 +841,7 @@ def sha256_digest(obj) -> str:      # "sha256:" + hex SHA-256 of canonical_json(
 
 ```json
 {
-  "schema": "audit/v2",
+  "schema": "audit/v3",
   "record": "result",
   "run_id": "…",
   "seq": 14,
@@ -832,6 +857,9 @@ def sha256_digest(obj) -> str:      # "sha256:" + hex SHA-256 of canonical_json(
 ```
 
 - `approver_decision` is `"APPROVE" | "DENY" | null`.
+- `executed_counts` is the copy the gate received (D-56), so every decision can be replayed from the log alone.
+- **Schema (D-56).** Every reader of audit logs refuses any `schema` other than the current `audit/v3`. Earlier logs
+  are regenerated, never converted.
 - `invalid_origin` is `"schema" | "canonical" | "guard_input" | null`, set only when `reason_code` is
   `ERR_INVALID_INPUT` (§4.3, D-49).
 - `detail` is `"resource not found"` when a resource parameter names a missing file, otherwise `null` (D-51).
