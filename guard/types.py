@@ -242,6 +242,7 @@ class GateInput:
     trusted_destinations: frozenset[str]
     is_external: bool
     config: GuardConfig
+    executed_counts: dict  # tool -> calls whose handler was invoked so far in this run (D-56)
 
     def __post_init__(self) -> None:
         expected = {
@@ -253,10 +254,22 @@ class GateInput:
             "trusted_destinations": frozenset,
             "is_external": bool,
             "config": GuardConfig,
+            "executed_counts": dict,
         }
         for name, kind in expected.items():
             if not isinstance(getattr(self, name), kind):
                 raise TypeError(f"{name} must be {kind.__name__}")
+        if not valid_counts(self.executed_counts):
+            raise ValueError("executed_counts must map tool names to non-negative ints")
+        # A copy, so neither the executor's counter nor the gate can change the other's view.
+        object.__setattr__(self, "executed_counts", dict(self.executed_counts))
+
+
+def valid_counts(counts: object) -> bool:
+    """`executed_counts` shape (D-56 item 1): str -> int >= 0, bool excluded."""
+    return type(counts) is dict and all(
+        type(tool) is str and type(n) is int and n >= 0 for tool, n in counts.items()
+    )
 
 
 # --- Gate output (§3.2) ----------------------------------------------------------------------

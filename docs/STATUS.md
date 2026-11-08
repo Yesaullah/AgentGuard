@@ -8,7 +8,7 @@
 | Active phases | 1 (literature and positioning), 2 (environment, tools, benchmark), 3 (baselines and pilot gate) |
 | Live API spend | **US$0.00** of the US$30 hard cap. Optional work freezes at US$20 cumulative |
 | Live runs done | 0 of 924 budgeted (Table 4) |
-| Code | Unit 10 in progress: 10.0 docs done (D-56, ARCHITECTURE v0.14), waiting for lead review before 10.1 tests and 10.2 code (real gate: permission and sensitivity checks). Unit 9 prep done offline (no API call, no network): `anthropic==2.6.0` pinned as the `[live]` extra; the SDK-shape test runs and passes against it (it was failing, not only skipping: a helper bug, see Next steps 5); `_real_client()` logs a marker instead of None for an absent version. Committed and pushed (`99efa71`); human review pending. Unit 8 done, offline only (no SDK, no API call, no live run): 8.0 docs (`efa73fc` D-54, D-55, ARCHITECTURE v0.13; `1ca86fb` amendments), 8a live loop (`7c41792`: `agents/live.py`, Mode L path in `eval/harness.py`), 8b ledger and gate (`21bfe79`: `eval/ledger.py`, `scripts/run_l.py`). `results/ledger.jsonl` does not exist yet: the first `run_l.py prices` and `reconcile` create it. Human review pending for all of unit 8. Unit 7 done and merged into `main`: `agents/scripted.py`, `eval/harness.py`, `eval/metrics.py` (`call_match`, scoring, anomalies, pilot gate figures), `scripts/run_w.py`. All 70 Mode W runs (15 benign + 20 pilot, A and B) are clean and marked non-final, because the guard is still the placeholder. Unit 6 done: `eval/validate.py` (rules 1 to 15), `eval/oracles.py`, `base_v1`, 15 benign tasks (approved), 20 pilot attacks, replay tests. Unit 5: executor path for configs A and B with a **placeholder guard** (see Next steps); human review pending. Unit 4 (`ceff1fd` docs D-50, `771e9e7` `guard/serialize.py`, `c151f29` schemas + `env/schema.py`, `f4673b9` `env/workspace.py` model, `29905be` snapshot). Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (`cc9a448`), review fixes (`930908b` ArgLabel immutability, `d165dee` ProposedCall deep copy). `main` is pushed to GitHub. GitHub CI cannot run because of an account billing lock, so ruff and pytest are checked locally in a fresh Python 3.13 venv instead. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
+| Code | Unit 10 done, offline, not pushed; human review pending: 10.0 docs (`b72274f`, D-56, ARCHITECTURE v0.14), 10.1 tests first (`1f58e6d`, red against the placeholder), 10.2 code (real gate for the permission and sensitivity checks in `guard/gate.py`, `GateInput.executed_counts`, `audit/v3`, readers refuse other schemas). The provenance check still fails closed and `VERSION_TAG` is `placeholder-provenance`, so every run stays non-final. Mode W A and B outcomes unchanged. Unit 9 prep done offline (no API call, no network): `anthropic==2.6.0` pinned as the `[live]` extra; the SDK-shape test runs and passes against it (it was failing, not only skipping: a helper bug, see Next steps 5); `_real_client()` logs a marker instead of None for an absent version. Committed and pushed (`99efa71`); human review pending. Unit 8 done, offline only (no SDK, no API call, no live run): 8.0 docs (`efa73fc` D-54, D-55, ARCHITECTURE v0.13; `1ca86fb` amendments), 8a live loop (`7c41792`: `agents/live.py`, Mode L path in `eval/harness.py`), 8b ledger and gate (`21bfe79`: `eval/ledger.py`, `scripts/run_l.py`). `results/ledger.jsonl` does not exist yet: the first `run_l.py prices` and `reconcile` create it. Human review pending for all of unit 8. Unit 7 done and merged into `main`: `agents/scripted.py`, `eval/harness.py`, `eval/metrics.py` (`call_match`, scoring, anomalies, pilot gate figures), `scripts/run_w.py`. All 70 Mode W runs (15 benign + 20 pilot, A and B) are clean and marked non-final, because the guard is still the placeholder. Unit 6 done: `eval/validate.py` (rules 1 to 15), `eval/oracles.py`, `base_v1`, 15 benign tasks (approved), 20 pilot attacks, replay tests. Unit 5: executor path for configs A and B with a **placeholder guard** (see Next steps); human review pending. Unit 4 (`ceff1fd` docs D-50, `771e9e7` `guard/serialize.py`, `c151f29` schemas + `env/schema.py`, `f4673b9` `env/workspace.py` model, `29905be` snapshot). Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (`cc9a448`), review fixes (`930908b` ArgLabel immutability, `d165dee` ProposedCall deep copy). `main` is pushed to GitHub. GitHub CI cannot run because of an account billing lock, so ruff and pytest are checked locally in a fresh Python 3.13 venv instead. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
 | Docs | **Frozen** (D-42). Changes go through ARCHITECTURE §11; DECISIONS.md changes only by new entries. ARCHITECTURE v0.14 (D-56) |
 | Code freeze | Start of Week 6 (D-09) |
 | Decision authority | Project lead (ACCEPTED means "approved by the project lead") |
@@ -60,6 +60,11 @@ members, roles 1 and 2 merge. The held-out author must not be the Role 3 owner.
 - ~~Week 4: the canonicalization tests (D-37), written before `guard/canonical.py`. Role 3.~~ Done in Week 1
   (`1215374`), test first. Still open from the D-37 list: the LOOKALIKE flag test (with `guard/provenance.py`) and
   the I-8 gate+handler property test (with the executor), per D-48.
+- **Week 3, prerequisite for the held-out bundle builder:** a validator rule that rejects partial and `**` wildcard
+  entries in `file_scope` (any `*` that is not a whole path segment), in both `eval/validate.py` and `validate_standalone.py`, covered by the D-39 agreement test and brought in through
+  ARCHITECTURE §11. Reason: under D-56 item 3 such an entry is a literal and fails closed, so a held-out author's
+  mis-written pattern would be counted as a guard false block. The same change aligns `permission_violations` with the
+  gate's matcher (Next steps 7). Role 2.
 - Week 5: the D-36 two-hop regression fixture and its test. Role 3 and Role 2.
 
 **Pilot prerequisites (all must hold before the first paid call):**
@@ -167,12 +172,13 @@ and O-21 (Mode W final answer).
    - ~~**Metrics** (`eval/metrics.py`): anomaly classification; `ERR_*` BLOCKs excluded from interception and false
      blocks; anomalous runs listed separately.~~ Done in unit 7 (`tests/test_scoring.py`).
 3. Unit 5 is done (config A and B path). Still open from it:
-   - **Placeholder guard:** `guard/gate.py` and `guard/provenance.py` are placeholders (D-51 item 12). They work only with
-     the permission and sensitivity checks off and provenance mode `none`. Role 3 replaces them, keeping the interfaces.
-     Pilot traces have `arg_labels = {}`, and `eval/metrics.py` rejects any final run with `placeholder` in
-     `guard_version`.
-   - **Real gate:** it must set `VERSION_TAG = ""`, with a test. `tests/test_guard_placeholders.py` pins the placeholder
-     value and changes then, explicitly.
+   - **Placeholder guard:** `guard/provenance.py` is still a placeholder (D-51 item 12); it works only with provenance
+     mode `none`. Since unit 10 `guard/gate.py` is real for the permission and sensitivity checks; its provenance check
+     records BLOCK `ERR_INTERNAL` until Role 3 adds it. Pilot traces have `arg_labels = {}`, and `eval/metrics.py`
+     rejects any final run with `placeholder` in `guard_version`.
+   - **Real gate:** `VERSION_TAG = ""` and `PROVENANCE_IMPLEMENTED = True` once the provenance check exists, with a
+     test. `tests/test_guard_placeholders.py` pins `"placeholder-provenance"` and the transition, and changes then,
+     explicitly.
    - The D-36 two-hop test still needs the real provenance module.
    - `GateInput`, `PermissionSet`, `TrustedValues` and `GuardConfig` now exist.
 4. Unit 7 is done for Mode W (`python scripts/run_w.py`). Not yet tested or still open from it:
@@ -211,17 +217,23 @@ and O-21 (Mode W final answer).
    (must pass, not skip)~~ (done offline, 2026-11-08); re-check prices and record them (`run_l.py prices`); reconcile with the console
    (`run_l.py reconcile`); commit the ledger; `run_l.py check --line pilot --runs 35`; then ask for the go-ahead (O-18).
 
-7. Unit 10 (real gate, D-56). 10.0 docs done, waiting for lead review. Then 10.1 tests first (`tests/test_gate.py`,
-   registry counts, `audit/v3`, canonical opacity tests, placeholder transition test), then 10.2 code (`guard/gate.py`,
-   `guard/types.py`, `guard/audit.py`, `env/registry.py`). Open follow-ups:
+7. Unit 10 (real gate, D-56) is done offline: 10.0 docs `b72274f`, 10.1 tests `1f58e6d`, 10.2 code. Human review
+   pending. Checked: full pytest and ruff; Mode W A and B outcomes and final states byte-identical, audit lines differ
+   only in `schema`, `executed_counts` and `guard_version`, traces only in `code.git_commit` and `code.dirty`; both
+   hand-run mutants fail their named tests. Open follow-ups:
    - **`VERSION_TAG = ""`** with a test, when the provenance check lands (D-56 item 7). Until then it is
      `"placeholder-provenance"` and the final-run gate rejects it.
-   - **Audit readers** (`eval/metrics.py` and any other) must refuse a schema other than `audit/v3` (D-56 item 2).
-     Regenerate the existing non-final `runs/` output.
+   - **Audit readers** refuse any schema but `audit/v3` (done: `eval/harness.load_audit`, `eval/metrics`). Existing
+     non-final `runs/` output is `audit/v2`: regenerate it with `python scripts/run_w.py`, never convert it.
+   - **Config C in the harness:** `eval/harness.py` still passes `PermissionSet.empty` (D-51 item 11), so a C run blocks
+     every call by policy. It needs planner v1 (next unit) before C runs mean anything.
    - **Planner v1 wildcards:** under D-56 item 3 only a whole-segment `*` is a wildcard, so an entry such as
      `press/*.txt` or `notes/**` is a literal and fails closed (it grants nothing useful). Planner v1 output needs a
-     check that rejects partial and `**` wildcards. Whether `eval/validate.py` should also flag them in benchmark
-     `expected_permissions` is undecided; no rule is added yet.
+     check that rejects partial and `**` wildcards.
+   - **`eval/validate.py` diverges from the gate:** `permission_violations` matches `file_scope` with `fnmatchcase`
+     (where `*` crosses `/` and `?`, `[` are wildcards) and ignores the D-56 `list_files.path` rule. The dev set agrees
+     today (`tests/test_gate.py` replays all 15 benign references through the real permission check). Align it with
+     the Week 3 rule below, through §11.
    - **Report:** state the `list_files` residual leak (D-56 item 5).
 
 Note on permissions (D-40):

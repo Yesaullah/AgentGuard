@@ -16,7 +16,7 @@ from pathlib import Path
 from guard import gate
 from guard.serialize import canonical_json
 
-SCHEMA = "audit/v2"
+SCHEMA = "audit/v3"  # D-56 item 2: readers refuse any other
 
 
 def _label_entry(label) -> dict:
@@ -84,6 +84,7 @@ class AuditLog:
         decision,
         approver_decision,
         will_execute,
+        executed_counts,
     ) -> None:
         self._append(
             "decision",
@@ -102,6 +103,7 @@ class AuditLog:
                 },
                 "resources": resources,
                 "is_external": is_external,
+                "executed_counts": executed_counts,
                 "permission_set_hash": self._permission_set_hash,
                 "config_id": self._config_id,
                 "checks": decision.checks,

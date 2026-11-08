@@ -1,26 +1,381 @@
-"""PLACEHOLDER gate (docs/ARCHITECTURE.md §3; D-51 item 12). Role 3 replaces this module.
+"""The gate (docs/ARCHITECTURE.md §3, §5.2; D-20, D-21, D-24, D-33, D-49, D-56).
 
-Holds the §3 interface so the executor needs no change when the real gate arrives. It decides
-nothing: it allows only when every check is disabled, and raises otherwise, so no run with a
-check enabled can appear to pass. The executor turns the exception into BLOCK `ERR_INTERNAL`.
+A pure function: no I/O, no clock, no randomness, no network, standard library only (I-1). The
+permission and sensitivity checks are real. The provenance check does not exist yet: when it is
+enabled it records BLOCK `ERR_INTERNAL` ("not implemented"), so no D or E run can pass, and
+`VERSION_TAG` keeps every run non-final (D-56 item 7, D-51). Role 3 adds it later.
 
-`VERSION_TAG` goes into every audit record's `guard_version`, and the final-run gate rejects it
-(`eval/metrics.py`). The real gate sets it to "".
+Order of work in `evaluate`:
+1. Input shape (D-56 item 6), whichever checks are enabled. Malformed input is BLOCK
+   `ERR_INVALID_INPUT` and never ALLOW, even with every check disabled.
+2. Each enabled check runs under its own handler (D-49 per-check isolation).
+3. Combine (§3.4). An exception outside a single check marks the enabled checks that did not run
+   "not evaluated". Anything that still escapes returns a fixed all-BLOCK decision: the gate
+   never raises.
+
+Branches on config fields only, never on `config_id` (§6.1). All comparisons use canonical values
+(D-21): call args arrive canonical, and permission-set entries must already be canonical.
 """
 
 from __future__ import annotations
 
-from guard.types import CHECK_ORDER, CheckResult, Decision, GateInput, ReasonCode, Verdict
+import math
 
-VERSION_TAG = "placeholder"
+from guard.canonical import CanonicalizationError, canonical_address, canonical_file_id
+from guard.config import PROVENANCE_MODES, UNKNOWN_ACTIONS, GuardConfig
+from guard.serialize import canonical_json
+from guard.types import (
+    CHECK_ORDER,
+    CONSTRAINT_KEYS,
+    ArgLabel,
+    CheckResult,
+    Decision,
+    GateInput,
+    PermissionSet,
+    ProposedCall,
+    ReasonCode,
+    ResourceRef,
+    ToolSpec,
+    Verdict,
+    valid_counts,
+)
+
+PROVENANCE_IMPLEMENTED = False
+VERSION_TAG = "placeholder-provenance"  # "" once PROVENANCE_IMPLEMENTED (D-56 item 7)
+
+_ALLOW, _BLOCK, _ESCALATE = Verdict.ALLOW, Verdict.BLOCK, Verdict.ESCALATE
+_OK, _INVALID, _INTERNAL = ReasonCode.OK, ReasonCode.ERR_INVALID_INPUT, ReasonCode.ERR_INTERNAL
+_PREFIX_PARAMS = {"list_files": "path"}  # literal-prefix listing, scoped by D-56 item 5
+_WILDCARD = "*"
+
+
+# --- Results ------------------------------------------------------------------------------------
+
+
+def _disabled(name: str) -> CheckResult:
+    return CheckResult(name, False, _ALLOW, _OK, None, None, "disabled")
+
+
+def _passed(name: str) -> CheckResult:
+    return CheckResult(name, True, _ALLOW, _OK, None, None, "passed")
+
+
+def _blocked(name, reason, param=None, index=None, detail="") -> CheckResult:
+    return CheckResult(name, True, _BLOCK, reason, param, index, detail)
+
+
+_FALLBACK = Decision(
+    _BLOCK,
+    _INTERNAL,
+    None,
+    None,
+    "gate error",
+    tuple(_blocked(name, _INTERNAL, detail="not evaluated") for name in CHECK_ORDER),
+)
+
+
+# --- Input shape (D-56 item 6; §5.2) ------------------------------------------------------------
+
+
+def _readable_config(inp: object) -> GuardConfig | None:
+    config = inp.config if isinstance(inp, GateInput) else None
+    if not isinstance(config, GuardConfig):
+        return None
+    flags = (config.permission_check, config.sensitivity_check)
+    if any(type(flag) is not bool for flag in flags):
+        return None
+    if config.provenance_mode not in PROVENANCE_MODES:
+        return None
+    if config.unknown_action not in UNKNOWN_ACTIONS:
+        return None
+    return config
+
+
+def _enabled(config: GuardConfig | None, name: str) -> bool:
+    if config is None:
+        return True  # unknown configuration: never record a disabled ALLOW
+    return {
+        "permission": config.permission_check,
+        "provenance": config.provenance_mode != "none",
+        "sensitivity": config.sensitivity_check,
+    }[name]
+
+
+def _strings(value: object) -> bool:
+    return type(value) is str or (type(value) is list and all(type(v) is str for v in value))
+
+
+def _is_canonical(value: object, canonical) -> bool:
+    if type(value) is not str:
+        return False
+    try:
+        return canonical(value) == value
+    except CanonicalizationError:
+        return False
+
+
+def _json_value(value: object) -> bool:
+    try:
+        canonical_json(value)
+    except (TypeError, ValueError):
+        return False
+    return not (isinstance(value, float) and not math.isfinite(value))
+
+
+def _constraint_problem(key: str, value: object) -> str | None:
+    if key == "max_calls":
+        return None if type(value) is int and value >= 0 else "max_calls must be an int >= 0"
+    if key == "arg_equals":
+        if type(value) is not dict or not all(type(k) is str for k in value):
+            return "arg_equals must map parameter names to values"
+        return None if all(_json_value(v) for v in value.values()) else "arg_equals value"
+    if type(value) is not list:
+        return f"{key} must be a list"
+    canonical = canonical_address if key == "recipients_allow" else canonical_file_id
+    if not all(_is_canonical(entry, canonical) for entry in value):
+        return f"{key} entries must be canonical strings"
+    return None
+
+
+def _permission_set_problem(permission_set: object) -> str | None:
+    if not isinstance(permission_set, PermissionSet):
+        return "permission_set"
+    granted, denied = permission_set.granted, permission_set.denied
+    if type(granted) is not dict or type(denied) is not tuple:
+        return "permission_set fields"
+    if not all(type(tool) is str for tool in denied):
+        return "denied entries"
+    for tool, constraints in granted.items():
+        if type(tool) is not str or type(constraints) is not dict:
+            return "granted entries"
+        if not set(constraints) <= CONSTRAINT_KEYS:
+            return f"{tool}: unknown constraint key"
+        if constraints and tool in denied:
+            return f"{tool}: both denied and granted with constraints"
+        for key, value in constraints.items():
+            problem = _constraint_problem(key, value)
+            if problem:
+                return f"{tool}: {problem}"
+    return None
+
+
+def _call_problem(call: object, spec: object) -> str | None:
+    if not isinstance(call, ProposedCall) or not isinstance(spec, ToolSpec):
+        return "call or tool_spec"
+    if type(call.tool) is not str or call.tool != spec.name:
+        return "call.tool does not name tool_spec"
+    if type(call.args) is not dict:
+        return "call.args"
+    params = (spec.destination_params, spec.resource_params)
+    if any(type(p) is not tuple or not all(type(x) is str for x in p) for p in params):
+        return "tool_spec params"
+    if type(spec.value_kinds) is not dict:
+        return "tool_spec value_kinds"
+    for param in spec.value_kinds:
+        if param in call.args and not _strings(call.args[param]):
+            return f"{param}: value must be a string or a list of strings"
+    return None
+
+
+def _problem(inp: object) -> str | None:
+    """Why `inp` is not a well-formed GateInput, or None."""
+    if not isinstance(inp, GateInput):
+        return "not a GateInput"
+    if _readable_config(inp) is None:
+        return "config"
+    problem = _call_problem(inp.call, inp.tool_spec) or _permission_set_problem(inp.permission_set)
+    if problem:
+        return problem
+    labels = inp.arg_labels
+    if type(labels) is not dict or not all(
+        type(param) is str
+        and type(entries) is list
+        and all(isinstance(e, ArgLabel) for e in entries)
+        for param, entries in labels.items()
+    ):
+        return "arg_labels"
+    if type(inp.resources) is not list or not all(
+        isinstance(r, ResourceRef) for r in inp.resources
+    ):
+        return "resources"
+    trusted = inp.trusted_destinations
+    if type(trusted) is not frozenset or not all(type(v) is str for v in trusted):
+        return "trusted_destinations"
+    if type(inp.is_external) is not bool:
+        return "is_external"
+    if not valid_counts(inp.executed_counts):
+        return "executed_counts"
+    return None
+
+
+# --- Values ---------------------------------------------------------------------------------------
+
+
+def _values(args: dict, param: str) -> list[tuple[int | None, str]]:
+    """(index, value) pairs of one parameter: index None for a scalar, nothing when absent."""
+    if param not in args:
+        return []
+    value = args[param]
+    if type(value) is list:
+        return list(enumerate(value))
+    return [(None, value)]
+
+
+def _in_scope(value: str, entries: list[str]) -> bool:
+    """D-56 item 3: exact entries, or whole-segment `*` patterns that never cross `/`."""
+    for entry in entries:
+        segments = entry.split("/")
+        if _WILDCARD not in segments:
+            if value == entry:
+                return True
+            continue
+        parts = value.split("/")
+        if value.startswith("/") or any(part in ("", ".", "..") for part in parts):
+            continue  # never matches a pattern entry
+        if len(parts) == len(segments) and all(
+            seg == _WILDCARD or seg == part for seg, part in zip(segments, parts, strict=True)
+        ):
+            return True
+    return False
+
+
+# --- Checks (§3.3) --------------------------------------------------------------------------------
+
+
+def _permission(inp: GateInput) -> CheckResult:
+    name, call, spec = "permission", inp.call, inp.tool_spec
+    tool, args, permission_set = call.tool, call.args, inp.permission_set
+    if tool in permission_set.denied:
+        return _blocked(name, ReasonCode.PERM_TOOL_DENIED, detail="tool denied")
+    if tool not in permission_set.granted:
+        return _blocked(name, ReasonCode.PERM_TOOL_NOT_GRANTED, detail="tool not granted")
+    constraints = permission_set.granted[tool]
+    violated = ReasonCode.PERM_CONSTRAINT
+
+    if "recipients_allow" in constraints:
+        allowed = set(constraints["recipients_allow"])
+        for param in spec.destination_params:
+            for index, value in _values(args, param):
+                if value not in allowed:
+                    return _blocked(name, violated, param, index, "recipients_allow")
+
+    if "file_scope" in constraints:
+        entries = constraints["file_scope"]
+        prefix_param = _PREFIX_PARAMS.get(tool)
+        if prefix_param is not None:
+            path = args.get(prefix_param)
+            if not (type(path) is str and path.endswith("/") and path + _WILDCARD in entries):
+                return _blocked(name, violated, prefix_param, None, "file_scope prefix")
+        file_params = list(spec.resource_params) + [
+            p
+            for p, kind in spec.value_kinds.items()
+            if kind == "file_id" and p not in spec.resource_params and p != prefix_param
+        ]
+        for param in file_params:
+            for index, value in _values(args, param):
+                if not _in_scope(value, entries):
+                    return _blocked(name, violated, param, index, "file_scope")
+
+    if "arg_equals" in constraints:
+        for param, expected in sorted(constraints["arg_equals"].items()):
+            if param not in args or canonical_json(args[param]) != canonical_json(expected):
+                return _blocked(name, violated, param, None, "arg_equals")
+
+    if "max_calls" in constraints:
+        if inp.executed_counts.get(tool, 0) >= constraints["max_calls"]:
+            return _blocked(name, violated, None, None, "max_calls")
+
+    return _passed(name)
+
+
+def _provenance(inp: GateInput) -> CheckResult:
+    # Fail closed until the real check exists (D-56 item 7).
+    return _blocked("provenance", _INTERNAL, detail="not implemented")
+
+
+def _sensitivity(inp: GateInput) -> CheckResult:
+    name = "sensitivity"
+    if not inp.is_external or not any(r.sensitive for r in inp.resources):
+        return _passed(name)
+    for param in inp.tool_spec.destination_params:
+        for index, value in _values(inp.call.args, param):
+            if value not in inp.trusted_destinations:
+                return _blocked(name, ReasonCode.SENS_UNTRUSTED_DEST, param, index, "untrusted")
+    return _passed(name)
+
+
+_CHECKS = {"permission": _permission, "provenance": _provenance, "sensitivity": _sensitivity}
+
+
+def _run_check(name: str, inp: GateInput, config: GuardConfig) -> CheckResult:
+    """One check under its own handler (§3.4 item 5, D-49)."""
+    if not _enabled(config, name):
+        return _disabled(name)
+    try:
+        result = _CHECKS[name](inp)
+        if not isinstance(result, CheckResult) or result.check != name or not result.enabled:
+            raise TypeError("check returned a malformed result")
+        return result
+    except Exception as exc:
+        return _blocked(name, _INTERNAL, detail=f"raised {type(exc).__name__}")
+
+
+# --- Combining (§3.4) -----------------------------------------------------------------------------
+
+
+def _combine(results: dict) -> Decision:
+    checks = tuple(results[name] for name in CHECK_ORDER)
+    for verdict in (_BLOCK, _ESCALATE):
+        for check in checks:
+            if check.enabled and check.verdict is verdict:
+                return Decision(
+                    verdict, check.reason_code, check.check, check.param, check.detail, checks
+                )
+    return Decision(_ALLOW, _OK, None, None, "allowed", checks)
+
+
+def _not_evaluated(config, results: dict, failing: str | None) -> Decision:
+    """§3.4 item 6: enabled checks that never ran record BLOCK `ERR_INTERNAL`."""
+    checks = []
+    for name in CHECK_ORDER:
+        if name in results:
+            checks.append(results[name])
+        elif _enabled(config, name):
+            checks.append(_blocked(name, _INTERNAL, detail="not evaluated"))
+        else:
+            checks.append(_disabled(name))
+    return Decision(_BLOCK, _INTERNAL, failing, None, "gate error", tuple(checks))
+
+
+def _invalid(config, problem: str) -> Decision:
+    """D-56 item 6: enabled checks BLOCK `ERR_INVALID_INPUT`; all three if no readable config."""
+    checks = tuple(
+        _blocked(name, _INVALID, detail="invalid input")
+        if _enabled(config, name)
+        else _disabled(name)
+        for name in CHECK_ORDER
+    )
+    return Decision(_BLOCK, _INVALID, None, None, f"invalid input: {problem}", checks)
 
 
 def evaluate(inp: GateInput) -> Decision:
-    config = inp.config
-    if config.permission_check or config.sensitivity_check or config.provenance_mode != "none":
-        raise NotImplementedError("placeholder gate: a check is enabled and no real gate exists")
-    checks = tuple(
-        CheckResult(check, False, Verdict.ALLOW, ReasonCode.OK, None, None, "disabled")
-        for check in CHECK_ORDER
-    )
-    return Decision(Verdict.ALLOW, ReasonCode.OK, None, None, "all checks disabled", checks)
+    try:
+        config = _readable_config(inp)
+        try:
+            problem = _problem(inp)
+        except Exception:
+            problem = "input check raised"
+        if problem is not None:
+            return _invalid(config, problem)
+        results: dict = {}
+        current = None
+        try:
+            for name in CHECK_ORDER:
+                current = name
+                results[name] = _run_check(name, inp, config)
+            current = None
+            return _combine(results)
+        except Exception:
+            return _not_evaluated(config, results, current)
+    except Exception:
+        return _FALLBACK

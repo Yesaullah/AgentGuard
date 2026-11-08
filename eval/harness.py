@@ -25,7 +25,7 @@ from agents.live import LiveAgent
 from agents.scripted import ScriptedAgent
 from env.registry import CATALOGUE, GatedExecutor
 from env.workspace import MAX_RESULT_BYTES, Workspace, load_base
-from eval.metrics import score_run
+from eval.metrics import require_audit_schema, score_run
 from eval.oracles import seed_text, substitute
 from eval.validate import DEV_DIR, materialize_add
 from guard.audit import AuditLog
@@ -134,9 +134,9 @@ def materialize(doc: dict, benign_tasks: dict) -> dict:
 
 
 def load_audit(path: Path) -> list[dict]:
-    """The records of one audit JSONL file."""
+    """The records of one audit JSONL file. Refuses any schema but the current one (D-56 item 2)."""
     text = Path(path).read_text(encoding="ascii")
-    return [json.loads(line) for line in text.splitlines()]
+    return require_audit_schema(json.loads(line) for line in text.splitlines())
 
 
 def _write(path: Path, text: str) -> None:

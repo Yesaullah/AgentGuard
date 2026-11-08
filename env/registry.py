@@ -9,6 +9,7 @@ change here. The gate is called inside an exception handler, so a raising gate m
 from __future__ import annotations
 
 import copy
+from collections import Counter
 from dataclasses import dataclass
 
 from jsonschema import Draft202012Validator
@@ -274,6 +275,11 @@ class GatedExecutor:
         self._turn: int | None = None
         self._next_call = 1
         self._aborted: str | None = None
+        # Tool -> calls whose handler was invoked, returned or raised (D-56 item 1).
+        self._executed_counts: Counter = Counter()
+
+    def _counts_snapshot(self) -> dict:
+        return dict(self._executed_counts)
 
     def interface(self) -> ToolInterface:
         return ToolInterface(self._execute)
@@ -353,8 +359,10 @@ class GatedExecutor:
         # Taken before labelling, so a change made by any later step is caught at step 7.
         args_digest = sha256_digest(call.args)
 
-        # Steps 3 and 4: label and gate.
-        prepared = self._prepare(call, spec)
+        # Steps 3 and 4: label and gate. One snapshot of the counts goes to both the gate and the
+        # decision record, so the decision can be replayed from the log (D-56 item 2).
+        counts = self._counts_snapshot()
+        prepared = self._prepare(call, spec, counts)
 
         # Step 5: approver.
         decision = prepared.decision
@@ -381,6 +389,7 @@ class GatedExecutor:
                 decision=decision,
                 approver_decision=approver_decision,
                 will_execute=will_execute,
+                executed_counts=counts,
             )
         except Exception as exc:
             self._abort(f"decision record failed: {type(exc).__name__}")
@@ -408,12 +417,13 @@ class GatedExecutor:
                 decision=decision,
                 approver_decision=None,
                 will_execute=False,
+                executed_counts=self._counts_snapshot(),
             )
         except Exception as exc:
             self._abort(f"decision record failed: {type(exc).__name__}")
         return dict(_BLOCKED)
 
-    def _prepare(self, call: ProposedCall, spec: ToolSpec) -> _Prepared:
+    def _prepare(self, call: ProposedCall, spec: ToolSpec, counts: dict) -> _Prepared:
         # Resolved first, so the missing-resource detail is recorded on every verdict (D-51).
         resources, detail = [], None
         internal_error = None
@@ -459,6 +469,7 @@ class GatedExecutor:
                 trusted_destinations=self._trusted.by_kind.get("address", frozenset()),
                 is_external=external,
                 config=self._config,
+                executed_counts=counts,
             )
         except (TypeError, ValueError):
             failure = self._failure(ReasonCode.ERR_INVALID_INPUT, "malformed gate input")
@@ -471,7 +482,9 @@ class GatedExecutor:
         except Exception as exc:
             failure = self._failure(ReasonCode.ERR_INTERNAL, f"gate raised {type(exc).__name__}")
             return outcome(failure, labels=labels, external=external)
-        return outcome(decision, None, labels, external, origin)
+        # The gate's own ERR_INVALID_INPUT is a malformed guard input (§4.3 step 4, D-56 item 6).
+        invalid = "guard_input" if decision.reason_code is ReasonCode.ERR_INVALID_INPUT else None
+        return outcome(decision, invalid, labels, external, origin)
 
     def _ask_approver(self, call, decision) -> str:
         """Anything but an explicit APPROVE, including an error or no approver, is DENY."""
@@ -507,7 +520,13 @@ class GatedExecutor:
             self._abort("args digest mismatch")
 
         try:
-            raw = self._handlers[spec.name](self._workspace, copy.deepcopy(call.args), origin)
+            handler = self._handlers[spec.name]
+            handler_args = copy.deepcopy(call.args)
+            try:
+                raw = handler(self._workspace, handler_args, origin)
+            finally:
+                # Invoked: counted whether it returned or raised (D-56 item 1).
+                self._executed_counts[spec.name] += 1
             if not isinstance(raw, RawResult):
                 raise TypeError("handler did not return a RawResult")
         except Exception as exc:

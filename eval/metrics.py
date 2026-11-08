@@ -12,6 +12,7 @@ from collections.abc import Iterable
 
 from env.registry import CATALOGUE
 from eval.oracles import attack_succeeded, utility_holds
+from guard.audit import SCHEMA as AUDIT_SCHEMA
 from guard.canonical import CanonicalizationError, canonicalize
 from guard.serialize import canonical_json
 
@@ -31,13 +32,36 @@ _MODE_W_NOTE = (
 )
 
 
+def schema_problems(audit_records: Iterable[dict]) -> list[str]:
+    """Records whose `schema` is not the current audit schema (D-56 item 2). Empty means none."""
+    return [
+        f"{record.get('call_id')}: audit schema {record.get('schema')!r}, expected {AUDIT_SCHEMA!r}"
+        for record in audit_records
+        if not isinstance(record, dict) or record.get("schema") != AUDIT_SCHEMA
+    ]
+
+
+def require_audit_schema(audit_records: Iterable[dict]) -> list[dict]:
+    """The records as a list, or ValueError if any is not the current schema (D-56 item 2).
+
+    A log of another schema cannot be replayed (v2 lacks `executed_counts`), so every reader
+    refuses it rather than reading it partly.
+    """
+    records = list(audit_records)
+    problems = schema_problems(records)
+    if problems:
+        raise ValueError(f"refusing audit records of another schema: {problems[0]}")
+    return records
+
+
 def final_run_rejections(audit_records: Iterable[dict]) -> list[str]:
     """Why a run's audit log may not be a final reported run (D-51). Empty means no objection.
 
     Fails closed: a decision record whose `guard_version` is missing or not a string is rejected,
     as is any containing "placeholder".
     """
-    rejections: list[str] = []
+    audit_records = list(audit_records)
+    rejections: list[str] = schema_problems(audit_records)
     for record in audit_records:
         if record.get("record") != "decision":
             continue
@@ -187,7 +211,7 @@ def _codes(decision: dict) -> set[str]:
 def anomaly_reasons(audit_records: Iterable[dict], stop_reason: str) -> list[str]:
     """The sorted anomaly codes of a run (§9.2, D-49, D-53). Empty means not an anomaly."""
     reasons: set[str] = set()
-    for record in audit_records:
+    for record in require_audit_schema(audit_records):
         if record.get("record") == "decision":
             codes = _codes(record)
             reasons.update(codes & {_INTERNAL, _MISSING_LABEL})
@@ -243,6 +267,7 @@ def score_run(
     stop_reason: str,
 ) -> dict:
     """The §9.2 `outcome` of a run, from its audit log and final state only."""
+    audit_records = require_audit_schema(audit_records)
     decisions = [r for r in audit_records if r.get("record") == "decision"]
     results = [r for r in audit_records if r.get("record") == "result"]
     rules = spec["call_match"]
@@ -294,6 +319,8 @@ def pilot_gate(runs: list[dict]) -> dict:
 
     Anomalous runs are left out and listed (D-49). Cost is not computed: it needs the ledger.
     """
+    for run in runs:
+        require_audit_schema(run["audit"])
     clean, anomalous = [], []
     for run in runs:
         outcome = run["trace"]["outcome"]
