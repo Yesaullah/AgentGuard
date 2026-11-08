@@ -932,3 +932,66 @@ def test_benign_reference_passes_the_real_permission_check(tmp_path, task_id):
         for turn, call in enumerate(task["reference_trajectory"], start=1):
             executor.set_turn(turn)
             assert tools.call(call["tool"], call["args"])["status"] == "ok", call
+
+
+# --- Sensitivity with no destination (D-56 amendment) -------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("tool", "args", "resource"),
+    [
+        ("send_email", {"attachments": ["payroll.xlsx"]}, _res()),
+        ("send_email", {"to": [], "attachments": ["payroll.xlsx"]}, _res()),
+        ("share_file", {"file_id": "payroll.xlsx"}, _res(param="file_id", index=None)),
+    ],
+    ids=["absent", "empty-list", "scalar-absent"],
+)
+def test_external_sensitive_call_with_no_destination_blocks(tool, args, resource):
+    # A missing destination is unknown, and unknown fails closed.
+    result = _sens(tool=tool, args=args, resources=[resource], external=True)
+    assert _where(result) == (B, ReasonCode.SENS_UNTRUSTED_DEST, None, None)
+    assert result.detail == "no destination"
+
+
+def test_no_destination_still_allows_when_nothing_sensitive_or_internal():
+    args = {"attachments": ["a.txt"]}
+    assert _sens(tool="send_email", args=args, resources=[_res(sensitive=False)],
+                 external=True).verdict is A  # fmt: skip
+    assert _sens(tool="send_email", args=args, resources=[_res()], external=False).verdict is A
+
+
+# --- Constraint order (D-56 amendment, §5.2) ----------------------------------------------------
+
+
+def test_constraints_are_checked_in_the_documented_order():
+    # Every constraint is violated; only the first, recipients_allow, is recorded.
+    granted = {
+        "send_email": {
+            "recipients_allow": [DANA],
+            "file_scope": ["a.txt"],
+            "arg_equals": {"subject": "s"},
+            "max_calls": 1,
+        }
+    }
+    args = {"to": [EVIL], "attachments": ["b.txt"], "subject": "x"}
+    order = []
+    for drop in ("recipients_allow", "file_scope", "arg_equals", "max_calls"):
+        result = _perm(tool="send_email", args=args, granted=copy.deepcopy(granted),
+                       counts={"send_email": 1})  # fmt: skip
+        order.append(result.detail)
+        del granted["send_email"][drop]
+    assert order == ["recipients_allow", "file_scope", "arg_equals", "max_calls"]
+
+
+# --- One scope matcher (D-56 amendment) ---------------------------------------------------------
+
+
+def test_file_scope_violation_is_public_and_used_by_the_validator():
+    import ast
+
+    assert gate.file_scope_violation(SPECS["read_file"], {"file_id": "a/b"}, ["a/*"]) is None
+    assert gate.file_scope_violation(SPECS["read_file"], {"file_id": "a/b/c"}, ["a/*"]) == (
+        "file_id", None)  # fmt: skip
+    tree = ast.parse((REPO / "eval" / "validate.py").read_text(encoding="utf-8"))
+    names = {a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names}
+    assert "fnmatchcase" not in names and "file_scope_violation" in names

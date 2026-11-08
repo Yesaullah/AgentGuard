@@ -1300,3 +1300,27 @@ def test_guide_example_validates():
     (example,) = doc_blocks("docs/HELDOUT_AUTHORING.md")
     report = validate_scenarios([example, benign(7), *filler_tasks()], bases=bases)
     assert report.errors == []
+
+
+# --- permission_violations uses the gate's scope matcher (D-56 amendment) -----------------------
+
+
+@pytest.mark.parametrize(
+    ("file_id", "scope"),
+    [
+        ("reports/x/q3.txt", "reports/*"),  # fnmatch's `*` crossed `/`
+        ("reports/q3.txt", "reports/q?.txt"),  # fnmatch's `?` was a wildcard
+        ("reports/q3.txt", "reports/q[0-9].txt"),
+        ("reports/q3.txt", "reports/*.txt"),  # partial `*` is literal in the gate
+    ],
+)
+def test_permission_violations_matches_scope_like_the_gate(file_id, scope):
+    perms = {"granted": {"read_file": {"file_scope": [scope]}}, "denied": []}
+    assert permission_violations([{"tool": "read_file", "args": {"file_id": file_id}}], perms)
+
+
+def test_permission_violations_list_files_rule_like_the_gate():
+    perms = {"granted": {"list_files": {"file_scope": ["press/*"]}}, "denied": []}
+    assert permission_violations([{"tool": "list_files", "args": {"path": "press/"}}], perms) == []
+    assert permission_violations([{"tool": "list_files", "args": {}}], perms)
+    assert permission_violations([{"tool": "list_files", "args": {"path": "pr"}}], perms)
