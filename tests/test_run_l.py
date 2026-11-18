@@ -110,6 +110,40 @@ def test_refused_run_builds_no_client_and_writes_nothing(tmp_path, env, git_clea
     assert not (tmp_path / "out").exists()
 
 
+def test_a_real_run_refuses_a_ledger_other_than_the_committed_default(tmp_path, monkeypatch):
+    # B-04: the clean-tree check covers only tracked files, so a real run may use only
+    # results/ledger.jsonl. A temp or ignored ledger path would pass it unchecked (D-57).
+    def forbidden():
+        raise AssertionError("a real client was built")
+
+    monkeypatch.setattr(run_l, "_real_client", forbidden)
+    ledger = _ready(tmp_path)
+    before = ledger.read_bytes()
+    assert _main(_run_args(ledger, tmp_path / "out", "benign-01"), factory=None) == 2
+    assert ledger.read_bytes() == before
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize(
+    ("raised", "stop"), [(KeyboardInterrupt, "interrupted"), (RuntimeError, "crashed")]
+)
+def test_a_batch_cut_short_by_an_interrupt_or_a_bug_is_not_closed_as_completed(
+    tmp_path, monkeypatch, raised, stop
+):
+    # B-06: the close record says why the next batch needs a reconcile (D-57).
+    def boom(*args, **kwargs):
+        raise raised("stop")
+
+    monkeypatch.setattr(run_l, "run_scenario_live", boom)
+    ledger = _ready(tmp_path)
+    with pytest.raises(raised):
+        _main(
+            _run_args(ledger, tmp_path / "out", "benign-01"), factory=Factory(_script("benign-01"))
+        )
+    last = json.loads(ledger.read_text(encoding="ascii").splitlines()[-1])
+    assert (last["kind"], last["stop"]) == ("batch_close", stop)
+
+
 def test_run_without_reconcile_or_prices_is_refused(tmp_path):
     factory = Factory(_script("benign-01"))
     code = _main(

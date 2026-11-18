@@ -97,7 +97,7 @@ def _accepts(typed, value: dict) -> bool:
         return False
     for key, item in value.items():
         allowed = _literals(hints[key])
-        if allowed and isinstance(item, str) and item not in allowed:
+        if allowed and item not in allowed:
             return False
     return True
 
@@ -105,6 +105,16 @@ def _accepts(typed, value: dict) -> bool:
 def _members(annotation, value: dict) -> list[type]:
     """The TypedDict members of `annotation` that accept `value` (see the module docstring)."""
     return [typed for typed in _typed_dicts(annotation) if _accepts(typed, value)]
+
+
+def test_accepts_checks_literal_fields_whatever_the_value_type():
+    # B-07 (D-57): a non-string value for a Literal field used to pass unchecked.
+    from anthropic.types import ThinkingConfigAdaptiveParam
+
+    assert _accepts(ThinkingConfigAdaptiveParam, {"type": "adaptive", "display": "summarized"})
+    assert not _accepts(ThinkingConfigAdaptiveParam, {"type": "adaptive", "display": 123})
+    assert not _accepts(ThinkingConfigAdaptiveParam, {"type": None, "display": "summarized"})
+    assert not _accepts(ThinkingConfigAdaptiveParam, {"type": "adaptive", "display": "summarised"})
 
 
 # --- Response side ----------------------------------------------------------------------------

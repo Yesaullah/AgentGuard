@@ -229,6 +229,7 @@ def _run_batch(
     code = {"git_commit": _git_commit(), "dirty": not git_clean}
     config = PRESETS[args.config]
     traces, stopped_early = [], None
+    closing = "crashed"  # replaced below; an interrupt or a bug must not read as "completed" (D-57)
     ledger.open_batch(batch_id, args.line, config.config_id, len(specs))
     try:
         for spec in specs:
@@ -249,8 +250,12 @@ def _run_batch(
             if trace["outcome"]["stop_reason"] in _STOPS_BATCH:
                 stopped_early = trace["outcome"]["stop_reason"]
                 break
+        closing = stopped_early or "completed"
+    except KeyboardInterrupt:
+        closing = "interrupted"
+        raise
     finally:
-        ledger.close_batch(stopped_early or "completed")
+        ledger.close_batch(closing)
 
     anomalous = [t["run_id"] for t in traces if t["outcome"]["anomaly"]]
     summary = {
@@ -338,6 +343,12 @@ def main(
                 return _refuse(problems)
             print("check passed: a paid batch may start. Spending still needs the lead's go-ahead.")
             return 0
+        if client_factory is None and Path(args.ledger).resolve() != DEFAULT_PATH.resolve():
+            # The clean-tree check covers tracked files only, so a real run may not use a ledger
+            # outside the committed one (D-55, D-57). Tests inject a client and a temp ledger.
+            return _refuse(
+                [f"a real run uses only the committed ledger {DEFAULT_PATH.name} (D-55)"]
+            )
         return _run_batch(
             args,
             env=env,

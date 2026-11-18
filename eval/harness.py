@@ -12,6 +12,7 @@ always T0.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import time
@@ -408,7 +409,7 @@ def _live_agent_block(agent: LiveAgent, sdk: dict) -> dict:
         "tool_strict": False,
         "prompt_caching": "auto",
         "system_prompt_version": live.SYSTEM_PROMPT_VERSION,
-        "system_prompt_sha256": sha256_digest(params["system"]),
+        "system_prompt_sha256": "sha256:" + hashlib.sha256(params["system"].encode()).hexdigest(),
         "tool_defs_sha256": sha256_digest(params["tools"]),
         "turn_cap": live.TURN_CAP,
         "tool_result_cap_tokens": MAX_RESULT_BYTES,

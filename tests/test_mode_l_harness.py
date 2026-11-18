@@ -6,6 +6,7 @@ No SDK, no network, no spend.
 
 from __future__ import annotations
 
+import hashlib
 import json
 
 import pytest
@@ -121,12 +122,21 @@ def test_agent_block_logs_the_d43_d54_parameters(tmp_path):
         "tool_strict": False,
         "prompt_caching": "auto",
         "system_prompt_version": "v1",
-        "system_prompt_sha256": sha256_digest(SYSTEM_PROMPT),
+        "system_prompt_sha256": "sha256:" + hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest(),
         "tool_defs_sha256": sha256_digest(request["tools"]),
         "turn_cap": 20,
         "tool_result_cap_tokens": 4000,
         "context_cap_tokens": 80000,
     }
+
+
+def test_system_prompt_fingerprint_is_the_sha256_of_its_utf8_text(tmp_path):
+    # D-54 item 10 (D-57): the digest of the text itself, not of its JSON-quoted form. A fixed
+    # value, so it also changes only together with `system_prompt_version`.
+    trace, _, _ = _run(tmp_path)
+    assert trace["agent"]["system_prompt_sha256"] == (
+        "sha256:db026b8f2e2541da23c4114c1d3cb0af93e7d414c0fd5743a7b810b14bdf94ae"
+    )
 
 
 def test_turns_hold_usage_and_the_call_ids_of_that_turn(tmp_path):
