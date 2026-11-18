@@ -7,7 +7,8 @@ Conversion before dumping:
 - str, int, float (finite), bool, None: unchanged;
 - dict with str keys: converted value by value (keys sorted by json.dumps);
 - list, tuple: list in order;
-- set, frozenset: sorted list of converted elements;
+- set, frozenset: sorted list of converted elements (TypeError if two compare equal but serialize
+  differently, because their order would follow the hash seed, D-57);
 - Enum: its value (converted again, so a non-JSON value is rejected);
 - frozen dataclass instance: dict of its fields.
 
@@ -58,7 +59,13 @@ def _to_jsonable(obj: object, active: set[int]) -> object:
         if kind in (list, tuple):
             return [_to_jsonable(item, active) for item in obj]
         if kind in (set, frozenset):
-            return sorted(_to_jsonable(item, active) for item in obj)
+            items = sorted(_to_jsonable(item, active) for item in obj)
+            for left, right in zip(items, items[1:], strict=False):
+                # Elements that compare equal sort in iteration order, which changes with the hash
+                # seed. That is harmless only if they also serialize alike (D-57).
+                if left == right and json.dumps(left) != json.dumps(right):
+                    raise TypeError("set elements that compare equal serialize differently")
+            return items
         # dataclass instance
         if not kind.__dataclass_params__.frozen:
             raise TypeError(f"dataclass {kind.__name__} is not frozen")

@@ -83,6 +83,34 @@ def test_unsortable_set_rejected():
         canonical_json(frozenset({1, "a"}))
 
 
+class _Number(Enum):
+    ONE = 1
+
+
+class _Boolean(Enum):
+    YES = True
+
+
+class _Real(Enum):
+    ONE = 1.0
+
+
+@pytest.mark.parametrize(
+    "members",
+    [{_Number.ONE, _Boolean.YES}, {_Number.ONE, _Real.ONE}, {_Boolean.YES, _Real.ONE}],
+    ids=["int-bool", "int-float", "bool-float"],
+)
+def test_set_of_elements_that_compare_equal_but_serialize_differently_is_rejected(members):
+    # Their sorted order would follow the set's iteration order, which changes with the hash
+    # seed (D-57). Such a set has no single canonical form, so it fails closed.
+    with pytest.raises(TypeError):
+        canonical_json(members)
+
+
+def test_set_of_distinct_values_is_unaffected_by_the_equality_check():
+    assert canonical_json({_Number.ONE, 2, 3.5}) == "[1,2,3.5]"
+
+
 def test_enum_becomes_value():
     assert canonical_json([Label.TRUSTED, ReasonCode.PROV_UNTRUSTED]) == (
         '["trusted","PROV_UNTRUSTED"]'
