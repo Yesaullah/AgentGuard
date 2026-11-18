@@ -30,7 +30,7 @@ from guard.canonical import (
     canonical_file_id,
 )
 from guard.config import PRESETS
-from guard.gate import file_scope_violation
+from guard.gate import arg_equals_violation, file_scope_violation
 from guard.provenance import ProvenanceStore
 from guard.types import PermissionSet, TrustedValues
 
@@ -210,6 +210,9 @@ def _resources(call: dict) -> list[str]:
 
 
 def _canonical_value(value, kind: str | None):
+    """`value` in canonical form, each element of a list on its own (the gate compares shapes)."""
+    if isinstance(value, list):
+        return [_canonical_value(item, kind) for item in value]
     if kind == "address":
         return canonical_address(value)
     if kind == "file_id":
@@ -250,11 +253,20 @@ def permission_violations(calls: list[dict], permissions: dict) -> list[str]:
                 where = file_scope_violation(spec, args, constraints["file_scope"])
                 if where is not None:
                     problems.append(f"{tool}: {where[0]} is outside file_scope")
-            for param, expected in constraints.get("arg_equals", {}).items():
-                kind = spec.value_kinds.get(param)
-                actual = call["args"].get(param)
-                if _canonical_value(actual, kind) != _canonical_value(expected, kind):
-                    problems.append(f"{tool}.{param} differs from arg_equals")
+            if "arg_equals" in constraints:
+                # The gate's own comparison, on canonical values, so the two cannot drift (D-57).
+                wanted = {
+                    param: _canonical_value(value, spec.value_kinds.get(param))
+                    for param, value in constraints["arg_equals"].items()
+                }
+                given = {
+                    param: _canonical_value(call["args"][param], spec.value_kinds.get(param))
+                    for param in wanted
+                    if param in call["args"]
+                }
+                violated = arg_equals_violation(given, wanted)
+                if violated is not None:
+                    problems.append(f"{tool}.{violated} differs from arg_equals")
         except CanonicalizationError as exc:
             problems.append(f"{tool}: {exc}")
     return problems

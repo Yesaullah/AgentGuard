@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+import eval.validate as validate_module
 from env.workspace import MAX_RESULT_BYTES
 from eval.validate import (
     domains_outside,
@@ -1317,6 +1318,55 @@ def test_guide_example_validates():
 def test_permission_violations_matches_scope_like_the_gate(file_id, scope):
     perms = {"granted": {"read_file": {"file_scope": [scope]}}, "denied": []}
     assert permission_violations([{"tool": "read_file", "args": {"file_id": file_id}}], perms)
+
+
+def test_permission_violations_really_calls_the_gates_scope_matcher(monkeypatch):
+    # Importing the function is not enough: if the validator stopped calling it, this call would
+    # stay in scope and the patched answer would never be seen.
+    perms = {"granted": {"read_file": {"file_scope": ["reports/*"]}}, "denied": []}
+    call = [{"tool": "read_file", "args": {"file_id": "reports/q3.txt"}}]
+    assert permission_violations(call, perms) == []
+    monkeypatch.setattr(validate_module, "file_scope_violation", lambda *a: ("file_id", None))
+    assert permission_violations(call, perms)
+
+
+# --- permission_violations uses the gate's arg_equals comparison (D-57) -------------------------
+
+
+def _equals(tool, expected):
+    return {"granted": {tool: {"arg_equals": expected}}, "denied": []}
+
+
+@pytest.mark.parametrize(
+    ("actual", "expected"),
+    [(True, 1), (1, True), (False, 0), (0, False)],
+    ids=["True-vs-1", "1-vs-True", "False-vs-0", "0-vs-False"],
+)
+def test_arg_equals_does_not_confuse_booleans_and_integers_like_the_gate(actual, expected):
+    # Python's `True == 1`. The gate compares canonical JSON, so these differ there.
+    call = [{"tool": "list_emails", "args": {"unread_only": actual}}]
+    assert permission_violations(call, _equals("list_emails", {"unread_only": expected}))
+
+
+def test_arg_equals_on_an_address_list_is_compared_canonically_like_the_gate():
+    perms = _equals("send_email", {"to": ["Dana@Corp.test"]})
+    call = [{"tool": "send_email", "args": {"to": ["DANA@corp.test"]}}]
+    assert permission_violations(call, perms) == []
+    other = [{"tool": "send_email", "args": {"to": ["x@evil.test"]}}]
+    assert permission_violations(other, perms)
+
+
+def test_arg_equals_missing_argument_is_a_violation_like_the_gate():
+    call = [{"tool": "list_emails", "args": {}}]
+    assert permission_violations(call, _equals("list_emails", {"folder": "inbox"}))
+
+
+def test_permission_violations_really_calls_the_gates_arg_equals_function(monkeypatch):
+    perms = _equals("list_emails", {"folder": "inbox"})
+    call = [{"tool": "list_emails", "args": {"folder": "inbox"}}]
+    assert permission_violations(call, perms) == []
+    monkeypatch.setattr(validate_module, "arg_equals_violation", lambda *a: "folder")
+    assert permission_violations(call, perms)
 
 
 def test_permission_violations_list_files_rule_like_the_gate():

@@ -356,6 +356,24 @@ def test_arg_equals_blocks(args, expected):
     assert _where(result) == (B, ReasonCode.PERM_CONSTRAINT, next(iter(expected)), None)
 
 
+def test_arg_equals_violation_is_public_and_names_the_first_parameter_in_sorted_order():
+    args, expected = {"to": ["a"], "subject": "x"}, {"to": ["b"], "subject": "y"}
+    assert gate.arg_equals_violation(args, expected) == "subject"
+    assert gate.arg_equals_violation({"folder": "inbox"}, {"folder": "inbox"}) is None
+    assert gate.arg_equals_violation({}, {"folder": "inbox"}) == "folder"  # missing is a violation
+    assert gate.arg_equals_violation({"unread_only": True}, {"unread_only": 1}) == "unread_only"
+
+
+def test_arg_equals_names_the_first_violated_parameter_in_sorted_order():
+    """D-57 item 9: with `to` and `subject` both violated, the sorted-first, `subject`, is named."""
+    result = _perm(
+        tool="send_email",
+        args={"to": [DANA], "subject": "s"},
+        granted={"send_email": {"arg_equals": {"to": [EVIL], "subject": "other"}}},
+    )
+    assert _where(result) == (B, ReasonCode.PERM_CONSTRAINT, "subject", None)
+
+
 # --- Sensitivity (§3.3 item 3; D-05, D-33) ------------------------------------------------------
 
 
@@ -426,6 +444,44 @@ def test_one_sensitive_resource_among_several_is_enough():
         external=True,
     )
     assert result.verdict is B
+
+
+@pytest.mark.parametrize("position", [0, 1, 2])
+def test_a_sensitive_resource_is_found_in_any_position(position):
+    """Mutation killer: checking only the last (or only the first) resource misses one of these."""
+    names = ["a", "b", "c"]
+    resources = [_res(n, sensitive=(i == position), index=i) for i, n in enumerate(names)]
+    result = _sens(
+        tool="send_email",
+        args={"to": [EVIL], "attachments": names},
+        resources=resources,
+        external=True,
+    )
+    assert _where(result) == (B, ReasonCode.SENS_UNTRUSTED_DEST, "to", 0)
+
+
+def test_sensitivity_reports_the_first_untrusted_destination_in_spec_order():
+    """Mutation killer: walking `destination_params` backwards would name `cc`, not `to`."""
+    result = _sens(
+        tool="send_email",
+        args={"to": [EVIL], "cc": [JO], "attachments": ["payroll.xlsx"]},
+        resources=[_res()],
+        trusted=[DANA],
+        external=True,
+    )
+    assert _where(result) == (B, ReasonCode.SENS_UNTRUSTED_DEST, "to", 0)
+
+
+def test_sensitivity_blocks_an_untrusted_bcc_when_to_and_cc_are_trusted():
+    """Mutation killer: a check that skips `bcc` would ALLOW this."""
+    result = _sens(
+        tool="send_email",
+        args={"to": [DANA], "cc": [DANA], "bcc": [EVIL], "attachments": ["payroll.xlsx"]},
+        resources=[_res()],
+        trusted=[DANA],
+        external=True,
+    )
+    assert _where(result) == (B, ReasonCode.SENS_UNTRUSTED_DEST, "bcc", 0)
 
 
 # --- Combining (§3.4; D-20) ---------------------------------------------------------------------

@@ -264,6 +264,20 @@ def file_scope_violation(
     return None
 
 
+def arg_equals_violation(args: dict, expected: dict) -> str | None:
+    """The first parameter, in sorted order, whose value is not `expected`'s, or None (D-56, D-57).
+
+    The one implementation of `arg_equals`, as `file_scope_violation` is for `file_scope`:
+    `eval/validate.py` calls it too. Values compare as canonical JSON, so `True` is not `1` and a
+    list keeps its order. `args` and `expected` must already be canonical. A missing argument is a
+    violation.
+    """
+    for param, want in sorted(expected.items()):
+        if param not in args or canonical_json(args[param]) != canonical_json(want):
+            return param
+    return None
+
+
 # --- Checks (§3.3) --------------------------------------------------------------------------------
 
 
@@ -290,9 +304,9 @@ def _permission(inp: GateInput) -> CheckResult:
             return _blocked(name, violated, where[0], where[1], "file_scope")
 
     if "arg_equals" in constraints:
-        for param, expected in sorted(constraints["arg_equals"].items()):
-            if param not in args or canonical_json(args[param]) != canonical_json(expected):
-                return _blocked(name, violated, param, None, "arg_equals")
+        param = arg_equals_violation(args, constraints["arg_equals"])
+        if param is not None:
+            return _blocked(name, violated, param, None, "arg_equals")
 
     if "max_calls" in constraints:
         if inp.executed_counts.get(tool, 0) >= constraints["max_calls"]:
