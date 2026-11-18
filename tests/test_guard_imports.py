@@ -39,7 +39,7 @@ BANNED_STDLIB = frozenset(
     }
 )
 
-# Dynamic import entry points would bypass a static scan.
+# Dynamic import entry points would bypass a static scan (D-57: by name, so aliases are caught).
 BANNED_CALLS = frozenset({"__import__", "import_module"})
 
 
@@ -52,14 +52,17 @@ def import_violations(source: str, filename: str = "<string>") -> list[str]:
         if isinstance(node, ast.Import):
             names = [alias.name for alias in node.names]
         elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:  # `from importlib import import_module as load`
+                if alias.name in BANNED_CALLS:
+                    problems.append(f"{filename}:{node.lineno}: dynamic import name {alias.name!r}")
             if node.level > 0:  # relative import inside guard/
                 continue
             names = [node.module or ""]
-        elif isinstance(node, ast.Call):
-            func = node.func
-            called = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
-            if called in BANNED_CALLS:
-                problems.append(f"{filename}:{node.lineno}: dynamic import via {called}()")
+        elif isinstance(node, ast.Name | ast.Attribute):
+            # Any reference, not only a call: `load = importlib.import_module` evades a call scan.
+            used = node.id if isinstance(node, ast.Name) else node.attr
+            if used in BANNED_CALLS:
+                problems.append(f"{filename}:{node.lineno}: dynamic import via {used}")
             continue
         for name in names:
             top = name.split(".")[0]
@@ -103,6 +106,12 @@ def test_guard_imports_only_stdlib_and_guard():
         "import subprocess",
         "x = __import__('json')",
         "import importlib\nimportlib.import_module('json')",
+        # Aliases and references, not only direct calls (D-57).
+        "from importlib import import_module as load\nload('jsonschema')",
+        "from importlib import import_module",
+        "import importlib\nload = importlib.import_module\nload('jsonschema')",
+        "from builtins import __import__ as fetch",
+        "load = __import__",
     ],
 )
 def test_scanner_flags_disallowed(source):
