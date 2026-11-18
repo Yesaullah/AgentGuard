@@ -1286,6 +1286,10 @@ a section of the proposal and does not change its objectives, scope, methodology
   - **Dates:** `prices.checked_on` is the UTC date, as in the pre-run check. `run_l.py prices` records today's UTC
     date by default and refuses any other.
 
+- **Amended 2026-11-19 (D-57):** item 8 logs `request_id` and the exception class in the trace as `agent.error`
+  (ARCHITECTURE v0.16, §9.2), never the exception message. Item 10's system-prompt hash is
+  `"sha256:" + SHA-256(UTF-8 text of the prompt)`, not the digest of its JSON string form.
+
 ## D-55: Spend ledger, US$20 freeze lines, pre-run check
 - **Status:** ACCEPTED, 2026-11-08 (project lead, unit 8 plan review). No ARCHITECTURE change: `eval/ledger.py` is
   already in §10.1.
@@ -1355,6 +1359,20 @@ a section of the proposal and does not change its objectives, scope, methodology
       at the full input rate overestimates. The entry is flagged, and the reconcile corrects it.
     - The per-call bound (item 4) uses the cache-write rate of the bound's tier: US$0.125 up to 100K, US$0.625 above,
       with output at that tier's output rate. These rates replace "at the cache-write price" in item 4.
+
+- **Amended 2026-11-19 (D-57):**
+  - **Reconcile floor:** a `reconcile` sets cumulative to the larger of (a) the previous reconciled figure plus the
+    `call` costs recorded since it, and (b) the console total. The earlier rule, the sum of all `call` costs, let a
+    console that had not caught up lower the figure and re-open the US$20 freeze. Reserves are still settled by a
+    reconcile. Before the first reconcile the previous figure is 0.
+  - **Second writer:** a `Ledger` remembers the size of the file it last wrote. `authorize()` and every append raise
+    if the file is a different size, so a second process writing the same ledger is caught at the next call.
+  - **What the chain proves:** the hash chain detects accidental corruption, reordering and a cut inside the file. It
+    does not detect the removal of whole trailing entries. A rolled-back file is caught by the clean-tree check
+    (`results/` is committed) and by git history. This replaces "a tampered, reordered or truncated ledger is detected"
+    in item 3.
+  - **Real runs use the committed ledger:** `run_l.py run` with a real client accepts only the default ledger path
+    `results/ledger.jsonl`, so the clean-tree check covers it.
 
 ## D-56: Gate inputs for `max_calls`; `file_scope` matching; malformed gate input
 - **Status:** ACCEPTED, 2026-11-08 (project lead, unit 10 plan review). Contract change: ARCHITECTURE v0.14 (§3.1,
@@ -1431,3 +1449,50 @@ a section of the proposal and does not change its objectives, scope, methodology
   - **One matcher.** `eval/validate.py` `permission_violations` uses the gate's `file_scope_violation` instead of
     `fnmatchcase`, so the validator and the gate cannot drift and mis-score attacks. `validate_standalone.py` is aligned
     in Week 3 under the D-39 agreement test.
+
+## D-57: Fixes from the AI cross-review of units 4 to 10
+- **Status:** ACCEPTED, 2026-11-19 (project lead approved the fix plan). Contract change: ARCHITECTURE v0.16 (§2.5, §3.1,
+  §3.3, §4.3, §4.4, §7, §8.3, §9.2). Amends D-51, D-54 and D-55 (amendment lines in those entries).
+- **Interprets:** §7.3 (fail closed) and gaps found by three independent model reviews of units 4 to 5, 8 to 9 and 10,
+  checked by hand and by probes before any change. The reviews are AI cross-reviews. They do not replace the human
+  review of `guard/` that CLAUDE.md asks for.
+- **Problem:**
+  1. A handler that raised was recorded `executed=false` although D-56 counts it as invoked, "because a failing call may
+     still have had side effects".
+  2. A call rejected at validation whose arguments held `NaN`, `Infinity` or a literal such as `1e999` (valid JSON that
+     the SDK parses to `inf`) made the audit write raise `TypeError`, which aborted the whole run with `audit_error`.
+     A fuzz of 12,000 calls hit this 631 times and nothing else. Other exceptions before the gate were not recorded at
+     all.
+  3. `email:<id>/<name>` is ambiguous (`a/b` + `c` and `a` + `b/c` give one string), and two attachments of one email
+     could share a name, so `save_attachment` always took the first.
+  4. `GateInput.resources` was checked only for the object type. A `ResourceRef` with `sensitive=None`, or no
+     `ResourceRef` for an attachment, switched the sensitivity check off.
+  5. ARCHITECTURE §7 and D-56 said every decision "can be replayed from the log alone", but the log holds only
+     `permission_set_hash` and `config_id`.
+  6. I-3 ("no direct-call path") was stated more strongly than underscore names and import scans can deliver.
+- **Decision:**
+  1. **`executed`** is `true` whenever the handler was invoked, raised or returned a wrong type included, and `false`
+     only for a BLOCK, a DENY or a digest mismatch (§4.3 step 7, §7).
+  2. **Executor errors before the gate.** Any other exception in validation, canonicalization or the digest gives
+     BLOCK `ERR_INTERNAL` (`invalid_origin = null`), recorded, and the run continues. In the record of a call rejected at
+     step 1 or 2, non-finite floats in `args_raw` are written as the strings `"NaN"`, `"Infinity"` and `"-Infinity"`.
+     No catalogue tool has a numeric parameter, so such a value is always invalid.
+  3. **Workspace ids.** `Workspace.from_seed` raises `SeedError` for a `/` in an email id and for two attachments with
+     one name in one email. The validator reports it through the existing materialization check. HELDOUT_AUTHORING
+     gains one sentence, and `validate_standalone.py` follows in Week 3 under the D-39 agreement test. Escaping `/`
+     in the source string was considered and not chosen: it would couple to the unwritten provenance module.
+  4. **Gate.** Every `ResourceRef` field must have its declared type, or the input is malformed (D-56 item 6). In the
+     sensitivity check, a resource-parameter value with no `ResourceRef` at its `(param, index)` counts as sensitive.
+     Only the pair `(param, index)` is matched, not the file id. It applies to external calls with the check enabled.
+  5. **Replay.** The claim is stated exactly (§7): the log plus the run's permission set and trusted destinations.
+     Recording both in the trace comes with planner v1, the first code that builds real permission sets.
+  6. **I-3 scope.** It covers every call a model issues. Repository Python is trusted, and in-process isolation is not
+     claimed (§4.4). Scanner tests also catch relative imports of `env.tools` and aliased dynamic imports in `guard/`.
+  7. **Mode L trace.** `agent.error` is `null` or `{"class", "request_id"}` (§9.2). Mode W traces carry `null`.
+  8. **Ledger and `run_l.py`.** See the D-54 and D-55 amendment lines of this date. A batch that ends on a bug or an
+     interrupt closes as `crashed` or `interrupted`, not `completed`.
+  9. **`arg_equals` report order** is sorted parameter order, which D-56 left open.
+- **Not decided here:** planner v1's `PermissionSet` check must also reject a non-canonical `arg_equals` value for an
+  address or file-id parameter (the gate compares it as written, so such a set BLOCKs a legitimate call). It joins the
+  open follow-up on `recipients_allow` and `file_scope`.
+- **Effect on results:** none yet. Mode W outcomes do not change. Mode W traces gain `agent.error: null`.

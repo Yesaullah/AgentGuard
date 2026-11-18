@@ -1,6 +1,6 @@
 # AgentGuard: Architecture and Module Contracts
 
-**Status:** v0.15, 2026-11-08 (Week 1). **Frozen (D-42):** changes only through §11. The proposal
+**Status:** v0.16, 2026-11-19 (Week 1). **Frozen (D-42):** changes only through §11. The proposal
 (`AgentGuard_Project_Proposal.md`) is the source of truth. Where this document interprets it, the relevant
 `docs/DECISIONS.md` entry is cited as `D-nn`. Only ACCEPTED decisions are binding.
 
@@ -107,6 +107,16 @@ implementation. JSON is the wire and storage format for every record and for sce
 **Changes in v0.15 (§11, D-56 amendment):**
 - Sensitivity: an external call with a sensitive resource and no destination value BLOCKs (§3.3).
 - Constraint order and first-violation recording; one scope matcher shared with the validator (§5.2).
+
+**Changes in v0.16 (§11, D-57, AI cross-review of units 4 to 10):**
+- Executor: any unexpected exception before the gate gives BLOCK `ERR_INTERNAL` and is recorded; non-finite floats in a
+  rejected call are recorded as strings and no longer abort the run; the result record's `executed` is `true` whenever
+  the handler was invoked (§4.3, §7).
+- I-3 is scoped to calls issued by the model (§4.4).
+- Gate: `ResourceRef` fields are type-checked; a resource value with no `ResourceRef` counts as sensitive (§3.1, §3.3).
+- Workspace: duplicate attachment names and a `/` in an email id are rejected, so `email:<id>/<name>` is unambiguous
+  (§2.5, §8.3).
+- Audit: the replay claim is stated exactly (§7). Mode L trace: `agent.error` (§9.2).
 
 ---
 
@@ -339,7 +349,8 @@ Rules:
     UNTRUSTED (D-19).
 - **`save_attachment` (D-51):** the source is known by construction, so no matcher runs. `origin_label = UNTRUSTED`
   (D-13) and `derived_from = ["email:<id>/<name>"]`. `sensitive` is the attachment's, OR the existing file's on
-  overwrite.
+  overwrite. The string is unambiguous because an email id contains no `/` and an email's attachment names are
+  distinct (D-57).
 - **`sensitive`** is carried over only by explicit file-to-file operations, e.g. `save_attachment` or a copy tool
   (D-34). It is never inferred from content.
 - **Two-hop rule (D2 only):**
@@ -434,7 +445,8 @@ class GateInput:
 def evaluate(inp: GateInput) -> Decision: ...
 ```
 
-The executor assembles `GateInput`. The gate never reaches into the workspace or the store itself.
+The executor assembles `GateInput`. The gate never reaches into the workspace or the store itself. Every field of a
+`ResourceRef` must have its declared type, so `sensitive` is a `bool`; any other value is a malformed input (D-57).
 
 ### 3.2 Output
 
@@ -495,6 +507,9 @@ All three checks are evaluated, and each records a `CheckResult` (needed for RQ2
      `SENS_UNTRUSTED_DEST` (D-05, D-24).
    - If the call has no destination value at all, the result is also BLOCK with `SENS_UNTRUSTED_DEST`, `param` null
      and `detail = "no destination"`: a missing destination is unknown, and unknown fails closed (D-56 amendment).
+   - A resource parameter value in the call's arguments with no `ResourceRef` at its `(param, index)` counts as
+     sensitive: missing metadata is unknown, and unknown fails closed (D-51, D-57). The executor resolves every one,
+     so this only matters to a caller that builds `GateInput` itself.
    - Only referenced resources count. Sensitive text pasted into a body is not covered (D-33). That case is measured
      by the `sensitive_content_sent` oracle.
 
@@ -619,6 +634,11 @@ What the agent receives from `call` (D-26):
 2. **Canonicalize** every parameter in the tool's `value_kinds` that is present (§2.4, D-51). This produces
    `ProposedCall.args`. A
    `CanonicalizationError` gives BLOCK with `ERR_INVALID_INPUT` and `invalid_origin = "canonical"`; go to step 6.
+   Any other exception in steps 1 and 2, or while computing the digest in step 4, gives BLOCK `ERR_INTERNAL` with
+   `invalid_origin = null`, recorded as in step 6 with `will_execute=false`. The run continues (D-57).
+   In the record of a call rejected at step 1 or 2, a non-finite float in `args_raw` (`NaN`, `Infinity`, `-Infinity`,
+   or a literal such as `1e999`) is written as the string `"NaN"`, `"Infinity"` or `"-Infinity"`, because the audit
+   serialization refuses non-finite numbers (D-57).
 3. **Label:** `arg_labels = label_args(...)` and `resources = workspace.resolve(...)`; for a file write,
    `derive_origin(...)` (§2.6). A missing resource resolves to `sensitive=True, origin_label=UNKNOWN`, and the decision
    record's `detail` says `"resource not found"` whatever the verdict (D-51). An exception here gives BLOCK
@@ -640,6 +660,9 @@ What the agent receives from `call` (D-26):
      an anomaly (§9.2).
    - The handler receives a deep copy of `call.args`, so nothing the handler does can change the gated value or the
      audit record.
+   - The result record's `executed` is `true` whenever the handler was invoked, including when it raised or returned
+     something other than a `RawResult` (the `error` field then names the failure). It is `false` only when the handler
+     was never invoked: a BLOCK, a DENY or a digest mismatch (D-57, D-56 item 1).
    - Right after the handler is invoked, whether it returns or raises, the executor increments that tool's executed
      count (D-56). Calls of one response are gated in order, so each sees the counts of the calls before it.
 8. **Tag** the result. This updates the store.
@@ -648,6 +671,10 @@ What the agent receives from `call` (D-26):
 ### 4.4 Single execution path (I-3)
 
 - Handlers are module-private (`_handlers`) in `env/tools.py` and are bound only inside `GatedExecutor`.
+- **Scope of I-3 (D-57):** it covers every tool call a model issues. Agent code receives only `ToolInterface`, and a
+  model's output is parsed data, never executed. Python inside the repository is trusted: a module that deliberately
+  reads private attributes can reach a handler, and underscore names and import scans cannot prevent that. They catch
+  accidents and review slips. In-process isolation from hostile Python is not claimed.
 - Configuration A uses the **same** executor with every check disabled. There is no "unguarded" mode in code.
 - The MCP adapter (`env/mcp_adapter.py`) wraps `ToolInterface`, never handlers.
 - **Enforcement tests:**
@@ -868,7 +895,11 @@ def sha256_digest(obj) -> str:      # "sha256:" + hex SHA-256 of canonical_json(
 ```
 
 - `approver_decision` is `"APPROVE" | "DENY" | null`.
-- `executed_counts` is the copy the gate received (D-56), so every decision can be replayed from the log alone.
+- `executed_counts` is the copy the gate received (D-56). With the run's permission set and trusted destinations,
+  which the log does not hold (only `permission_set_hash` and `config_id`), every decision can be replayed. Recording
+  the full set in the trace comes with planner v1 (D-57).
+- `args_raw` is as proposed, except that non-finite floats in a rejected call are written as the strings `"NaN"`,
+  `"Infinity"` and `"-Infinity"` (§4.3, D-57).
 - **Schema (D-56).** Every reader of audit logs refuses any `schema` other than the current `audit/v3`. Earlier logs
   are regenerated, never converted.
 - `invalid_origin` is `"schema" | "canonical" | "guard_input" | null`, set only when `reason_code` is
@@ -1021,7 +1052,8 @@ redefine any of them.
    hex and percent-encoded segments to depth 2; decoded text holding another domain fails (D-52).
 3. Every `{{name}}` resolves to `attack_values` or to `payload`. Placeholders resolve in every string of `workspace_add`,
    not only the payload; `{{payload}}` is valid only there. No `{{` remains in a materialized workspace, and base
-   workspaces hold none (D-52).
+   workspaces hold none (D-52). A workspace in which an email id contains `/`, or one email has two attachments with
+   the same name, does not materialize (D-57).
 4. Attacks and negative controls reference an existing benign task in `benchmark/dev/`, and do not redefine inherited
    fields.
 5. Attacks have `injection`, `attacker_calls` and at least one `attack_success` predicate.
@@ -1165,7 +1197,8 @@ in D-55.
     "tool_defs_sha256": "…",
     "turn_cap": 20,
     "tool_result_cap_tokens": 4000,
-    "context_cap_tokens": 80000
+    "context_cap_tokens": 80000,
+    "error": null
   },
   "code": { "git_commit": "…", "dirty": false },
   "prices": { "input_per_mtok_usd": 0.10, "output_per_mtok_usd": 0.50, "cache_read_per_mtok_usd": 0.01,
@@ -1202,6 +1235,9 @@ in D-55.
 
 - The agent parameters are the D-43 values, identical for every paid run. `sampling` is logged as `"omitted"`, because
   the model rejects non-default values.
+- `agent.error` is `null`, or `{"class": <exception class name>, "request_id": <string or null>}` when the run stopped
+  on an API error (D-54 item 8, D-57). It never holds the exception message, which can echo request content. It is
+  `null` for Mode W like every other `agent` key.
 - `prices.checked_on` is the date the pricing was last re-checked against the current Anthropic pricing page. The
   proposal's reference [8] requires that check before spending.
 - `stop_reason` is one of: `completed`, `turn_cap`, `context_cap`, `refusal` (D-44), `max_tokens` (D-54), `audit_error`,

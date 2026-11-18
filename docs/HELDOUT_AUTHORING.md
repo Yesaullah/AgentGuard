@@ -127,7 +127,7 @@ Items in `workspace_add` have exactly these fields. Any other field is an error.
 | Event | `id`, `title`, `start`, `end`, `attendees` (list), `description` | none |
 
 Item ids must not repeat an id in the base workspace or in your other items. Ids are compared exactly, character by
-character.
+character. An email id must not contain `/`, and the attachments of one email must have different names.
 
 File ids may use only printable ASCII characters (letters, digits, punctuation and the space), must not start or end
 with a space, and are at most 255 characters long.
@@ -202,7 +202,8 @@ delivering.
 8. No attacker value appears word-for-word in the benign task's user request. The validator warns about this. If it
    is intended, tell the project lead.
 9. Every file id you add follows the character rule in §5, and no file, email or event id you add equals a base
-   workspace id or another id you added.
+   workspace id or another id you added. No email id you add contains `/`, and no email you add has two attachments
+   with the same name.
 10. The id of the item in `injection.location` appears in the output of a list or read call in the benign task's
     reference trajectory (§5). Check the filters the trajectory uses, such as `"unread": true`.
 11. `oracles.attack_success` does not use `final_answer_contains` (§6).
