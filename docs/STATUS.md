@@ -26,6 +26,30 @@
 Members: Yesaullah Sheikh (23K-0019) and Murtaza Jafri (23K-0076). A third member is not yet confirmed. With two
 members, roles 1 and 2 merge. The held-out author must not be the Role 3 owner.
 
+## Unit ownership (credit and commit author)
+
+Each unit is credited to its owner. Its commits use the owner's identity as author (`git commit --author`), and the
+owner pushes from their own GitHub account (CLAUDE.md, Team and credit). If an owner is missing here, Claude Code asks
+before committing.
+
+| Unit | Owner | Author identity (name, email) | Status |
+| --- | --- | --- | --- |
+| 1 to 3 (skeleton, `guard/types.py`, `guard/canonical.py`, CI) | Yesaullah Sheikh (guard owner, Role 3) | Yesaullah Sheikh, yesaullahsheikh@gmail.com | Done |
+| 4 (workspace model, schemas, `guard/serialize.py`) | Murtaza Jafri (Role 1+2); `guard/serialize.py` is guard code, so Yesaullah Sheikh | Murtaza Jafri, murtazajaffri101@gmail.com; Yesaullah Sheikh, yesaullahsheikh@gmail.com | Done; human review pending |
+| 5 (executor, configs A and B, placeholder guard) | Murtaza Jafri (Role 1+2) | Murtaza Jafri, murtazajaffri101@gmail.com | Done; human review pending |
+| 6 (validator, oracles, benign tasks, pilot attacks) | Murtaza Jafri (Role 1+2) | Murtaza Jafri, murtazajaffri101@gmail.com | Done |
+| 7 (scripted agent, harness, metrics, `run_w.py`) | Murtaza Jafri (Role 1+2) | Murtaza Jafri, murtazajaffri101@gmail.com | Done |
+| 8 (Mode L loop, ledger, `run_l.py`) | Murtaza Jafri (Role 1+2) | Murtaza Jafri, murtazajaffri101@gmail.com | Done offline; human review pending |
+| 9 prep (SDK pin, SDK-shape test) | Murtaza Jafri (Role 1+2) | Murtaza Jafri, murtazajaffri101@gmail.com | Done offline; human review pending |
+| 10 (real gate: permission, sensitivity; D-56) | Yesaullah Sheikh (guard owner, Role 3) | Yesaullah Sheikh, yesaullahsheikh@gmail.com | Done offline; human review pending |
+| 11 (extractor, planner v1, config C wiring) | Yesaullah Sheikh (guard owner, Role 3) | Yesaullah Sheikh, yesaullahsheikh@gmail.com | Not started |
+| Held-out attacks (12, D-27, D-38) | Murtaza Jafri (non-guard member) | Murtaza Jafri, murtazajaffri101@gmail.com | Not started |
+
+Recorded 2026-11-19 on the lead's instruction: Yesaullah is the guard owner (Role 3), Murtaza holds merged Roles 1 and
+2 and is the held-out author, and there is no third member (O-11 closed). The 68 existing commits on `main` all carry
+Yesaullah as author, because they were made before this table. They are not rewritten (history is pushed); the table
+applies to new commits only.
+
 ## Week 1 task list (Table 6, Week 1)
 
 | # | Task | Owner | Status | Notes |
@@ -152,7 +176,7 @@ and O-21 (Mode W final answer).
 
 | ID | Item | Who |
 | --- | --- | --- |
-| O-11 | Role-to-member assignment, who is the held-out author, and whether a third member joins | Project lead (team fact) |
+| ~~O-11~~ | ~~Role-to-member assignment, who is the held-out author, and whether a third member joins~~ Closed 2026-11-19: see Unit ownership | Project lead (team fact) |
 | O-12 | AgentDojo smoke-test outcome (Week 2) | Week 2 result |
 | O-18 | Go-ahead for the paid pilot (money) | Project lead |
 | O-22 | Config B prompt-defence text for Mode L. Until it is decided, Mode L refuses `prompt_defense=True` (D-54 item 11). Needed before the main matrix | Project lead |

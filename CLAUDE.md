@@ -59,6 +59,16 @@ Modes: W = scripted worst-case agent (free, deterministic), L = live `claude-hai
 - Attacks you write or probe with are development material only.
 - A patched guard is reported as a new result and never replaces the first result.
 
+## Team and credit
+- Two students, Yesaullah Sheikh and Murtaza Jafri, work together. All code is generated on this machine with
+  Claude Code.
+- Each unit is credited to its owner (ownership table in `docs/STATUS.md`). A unit's commits use the owner's
+  identity as author (`git commit --author`). The owner pushes from their own GitHub account. Claude Code never
+  pushes and never handles credentials.
+- If STATUS does not record a unit's owner, ask before committing. Never guess.
+- The guard owner (planner, extractor, gate, provenance) must not author the held-out attacks (D-38). The other
+  student writes them on their own machine, outside this repo. That folder is never reachable from this machine.
+
 ## Cost
 - Hard cap US$30 for live API use; freeze optional work at US$20 cumulative.
 - Never start a live (Mode L) run without being asked in this session. Use Mode W by default.
