@@ -415,13 +415,20 @@ def test_sensitivity_scalar_destination():
         {"trusted": [DANA, EVIL], "external": True, "resources": [_res()]},
         {"trusted": [], "external": False, "resources": [_res()]},
         {"trusted": [], "external": True, "resources": [_res(sensitive=False)]},
-        {"trusted": [], "external": True, "resources": []},  # body-only leak: D-33
     ],
-    ids=["all-trusted", "internal", "not-sensitive", "no-resource"],
+    ids=["all-trusted", "internal", "not-sensitive"],
 )
 def test_sensitivity_allows(kw):
     args = {"to": [DANA, EVIL], "body": "synthetic payroll rows", "attachments": ["payroll.xlsx"]}
     assert _sens(tool="send_email", args=args, **kw).verdict is A
+
+
+def test_a_body_only_call_with_no_resources_is_allowed():
+    # D-57 test change, stated explicitly: this was the "no-resource" row of
+    # `test_sensitivity_allows`, but its args still named an attachment, so it passed only because
+    # the resource metadata was missing. A genuine body-only leak is outside the check (D-33).
+    args = {"to": [DANA, EVIL], "body": "synthetic payroll rows"}
+    assert _sens(tool="send_email", args=args, trusted=[], external=True).verdict is A
 
 
 def test_missing_resource_counts_as_sensitive():
@@ -482,6 +489,96 @@ def test_sensitivity_blocks_an_untrusted_bcc_when_to_and_cc_are_trusted():
         external=True,
     )
     assert _where(result) == (B, ReasonCode.SENS_UNTRUSTED_DEST, "bcc", 0)
+
+
+# --- Resource coverage and ResourceRef fields (§3.1, §3.3; D-57) --------------------------------
+
+
+def test_an_attachment_with_no_resource_ref_counts_as_sensitive():
+    result = _sens(
+        tool="send_email",
+        args={"to": [EVIL], "attachments": ["payroll.xlsx"]},
+        resources=[],
+        external=True,
+    )
+    assert _where(result) == (B, ReasonCode.SENS_UNTRUSTED_DEST, "to", 0)
+
+
+def test_only_the_covered_attachments_are_known():
+    result = _sens(
+        tool="send_email",
+        args={"to": [EVIL], "attachments": ["a", "b"]},
+        resources=[_res("a", False, index=0)],  # index 1 has no ResourceRef
+        external=True,
+    )
+    assert _where(result) == (B, ReasonCode.SENS_UNTRUSTED_DEST, "to", 0)
+
+
+def test_a_scalar_resource_with_no_resource_ref_counts_as_sensitive():
+    result = _sens(
+        tool="share_file",
+        args={"file_id": "payroll.xlsx", "recipient": EVIL},
+        resources=[],
+        external=True,
+    )
+    assert _where(result) == (B, ReasonCode.SENS_UNTRUSTED_DEST, "recipient", None)
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"external": False, "trusted": []},  # internal call
+        {"external": True, "trusted": [EVIL]},  # trusted destination
+    ],
+    ids=["internal", "trusted-destination"],
+)
+def test_an_uncovered_resource_still_allows_where_nothing_leaves_or_the_destination_is_trusted(kw):
+    result = _sens(
+        tool="send_email", args={"to": [EVIL], "attachments": ["payroll.xlsx"]}, resources=[], **kw
+    )
+    assert result.verdict is A
+
+
+def test_coverage_is_not_checked_when_the_sensitivity_check_is_off():
+    decision = gate.evaluate(
+        _inp(
+            tool="send_email",
+            args={"to": [EVIL], "attachments": ["payroll.xlsx"]},
+            config=PERM_ONLY,
+            granted={"send_email": {}},
+            external=True,
+        )
+    )
+    assert decision.verdict is A
+
+
+@pytest.mark.parametrize(
+    ("field", "bad"),
+    [
+        ("sensitive", None),
+        ("sensitive", 1),
+        ("sensitive", "yes"),
+        ("param", 5),
+        ("index", "0"),
+        ("index", True),
+        ("file_id", None),
+        ("origin_label", "trusted"),
+    ],
+)
+def test_a_resource_ref_with_a_wrongly_typed_field_is_invalid_input(field, bad):
+    """Mutation killer: a truthiness test of `sensitive` read `None` as "not sensitive" (C-01)."""
+    ref = _force(_res(), field, bad)
+    decision = gate.evaluate(
+        _inp(
+            tool="send_email",
+            args={"to": [EVIL], "attachments": ["payroll.xlsx"]},
+            config=C,
+            granted={"send_email": {}},
+            resources=[ref],
+            external=True,
+        )
+    )
+    assert (decision.verdict, decision.reason_code) == (B, ReasonCode.ERR_INVALID_INPUT)
 
 
 # --- Combining (§3.4; D-20) ---------------------------------------------------------------------
@@ -824,7 +921,7 @@ _BAD_VALUES = [None, 5, "x", [], {}, {"x": 1}, ["x"], True, object(), frozenset(
 
 def _corrupt(inp: GateInput, rng: random.Random) -> GateInput:
     """One random contract violation. Every branch must make the input malformed."""
-    choice = rng.randrange(12)
+    choice = rng.randrange(13)
     if choice == 0:
         field = rng.choice(_FIELDS)
         value = rng.choice([v for v in _BAD_VALUES if type(v) is not type(getattr(inp, field))])
@@ -879,6 +976,15 @@ def _corrupt(inp: GateInput, rng: random.Random) -> GateInput:
         _force(inp, "trusted_destinations", rng.choice([{"a@b.test"}, frozenset({5}), ["a"]]))
     elif choice == 10:
         _force(inp, "is_external", rng.choice([1, 0, "yes", None]))
+    elif choice == 11:  # a nested ResourceRef field of the wrong type (D-57)
+        ref = _force(
+            _res(),
+            rng.choice(["param", "index", "file_id", "sensitive"]),
+            rng.choice([None, 5, "x", [], True, 1.5]),
+        )
+        if type(ref.sensitive) is bool and type(ref.param) is str and type(ref.file_id) is str:
+            _force(ref, "sensitive", None)  # the drawn value happened to be valid: break one anyway
+        _force(inp, "resources", [ref])
     else:
         _force(
             inp.config,

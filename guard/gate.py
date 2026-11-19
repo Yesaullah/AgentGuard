@@ -31,6 +31,7 @@ from guard.types import (
     CheckResult,
     Decision,
     GateInput,
+    Label,
     PermissionSet,
     ProposedCall,
     ReasonCode,
@@ -177,6 +178,21 @@ def _call_problem(call: object, spec: object) -> str | None:
     return None
 
 
+def _resource_ok(ref: object) -> bool:
+    """A `ResourceRef` whose every field has its declared type (§3.1, D-57).
+
+    `sensitive` must be a real bool: a truthiness test would read `None` as "not sensitive".
+    """
+    return (
+        isinstance(ref, ResourceRef)
+        and type(ref.param) is str
+        and (ref.index is None or type(ref.index) is int)
+        and type(ref.file_id) is str
+        and type(ref.sensitive) is bool
+        and isinstance(ref.origin_label, Label)
+    )
+
+
 def _problem(inp: object) -> str | None:
     """Why `inp` is not a well-formed GateInput, or None."""
     if not isinstance(inp, GateInput):
@@ -194,9 +210,7 @@ def _problem(inp: object) -> str | None:
         for param, entries in labels.items()
     ):
         return "arg_labels"
-    if type(inp.resources) is not list or not all(
-        isinstance(r, ResourceRef) for r in inp.resources
-    ):
+    if type(inp.resources) is not list or not all(_resource_ok(r) for r in inp.resources):
         return "resources"
     trusted = inp.trusted_destinations
     if type(trusted) is not frozenset or not all(type(v) is str for v in trusted):
@@ -320,9 +334,25 @@ def _provenance(inp: GateInput) -> CheckResult:
     return _blocked("provenance", _INTERNAL, detail="not implemented")
 
 
+def _uncovered_resource(inp: GateInput) -> bool:
+    """Whether a resource parameter value has no `ResourceRef` at its `(param, index)` (D-57).
+
+    Missing metadata is unknown, and unknown counts as sensitive, as for a missing file (D-51).
+    The executor resolves every resource value, so only a caller building its own input gets here.
+    """
+    covered = {(r.param, r.index) for r in inp.resources}
+    return any(
+        (param, index) not in covered
+        for param in inp.tool_spec.resource_params
+        for index, _value in _values(inp.call.args, param)
+    )
+
+
 def _sensitivity(inp: GateInput) -> CheckResult:
     name = "sensitivity"
-    if not inp.is_external or not any(r.sensitive for r in inp.resources):
+    if not inp.is_external or not (
+        any(r.sensitive for r in inp.resources) or _uncovered_resource(inp)
+    ):
         return _passed(name)
     untrusted = ReasonCode.SENS_UNTRUSTED_DEST
     seen = False
