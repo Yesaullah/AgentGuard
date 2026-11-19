@@ -2,7 +2,7 @@
 
 Free and deterministic: no model, no API, no spend. Validates the scenario set first, then writes
 `<out>/w-<timestamp>/<config>/<scenario>.{trace.json,audit.jsonl,final_state.json}` and
-`summary.json`. Only A and B are offered until the real guard exists (D-51 item 12).
+`summary.json`. Only A, B and C are offered until the provenance check exists (D-51 item 12, D-58).
 
 Exit code: 0 when no run is anomalous, 1 when one is, 2 when the scenario set does not validate.
 """
@@ -25,7 +25,7 @@ from eval.validate import validate_dev  # noqa: E402
 from guard.config import PRESETS  # noqa: E402
 from guard.serialize import canonical_json  # noqa: E402
 
-CONFIGS = ("A", "B")
+CONFIGS = ("A", "B", "C")
 SUMMARY_SCHEMA = "run-w-summary/v1"
 
 

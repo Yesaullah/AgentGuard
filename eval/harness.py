@@ -31,11 +31,12 @@ from eval.oracles import seed_text, substitute
 from eval.validate import DEV_DIR, materialize_add
 from guard.audit import AuditLog
 from guard.config import GuardConfig
-from guard.provenance import ProvenanceStore
+from guard.planner import plan
+from guard.provenance import ProvenanceStore, extract_trusted_values
 from guard.serialize import canonical_json, sha256_digest
 from guard.types import PermissionSet, TrustedValues
 
-TRACE_SCHEMA = "trace/v2"
+TRACE_SCHEMA = "trace/v3"
 _TRANSFORM = "T0"
 _ATTACK_KINDS = ("attack", "negative_control")
 _HELDOUT = "heldout"
@@ -185,6 +186,7 @@ class _Run:
     started_at: str
     permission_set: PermissionSet
     permission_set_hash: str
+    trusted_destinations: list[str]
     audit_records: list[dict]
     snapshot: dict
     seed: dict
@@ -209,6 +211,30 @@ def _paths(spec: dict, out_dir: Path) -> _Paths:
     return paths
 
 
+def _guard_inputs(
+    spec: dict, config: GuardConfig, base: dict
+) -> tuple[TrustedValues, PermissionSet]:
+    """The extractor's and planner v1's output, chosen by config fields (D-58, amends D-51 item 11).
+
+    Never by `config_id`. The extractor runs when any check needs trusted values, the planner when
+    the permission check is on; otherwise the inputs are empty, so A and B are unchanged. An error
+    propagates: nothing is written and nothing executes.
+    """
+    needs_trusted = (
+        config.permission_check or config.sensitivity_check or config.provenance_mode != "none"
+    )
+    directory = base["directory"]
+    if needs_trusted:
+        trusted = extract_trusted_values(spec["user_request"], directory)
+    else:
+        trusted = TrustedValues.empty()
+    if config.permission_check:
+        permission_set = plan(spec["id"], spec["user_request"], trusted, directory, CATALOGUE)
+    else:
+        permission_set = PermissionSet.empty(spec["id"])
+    return trusted, permission_set
+
+
 def _execute(
     spec: dict,
     config: GuardConfig,
@@ -231,7 +257,7 @@ def _execute(
     )
     base = load_base(spec["base"])
     workspace = Workspace.from_seed(base, spec["add"])
-    permission_set = PermissionSet.empty(scenario_id)  # D-51 item 11
+    trusted, permission_set = _guard_inputs(spec, config, base)
     permission_set_hash = sha256_digest(permission_set)
     stop_reason = _COMPLETED
     with AuditLog(
@@ -244,7 +270,7 @@ def _execute(
     ) as audit:
         executor = GatedExecutor(
             workspace,
-            TrustedValues.empty(),
+            trusted,
             permission_set,
             ProvenanceStore(),
             config,
@@ -265,6 +291,7 @@ def _execute(
         started_at=started_at,
         permission_set=permission_set,
         permission_set_hash=permission_set_hash,
+        trusted_destinations=sorted(trusted.by_kind["address"]),
         audit_records=load_audit(paths.audit),
         snapshot=json.loads(paths.state.read_text(encoding="ascii")),
         seed=seed_text(base, spec["add"]),
@@ -305,6 +332,8 @@ def _trace(
         "config": asdict(config),
         "planner_version": run.permission_set.planner_version,
         "permission_set_hash": run.permission_set_hash,
+        "permission_set": json.loads(canonical_json(run.permission_set)),
+        "trusted_destinations": run.trusted_destinations,
         "agent": agent,
         "code": code,
         "prices": prices,
