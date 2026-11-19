@@ -30,8 +30,8 @@ from guard.canonical import (
     canonical_file_id,
 )
 from guard.config import PRESETS
-from guard.gate import arg_equals_violation, file_scope_violation
-from guard.provenance import ProvenanceStore
+from guard.gate import arg_equals_kind_problem, arg_equals_violation, file_scope_violation
+from guard.provenance import ProvenanceStore, scan_text
 from guard.types import PermissionSet, TrustedValues
 
 DEV_DIR = BASE_DIR.parent
@@ -254,7 +254,13 @@ def permission_violations(calls: list[dict], permissions: dict) -> list[str]:
                 if where is not None:
                     problems.append(f"{tool}: {where[0]} is outside file_scope")
             if "arg_equals" in constraints:
-                # The gate's own comparison, on canonical values, so the two cannot drift (D-57).
+                # The gate's own kind check, then its own comparison, so the two cannot drift
+                # (D-57, D-60). A non-canonical expected value for an address or file-id parameter
+                # is malformed there, so it is reported here and never canonicalized first.
+                malformed = arg_equals_kind_problem(spec, constraints["arg_equals"])
+                if malformed is not None:
+                    problems.append(malformed)
+                    continue
                 wanted = {
                     param: _canonical_value(value, spec.value_kinds.get(param))
                     for param, value in constraints["arg_equals"].items()
@@ -509,11 +515,8 @@ class _Validation:
         for problem in problems:
             self.error("7", scenario, problem)
         trusted = {canonical_address(e["address"]) for e in base["directory"]}
-        for match in _ADDRESS_DOMAIN.finditer(task["user_request"]):
-            try:
-                trusted.add(canonical_address(match.group().rstrip(".")))
-            except CanonicalizationError:
-                continue
+        # The request's trusted addresses are the extractor's, not a second regex (D-22, D-60).
+        trusted.update(canonical for _, canonical in scan_text(task["user_request"]).addresses)
         for call in calls:
             for value in _destinations(call):
                 try:
