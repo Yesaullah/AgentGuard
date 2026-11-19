@@ -176,30 +176,56 @@ class ResourceRef:
 CONSTRAINT_KEYS = frozenset({"recipients_allow", "file_scope", "max_calls", "arg_equals"})  # §5.2
 
 
-def _check_constraint(tool: str, key: str, value: object) -> None:
-    """Reject a malformed or non-canonical constraint (§5.2, D-58). Never canonicalizes.
+def _finite_json(value: object) -> bool:
+    from guard.serialize import canonical_json  # standard library only; imported here for symmetry
 
-    `guard.canonical` imports this module, so it is imported here, at call time.
+    try:
+        canonical_json(value)  # allow_nan=False: NaN and infinity raise
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def constraint_problem(key: str, value: object) -> str | None:
+    """Why a constraint is malformed or not canonical, or None (§5.2, D-58, D-60).
+
+    The one validator for the `PermissionSet` constructor and the gate, so the two cannot drift.
+    Never canonicalizes. `guard.canonical` imports this module, so it is imported here, at call
+    time.
     """
     from guard.canonical import CanonicalizationError, canonical_address, canonical_file_id
 
     if key == "max_calls":
-        if type(value) is not int or value < 0:  # `type`, not isinstance: True is not a count
-            raise ValueError(f"{tool}: max_calls must be an int >= 0")
-    elif key == "arg_equals":
+        # `type`, not isinstance: True is not a count.
+        return None if type(value) is int and value >= 0 else "max_calls must be an int >= 0"
+    if key == "arg_equals":
         if type(value) is not dict or not all(type(name) is str for name in value):
-            raise ValueError(f"{tool}: arg_equals must map parameter names to values")
-    else:  # recipients_allow, file_scope: lists of canonical strings
-        if type(value) is not list:
-            raise ValueError(f"{tool}: {key} must be a list")
-        canonical = canonical_address if key == "recipients_allow" else canonical_file_id
-        for entry in value:
-            try:
-                is_canonical = type(entry) is str and canonical(entry) == entry
-            except CanonicalizationError:
-                is_canonical = False
-            if not is_canonical:
-                raise ValueError(f"{tool}: {key} entry {entry!r} is not a canonical string")
+            return "arg_equals must map parameter names to values"
+        return None if all(_finite_json(v) for v in value.values()) else "arg_equals value"
+    if key not in ("recipients_allow", "file_scope"):
+        return f"unknown constraint key {key!r}"
+    if type(value) is not list:
+        return f"{key} must be a list"
+    canonical = canonical_address if key == "recipients_allow" else canonical_file_id
+    for entry in value:
+        try:
+            is_canonical = type(entry) is str and canonical(entry) == entry
+        except CanonicalizationError:
+            is_canonical = False
+        if not is_canonical:
+            return f"{key} entry {entry!r} is not a canonical string"
+    return None
+
+
+def permission_set_metadata_problem(permission_set: object) -> str | None:
+    """The fields that reach the audit record and the hash must be strings (D-60)."""
+    for field in ("task_id", "planner_version", "request_hash"):
+        if type(getattr(permission_set, field, None)) is not str:
+            return f"{field} must be a str"
+    rule_ids = getattr(permission_set, "rule_ids", None)
+    if type(rule_ids) is not tuple or not all(type(rule) is str for rule in rule_ids):
+        return "rule_ids must be a tuple of str"
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,7 +243,14 @@ class PermissionSet:
         for field in ("denied", "rule_ids"):
             if not isinstance(getattr(self, field), tuple):
                 raise TypeError(f"{field} must be a tuple")
+        if not all(type(name) is str for name in self.denied):
+            raise TypeError("denied entries must be str")
+        problem = permission_set_metadata_problem(self)
+        if problem:
+            raise TypeError(problem)
         for tool, constraints in self.granted.items():
+            if type(tool) is not str:
+                raise TypeError(f"tool name {tool!r} must be a str")
             if not isinstance(constraints, dict):
                 raise TypeError(f"constraints of {tool!r} must be a dict")
             unknown = set(constraints) - CONSTRAINT_KEYS
@@ -226,7 +259,9 @@ class PermissionSet:
             if constraints and tool in self.denied:
                 raise ValueError(f"{tool}: both denied and granted with constraints")
             for key, value in constraints.items():
-                _check_constraint(tool, key, value)
+                problem = constraint_problem(key, value)
+                if problem:
+                    raise ValueError(f"{tool}: {problem}")
         object.__setattr__(self, "granted", copy.deepcopy(self.granted))
 
     @classmethod

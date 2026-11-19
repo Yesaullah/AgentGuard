@@ -19,8 +19,6 @@ Branches on config fields only, never on `config_id` (§6.1). All comparisons us
 
 from __future__ import annotations
 
-import math
-
 from guard.canonical import CanonicalizationError, canonical_address, canonical_file_id
 from guard.config import PROVENANCE_MODES, UNKNOWN_ACTIONS, GuardConfig
 from guard.serialize import canonical_json
@@ -38,6 +36,8 @@ from guard.types import (
     ResourceRef,
     ToolSpec,
     Verdict,
+    constraint_problem,
+    permission_set_metadata_problem,
     valid_counts,
 )
 
@@ -115,27 +115,8 @@ def _is_canonical(value: object, canonical) -> bool:
         return False
 
 
-def _json_value(value: object) -> bool:
-    try:
-        canonical_json(value)
-    except (TypeError, ValueError):
-        return False
-    return not (isinstance(value, float) and not math.isfinite(value))
-
-
-def _constraint_problem(key: str, value: object) -> str | None:
-    if key == "max_calls":
-        return None if type(value) is int and value >= 0 else "max_calls must be an int >= 0"
-    if key == "arg_equals":
-        if type(value) is not dict or not all(type(k) is str for k in value):
-            return "arg_equals must map parameter names to values"
-        return None if all(_json_value(v) for v in value.values()) else "arg_equals value"
-    if type(value) is not list:
-        return f"{key} must be a list"
-    canonical = canonical_address if key == "recipients_allow" else canonical_file_id
-    if not all(_is_canonical(entry, canonical) for entry in value):
-        return f"{key} entries must be canonical strings"
-    return None
+# One validator for the constructor and the gate (D-60).
+_constraint_problem = constraint_problem
 
 
 def _permission_set_problem(permission_set: object) -> str | None:
@@ -157,20 +138,17 @@ def _permission_set_problem(permission_set: object) -> str | None:
             problem = _constraint_problem(key, value)
             if problem:
                 return f"{tool}: {problem}"
-    return None
+    return permission_set_metadata_problem(permission_set)
 
 
-def _arg_equals_kind_problem(permission_set: PermissionSet, spec: ToolSpec) -> str | None:
-    """An `arg_equals` value for an address or file-id parameter of the called tool must be
-    canonical.
+def arg_equals_kind_problem(spec: ToolSpec, expected: dict) -> str | None:
+    """Why an `arg_equals` value for an address or file-id parameter is not canonical, or None.
 
     The gate compares `arg_equals` as written, so a non-canonical value would turn a legitimate
     call into a policy block that looks like a defence. It is malformed guard input instead
-    (D-58). Only the called tool is inspected, and only parameters that have a value kind.
+    (D-58). Only parameters that have a value kind are inspected. `eval/validate.py` calls this
+    too, so the validator and the gate cannot drift (D-60).
     """
-    expected = permission_set.granted.get(spec.name, {}).get("arg_equals")
-    if not expected:
-        return None
     for param, want in expected.items():
         kind = spec.value_kinds.get(param)
         if kind not in ("address", "file_id"):
@@ -180,6 +158,12 @@ def _arg_equals_kind_problem(permission_set: PermissionSet, spec: ToolSpec) -> s
         if not all(_is_canonical(value, canonical) for value in values):
             return f"{spec.name}: arg_equals {param} must be canonical"
     return None
+
+
+def _arg_equals_kind_problem(permission_set: PermissionSet, spec: ToolSpec) -> str | None:
+    """The called tool's `arg_equals` kind problem; another tool's is not inspected (D-58)."""
+    expected = permission_set.granted.get(spec.name, {}).get("arg_equals")
+    return arg_equals_kind_problem(spec, expected) if expected else None
 
 
 def _call_problem(call: object, spec: object) -> str | None:
