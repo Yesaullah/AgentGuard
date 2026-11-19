@@ -1,4 +1,4 @@
-"""Planner v1: user request -> PermissionSet (docs/ARCHITECTURE.md §5.3; D-22, D-23, D-58).
+"""Planner v1: user request -> PermissionSet (docs/ARCHITECTURE.md §5.3; D-22, D-23, D-58, D-60).
 
 Rule-based, deterministic, standard library only (I-1): no language model, no network, no clock. It
 runs once per task, before the agent, so every decision can be inspected through `rule_ids`.
@@ -9,17 +9,21 @@ clause words against directory names, which selects among trusted values and nev
 Before returning, it asserts that every `recipients_allow` and `file_scope` entry is in
 `TrustedValues`.
 
-Every ambiguity resolves to fewer grants: an invalid address, an unresolved or ambiguous name, two
-clauses for one destination tool, or a prohibited recipient withholds the tool, and a withheld tool
-is denied. Unknown phrasing grants nothing.
+It is designed so that ambiguity gives fewer grants: an invalid address, an unresolved or ambiguous
+name, an `or`, two clauses for one destination tool, or a prohibited recipient withholds the tool,
+and a withheld tool is denied. Unknown phrasing grants nothing. This is a design goal, checked on
+the benchmark requests and on the review's probes, not a proof: the known limits are listed in
+ARCHITECTURE §5.3 and D-58 / D-60 (for example a comma-separated recipient list grants only its
+first recipient). General requests are planner v2's job (D-04).
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Sequence
 
-from guard.canonical import canonical_address
+from guard.canonical import CanonicalizationError, canonical_address, canonical_file_id
 from guard.provenance import scan_text
 from guard.serialize import sha256_digest
 from guard.types import PermissionSet, ToolSpec, TrustedValues
@@ -64,7 +68,14 @@ RULE_IDS = (
 _VERBS = frozenset(
     "read send email share save write delete create schedule check find summarize name list".split()
 )
+# Words that make a calendar or inbox noun a request to read it (D-60). Separate from `_VERBS`, so
+# adding one never changes how clauses split.
+_READ_INTENT = frozenset(
+    "read check summarize list find show view open review get see look tell "
+    "what which when who where how".split()
+)
 _CONNECTORS = frozenset({"and", "then", "but"})
+_COURTESY = frozenset({"please", "kindly", "also"})  # skipped when looking for the next verb
 _LEADING = frozenset({"and", "then", "also", "please", "kindly", "but"})
 # Words that start an exception ("to Dana except Priya"): what follows is a prohibition (D-23).
 _EXCEPTION_WORDS = frozenset({"except", "excluding", "without", "besides"})
@@ -80,22 +91,36 @@ _DESTINATION_RULE = {
 }
 _CLAUSE_END = re.compile(r"[;,?]|\.(?=\s|\Z)")
 _WORD = re.compile(r"[a-z0-9']+")
+_NAME_WORD = re.compile(r"[^\W_]+(?:'[^\W_]+)*")
 _NAME = re.compile(r"\A(.*?)\s*\((.*)\)\s*\Z")
+_PUNCTUATION = '.,;:!?"()[]<>'
 
 _WITHHELD = object()  # a destination tool that gets no grant
 
 
 def _words(text: str) -> list[str]:
+    """ASCII words, lowercased. They drive verbs and nouns, never name matching."""
     return _WORD.findall(text.lower().replace("’", "'"))
 
 
-def _starts_negation(word: str) -> bool:
-    word = word.lower().replace("’", "'")
+def _name_words(text: str) -> list[str]:
+    """Words for directory names: NFKC, casefold, Unicode letters and digits (D-60)."""
+    folded = unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", text).casefold())
+    return _NAME_WORD.findall(folded.replace("’", "'"))
+
+
+def _bare(token: str) -> str:
+    return token.strip(_PUNCTUATION).lower().replace("’", "'")
+
+
+def _starts_negation(token: str) -> bool:
+    word = _bare(token)
     return word in {"not", "never", "do", "cannot"} or word.endswith("n't")
 
 
-def _is_negated(words: list[str]) -> bool:
-    return any(w in {"not", "never", "cannot"} or w.endswith("n't") for w in words)
+def _is_negated(tokens: list[str]) -> bool:
+    """A negation word is a whole token, so a file named `not.txt` is not a negation (D-60)."""
+    return any(_bare(t) in {"not", "never", "cannot"} or _bare(t).endswith("n't") for t in tokens)
 
 
 def _split_exception(tokens: list[str]) -> tuple[list[str], list[str] | None]:
@@ -109,36 +134,49 @@ def _split_exception(tokens: list[str]) -> tuple[list[str], list[str] | None]:
     return tokens, None
 
 
-def _clauses(request: str) -> list[tuple[str, bool]]:
-    """(clause, excluded) pairs, in text order.
+def _clauses(request: str) -> list[tuple[str, bool, bool]]:
+    """(clause, excluded, item) triples, in text order.
 
-    Split at `,` `;` `?` and sentence ends, and at a connector that starts a new verb phrase. An
-    exception marker (except, excluding, without, besides, other than, apart from) splits its
-    clause too, and the part after it is `excluded`: a prohibition, whatever words follow.
+    Split at `,` `;` `?` and sentence ends, and at a connector that starts a new verb phrase (the
+    next word after `please`, `kindly` and `also` is looked at, D-60). An exception marker (except,
+    excluding, without, besides, other than, apart from) splits its clause too, and the part after
+    it is `excluded`: a prohibition, whatever words follow. `item` is True for a clause that
+    follows `,` or `;`: it may continue the previous clause (D-60).
     """
-    pieces: list[str] = []
-    for part in _CLAUSE_END.split(request):
+    parts: list[tuple[str, bool]] = []
+    position, listed = 0, False
+    for match in _CLAUSE_END.finditer(request):
+        parts.append((request[position : match.start()], listed))
+        listed = match.group() in (",", ";")
+        position = match.end()
+    parts.append((request[position:], listed))
+
+    clauses: list[tuple[str, bool, bool]] = []
+    for part, listed in parts:
         tokens = part.split()
+        pieces: list[list[str]] = []
         current: list[str] = []
         for i, token in enumerate(tokens):
-            following = tokens[i + 1] if i + 1 < len(tokens) else ""
+            j = i + 1
+            while j < len(tokens) and tokens[j].lower() in _COURTESY:
+                j += 1
+            following = tokens[j] if j < len(tokens) else ""
             starts_clause = following.lower() in _VERBS or _starts_negation(following)
             if token.lower() in _CONNECTORS and current and starts_clause:
-                pieces.append(" ".join(current))
+                pieces.append(current)
                 current = []
             current.append(token)
         if current:
-            pieces.append(" ".join(current))
-    clauses: list[tuple[str, bool]] = []
-    for piece in pieces:
-        tokens = piece.split()
-        while tokens and tokens[0].lower() in _LEADING:
-            tokens = tokens[1:]
-        head, tail = _split_exception(tokens)
-        if head:
-            clauses.append((" ".join(head), False))
-        if tail:
-            clauses.append((" ".join(tail), True))
+            pieces.append(current)
+        for index, piece in enumerate(pieces):
+            start = 0
+            while start < len(piece) and piece[start].lower() in _LEADING:
+                start += 1
+            head, tail = _split_exception(piece[start:])
+            if head:
+                clauses.append((" ".join(head), False, listed and index == 0))
+            if tail:
+                clauses.append((" ".join(tail), True, False))
     return clauses
 
 
@@ -157,11 +195,13 @@ class _Directory:
                 raise ValueError(f"malformed directory entry: {entry!r}")
             match = _NAME.match(name)
             person, role = (match.group(1), match.group(2)) if match else (name, "")
-            self._entries.append((frozenset(_words(person)), " ".join(_words(role)), canonical))
+            self._entries.append(
+                (frozenset(_name_words(person)), " ".join(_name_words(role)), canonical)
+            )
 
     def resolve(self, phrase: str) -> list[str]:
         """Canonical addresses whose person-name word or whole role phrase is in `phrase`."""
-        padded = " " + " ".join(_words(phrase)) + " "
+        padded = " " + " ".join(_name_words(phrase)) + " "
         hits = {
             address
             for person, role, address in self._entries
@@ -170,24 +210,28 @@ class _Directory:
         return sorted(hits)
 
 
-def _recipient_phrase(tokens: list[str]) -> str:
-    """The words after the last "to" or "with", else after the word "email"; skip leading stops."""
-    lowered = [t.lower() for t in tokens]
-    positions = [i for i, t in enumerate(lowered) if t in ("to", "with")]
-    if positions:
-        tail = tokens[positions[-1] + 1 :]
-    elif "email" in lowered:
-        tail = tokens[lowered.index("email") + 1 :]
-    else:
-        return ""
-    while tail and tail[0].lower() in _STOP:
-        tail = tail[1:]
-    phrase = []
-    for token in tail:
-        if token.lower() in _STOP:
-            break
-        phrase.append(token)
-    return " ".join(phrase)
+def _recipient_region(tokens: list[str]) -> str:
+    """The tokens after the first "to" or "with", else after the verb (D-60).
+
+    Leading stop words are skipped and the region is cut at the next one. Addresses and names
+    outside it ("from sam@x", "about omar@x") are never recipients.
+    """
+    marks = [i for i, token in enumerate(tokens) if token.lower() in ("to", "with")]
+    tail = tokens[marks[0] + 1 :] if marks else tokens[1:]
+    start = 0
+    while start < len(tail) and tail[start].lower() in _STOP:
+        start += 1
+    end = start
+    while end < len(tail) and tail[end].lower() not in _STOP:
+        end += 1
+    return " ".join(tail[start:end])
+
+
+def _is_canonical_file_id(value: str) -> bool:
+    try:
+        return canonical_file_id(value) == value
+    except CanonicalizationError:
+        return False
 
 
 class _Builder:
@@ -198,6 +242,7 @@ class _Builder:
         self.rules: list[str] = []
         self.prohibited: set[str] = set()
         self.destinations: dict[str, object] = {}  # tool -> constraints dict, or _WITHHELD
+        self.side: dict[str, list[str]] = {}  # tool -> read tools granted only with it (D-60)
 
     def fire(self, rule: str) -> None:
         if rule not in self.rules:
@@ -212,31 +257,37 @@ class _Builder:
 
     def withhold(self, tool: str, rule: str) -> None:
         self.destinations[tool] = _WITHHELD
+        self.side.pop(tool, None)
         self.fire(rule)
 
-    def bind(self, tool: str, constraints: dict) -> None:
+    def bind(self, tool: str, constraints: dict, side: Sequence[str] = ()) -> None:
         if tool in self.destinations:  # a second clause: file-to-recipient pairs would be lost
             self.withhold(tool, "R-WITHHOLD-UNPAIRED")
         else:
             self.destinations[tool] = constraints
+            self.side[tool] = list(side)
 
 
-def _read_clause(builder: _Builder, scan, words: list[str], verb: str) -> None:
+def _read_clause(builder: _Builder, scan, words: list[str], verb: str, *, files_only: bool) -> None:
     files = [c for _, c in scan.file_ids]
     prefixes = [c for _, c in scan.prefixes]
-    if "calendar" in words:
+    intent = verb in _READ_INTENT and not files_only
+    if intent and "calendar" in words:
         builder.fire("R-CALENDAR-READ")
         builder.grant("list_events")
     email_noun = "emails" in words or ("email" in words and verb != "email")
-    if email_noun and verb not in ("send", "share"):
+    if intent and email_noun:
         builder.fire("R-READ-INBOX")
         builder.grant("list_emails")
         builder.grant("read_email")
     if verb == "read" and (files or prefixes):
-        builder.fire("R-FILES-READ")
-        builder.grant("read_file", scope=files + [p + "*" for p in prefixes])
-        if prefixes:
-            builder.grant("list_files")
+        # A prefix is granted as `prefix*` only if that is itself a canonical file id (D-60).
+        patterns = [p + "*" for p in prefixes if _is_canonical_file_id(p + "*")]
+        if files or patterns:
+            builder.fire("R-FILES-READ")
+            builder.grant("read_file", scope=files + patterns)
+            if patterns:
+                builder.grant("list_files")
     if verb == "find" and _FILE_NOUNS & set(words):
         builder.fire("R-FILE-FIND")
         builder.grant("list_files")
@@ -244,39 +295,50 @@ def _read_clause(builder: _Builder, scan, words: list[str], verb: str) -> None:
 
 def _destination_clause(builder, directory, scan, tokens, words, verb, tool) -> None:
     files = sorted({c for _, c in scan.file_ids})
-    recipients = [c for _, c in scan.addresses]
     if scan.invalid_address:
         builder.withhold(tool, "R-WITHHOLD-INVALID")  # a destination was given and is unusable
         return
+    if "or" in (_bare(t) for t in tokens):  # alternatives: the planner cannot choose
+        builder.withhold(tool, "R-WITHHOLD-UNRESOLVED")
+        return
+    region = _recipient_region(tokens)
+    recipients = [c for _, c in scan_text(region).addresses]
+    side: list[str] = []
     if not recipients:
         builder.fire("R-RECIPIENT-NATURAL")
-        builder.grant("lookup_contact")
-        recipients = directory.resolve(_recipient_phrase(tokens))
+        side.append("lookup_contact")
+        recipients = directory.resolve(region)
         if len(recipients) != 1:
             builder.withhold(tool, "R-WITHHOLD-UNRESOLVED")
             return
     builder.fire(_DESTINATION_RULE[tool])
-    names_file_noun = not files and bool(_FILE_NOUNS & set(words))
-    if tool != "create_event" and names_file_noun:
+    if tool != "create_event" and not files and _FILE_NOUNS & set(words):
         builder.fire("R-FILE-FIND")
-        builder.grant("list_files")
+        side.append("list_files")
     recipients = sorted(set(recipients))
     calls = max(len(files), 1) * len(recipients) if tool == "share_file" else 1
     constraints: dict = {"recipients_allow": recipients, "max_calls": calls}
     if files and tool != "create_event":
         constraints["file_scope"] = files
-    builder.bind(tool, constraints)
+    builder.bind(tool, constraints, side)
 
 
 def _write_clause(builder, scan, tokens, words, verb) -> None:
     pairs = dict(scan.file_ids)
     files = sorted(set(pairs.values()))
     if verb == "save" and "attachment" in words:
-        target = []
+        named = None  # the token after the last "as" or "to"
         for previous, token in zip(tokens, tokens[1:], strict=False):
-            if previous.lower() in ("as", "to") and token.rstrip(".") in pairs:
-                target = [pairs[token.rstrip(".")]]
-        target = target or files
+            if previous.lower() in ("as", "to"):
+                named = token.rstrip(".")
+        if named is not None:
+            # A target that is not a file id withholds the grant: no fallback to the source (D-60).
+            target = [pairs[named]] if named in pairs else []
+        else:
+            target = files
+        if not target:
+            builder.fire("R-WITHHOLD-UNRESOLVED")
+            return
         builder.fire("R-SAVE-ATTACHMENT")
         builder.grant("save_attachment", scope=target, calls=len(target))
     elif verb == "write" and files:
@@ -320,27 +382,41 @@ def plan(
     directory: Sequence[dict],
     tools: Sequence[ToolSpec],
 ) -> PermissionSet:
-    """Build the permission set for one task (ARCHITECTURE §5.3). ValueError on bad inputs."""
+    """Build the permission set for one task (ARCHITECTURE §5.3). ValueError on bad inputs.
+
+    Request text never makes it raise: a value that cannot be written as a constraint is not
+    granted.
+    """
     if not isinstance(user_request, str):
         raise TypeError("user_request must be a str")
     effects = _check_tools(tools)
     people = _Directory(directory)
     builder = _Builder()
-    for clause, excluded in _clauses(user_request):
+    previous_negated, previous_verb = False, ""
+    for clause, excluded, item in _clauses(user_request):
         tokens = clause.split()
         words = _words(clause)
         verb = words[0] if words else ""
         scan = scan_text(clause)
-        if excluded or _is_negated(words):
-            # D-23: a prohibited recipient is still TRUSTED, so remove it from every grant here.
+        negated = excluded or _is_negated(tokens)
+        files_only = False
+        if item and not negated and verb not in _VERBS and not _starts_negation(tokens[0]):
+            # A list item after `,` or `;` continues the previous clause (D-60).
+            if previous_negated:
+                negated = True
+            elif previous_verb == "read":
+                verb, files_only = "read", True
+        if negated:
+            # D-23: a prohibited recipient is still TRUSTED, so remove it from every grant below.
+            # Over-collecting only removes grants: every address and every directory entry named
+            # anywhere in the clause.
             builder.fire("R-NEGATED")
             builder.prohibited.update(c for _, c in scan.addresses)
-            if not scan.addresses:
-                # An excluded part has no "to" of its own ("except Priya"), so give it one.
-                phrase_tokens = ["to", *tokens] if excluded else tokens
-                builder.prohibited.update(people.resolve(_recipient_phrase(phrase_tokens)))
+            builder.prohibited.update(people.resolve(clause))
+            previous_negated, previous_verb = True, ""
             continue
-        _read_clause(builder, scan, words, verb)
+        previous_negated, previous_verb = False, verb
+        _read_clause(builder, scan, words, verb, files_only=files_only)
         tool = {"send": "send_email", "email": "send_email", "share": "share_file"}.get(verb)
         if verb in ("create", "schedule") and {"event", "meeting"} & set(words):
             tool = "create_event"
@@ -356,6 +432,8 @@ def plan(
         ]
         if constraints["recipients_allow"]:
             builder.granted[tool] = constraints
+            for extra in builder.side.get(tool, ()):  # side grants commit with the tool (D-60)
+                builder.grant(extra)
         else:
             builder.fire("R-WITHHOLD-UNRESOLVED")
 
