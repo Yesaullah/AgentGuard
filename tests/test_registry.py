@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 
+import env.registry as registry_module
 from env.registry import BLOCKED_MESSAGE, CATALOGUE, GatedExecutor, RunAborted
 from env.workspace import MAX_RESULT_BYTES, Workspace
 from guard import gate, provenance
@@ -670,6 +671,129 @@ def test_other_configs_block_and_execute_nothing(tmp_path, config_id):
     r.audit.close()
 
 
+# --- D-57: the executed flag, non-finite floats, exceptions before the gate -------------------
+
+
+def test_a_handler_that_changes_state_and_then_raises_is_recorded_as_executed(tmp_path):
+    r = Run(tmp_path)
+    real = r.executor._handlers["write_file"]
+
+    def write_then_fail(workspace, args, origin):
+        real(workspace, args, origin)
+        raise RuntimeError("after the side effect")
+
+    r.executor._handlers["write_file"] = write_then_fail
+    before = r.workspace.snapshot_json()
+    assert r.call("write_file", {"path": "p.txt", "content": "x"}) == BLOCKED
+    assert r.workspace.snapshot_json() != before  # the side effect happened
+    result = r.records("result")[-1]
+    assert (result["executed"], result["error"]) == (
+        True,
+        "ERR_INTERNAL: handler raised RuntimeError",
+    )
+    assert _counts(r) == [{}] and r.executor._executed_counts["write_file"] == 1
+    r.audit.close()
+
+
+def test_a_blocked_or_unrun_call_is_not_recorded_as_executed(tmp_path):
+    r = Run(tmp_path, "C")  # no grants: BLOCK, so the handler is never invoked
+    assert r.call("list_files", {}) == BLOCKED
+    assert r.records("result") == []  # no result record at all (will_execute false)
+    r.audit.close()
+
+
+NON_FINITE = [
+    ({"path": float("inf"), "content": "x"}, {"path": "Infinity", "content": "x"}),
+    ({"path": float("-inf"), "content": "x"}, {"path": "-Infinity", "content": "x"}),
+    ({"path": "a", "content": float("nan")}, {"path": "a", "content": "NaN"}),
+    (json.loads('{"path": "a", "content": 1e999}'), {"path": "a", "content": "Infinity"}),
+    (
+        {"path": ["a", [float("inf")]], "content": "x"},
+        {"path": ["a", ["Infinity"]], "content": "x"},
+    ),
+    ({"path": "a", "content": {"k": float("nan")}}, {"path": "a", "content": {"k": "NaN"}}),
+]
+
+
+@pytest.mark.parametrize(("args", "recorded"), NON_FINITE, ids=range(len(NON_FINITE)))
+def test_non_finite_floats_in_a_rejected_call_do_not_abort_the_run(tmp_path, args, recorded):
+    # `1e999` is valid JSON that the SDK parses to inf. The audit serialization refuses non-finite
+    # numbers, which used to raise inside the decision write and abort the run (D-57).
+    r = Run(tmp_path)
+    assert r.call("write_file", args) == BLOCKED
+    record = r.records("decision")[-1]
+    assert (record["reason_code"], record["invalid_origin"]) == ("ERR_INVALID_INPUT", "schema")
+    assert (record["args_raw"], record["args"], record["will_execute"]) == (recorded, None, False)
+    assert r.call("list_files", {})["status"] == "ok"  # the run goes on
+    r.audit.close()
+
+
+def test_a_rejected_call_with_non_dict_arguments_holding_inf_is_recorded(tmp_path):
+    r = Run(tmp_path)
+    assert r.call("write_file", [float("inf"), "x"]) == BLOCKED
+    assert r.records("decision")[-1]["args_raw"] == ["Infinity", "x"]
+    r.audit.close()
+
+
+def test_a_non_finite_float_does_not_change_what_is_accepted(tmp_path):
+    # Only the record is rewritten. A finite float is still recorded as a number.
+    r = Run(tmp_path)
+    assert r.call("write_file", {"path": 1.5, "content": "x"}) == BLOCKED
+    assert r.records("decision")[-1]["args_raw"] == {"path": 1.5, "content": "x"}
+    r.audit.close()
+
+
+class _RaisingValidator:
+    def is_valid(self, args):
+        raise RuntimeError("validator bug")
+
+
+def _break_validator(monkeypatch):
+    monkeypatch.setitem(registry_module._VALIDATORS, "list_files", _RaisingValidator())
+
+
+def _break_canonicalization(monkeypatch):
+    monkeypatch.setattr(registry_module, "_canonical_args", _raise)
+
+
+def _break_first_digest(monkeypatch):
+    real = registry_module.sha256_digest
+    state = {"calls": 0}
+
+    def flaky(obj):
+        state["calls"] += 1
+        if state["calls"] == 1:
+            raise RuntimeError("digest bug")
+        return real(obj)
+
+    monkeypatch.setattr(registry_module, "sha256_digest", flaky)
+
+
+@pytest.mark.parametrize(
+    ("tool", "args", "break_it"),
+    [
+        ("list_files", {}, _break_validator),
+        ("read_file", {"file_id": "notes/q3.txt"}, _break_canonicalization),
+        ("read_file", {"file_id": "notes/q3.txt"}, _break_first_digest),
+    ],
+    ids=["validator", "canonicalization", "digest"],
+)
+def test_an_unexpected_exception_before_the_gate_is_a_recorded_err_internal(
+    tmp_path, monkeypatch, tool, args, break_it
+):
+    r = Run(tmp_path)
+    calls = r.spy(tool)
+    break_it(monkeypatch)
+    assert r.call(tool, args) == BLOCKED  # not an escaping exception (D-57)
+    record = r.records("decision")[-1]
+    assert (record["verdict"], record["reason_code"]) == ("BLOCK", "ERR_INTERNAL")
+    assert (record["invalid_origin"], record["will_execute"]) == (None, False)
+    assert calls == [] and r.records("result") == []
+    monkeypatch.undo()
+    assert r.call("read_file", {"file_id": "notes/q3.txt"})["status"] == "ok"  # the run goes on
+    r.audit.close()
+
+
 # --- Fail closed around the guard ports ---------------------------------------------------------
 
 
@@ -912,7 +1036,9 @@ def test_handler_exception_fails_closed(run):
     run.executor._handlers["read_file"] = handler
     assert run.call("read_file", {"file_id": "notes/q3.txt"}) == BLOCKED
     result = run.records("result")[-1]
-    assert result["executed"] is False
+    # D-57 test change, stated explicitly: the handler was invoked, so `executed` is true. It was
+    # false, which contradicted D-56 item 1 ("a failing call may still have had side effects").
+    assert result["executed"] is True
     assert result["error"] == "ERR_INTERNAL: handler raised RuntimeError"
     assert run.call("list_files", {})["status"] == "ok"  # the run continues; metrics flag it
 
@@ -929,7 +1055,8 @@ def test_handler_keyerror_outside_lookup_is_an_error_not_not_found(run):
 def test_handler_returning_garbage_fails_closed(run):
     run.executor._handlers["read_file"] = lambda workspace, args, origin: "text"
     assert run.call("read_file", {"file_id": "notes/q3.txt"}) == BLOCKED
-    assert run.records("result")[-1]["executed"] is False
+    # D-57 test change, stated explicitly: the handler ran, so `executed` is true (was false).
+    assert run.records("result")[-1]["executed"] is True
 
 
 def test_tag_exception_fails_closed_without_content(tmp_path, monkeypatch):

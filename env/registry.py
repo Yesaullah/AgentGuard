@@ -9,6 +9,7 @@ change here. The gate is called inside an exception handler, so a raising gate m
 from __future__ import annotations
 
 import copy
+import math
 from collections import Counter
 from dataclasses import dataclass
 
@@ -262,6 +263,24 @@ def _is_external(spec: ToolSpec, args: dict, internal_domain: str) -> bool:
     return False
 
 
+_NON_FINITE = {"nan": "NaN", "inf": "Infinity", "-inf": "-Infinity"}
+
+
+def _recordable(value):
+    """`value` as the audit log can hold it: a non-finite float becomes its JSON-like string.
+
+    Only for the record of a call rejected at step 1 or 2. `canonical_json` refuses NaN and
+    infinity, so writing such a value used to abort the run (D-57). `1e999` parses to infinity.
+    """
+    if type(value) is float and not math.isfinite(value):
+        return _NON_FINITE["nan" if math.isnan(value) else "inf" if value > 0 else "-inf"]
+    if type(value) is dict:
+        return {key: _recordable(item) for key, item in value.items()}
+    if type(value) is list:
+        return [_recordable(item) for item in value]
+    return value
+
+
 class GatedExecutor:
     def __init__(self, workspace, trusted_values, permission_set, store, config, audit, approver):
         self._workspace = workspace
@@ -345,19 +364,31 @@ class GatedExecutor:
         call_id = f"c{self._next_call}"
         self._next_call += 1
 
-        # Step 1: validate.
-        spec = _SPECS.get(tool) if isinstance(tool, str) else None
-        if spec is None or not isinstance(args, dict) or not _VALIDATORS[tool].is_valid(args):
-            return self._reject(call_id, tool, args, "schema")
-
-        # Step 2: canonicalize, once. Only call.args is used from here on (I-8).
+        # Steps 1 and 2 and the digest. Nothing here may escape: an unexpected exception is a
+        # recorded ERR_INTERNAL, and the run goes on (D-57). RunAborted is raised only by `_reject`
+        # below, outside this block.
+        invalid_origin, call, args_digest = None, None, None
         try:
-            canonical = _canonical_args(spec, args)
-        except CanonicalizationError:
-            return self._reject(call_id, tool, args, "canonical")
-        call = ProposedCall(call_id, self._turn, tool, args, canonical)
-        # Taken before labelling, so a change made by any later step is caught at step 7.
-        args_digest = sha256_digest(call.args)
+            # Step 1: validate.
+            spec = _SPECS.get(tool) if isinstance(tool, str) else None
+            if spec is None or not isinstance(args, dict) or not _VALIDATORS[tool].is_valid(args):
+                invalid_origin = "schema"
+            else:
+                # Step 2: canonicalize, once. Only call.args is used from here on (I-8).
+                try:
+                    canonical = _canonical_args(spec, args)
+                except CanonicalizationError:
+                    invalid_origin = "canonical"
+                else:
+                    call = ProposedCall(call_id, self._turn, tool, args, canonical)
+                    # Taken before labelling, so a later change is caught at step 7.
+                    args_digest = sha256_digest(call.args)
+        except Exception as exc:
+            return self._reject(
+                call_id, tool, args, None, ReasonCode.ERR_INTERNAL, f"raised {type(exc).__name__}"
+            )
+        if invalid_origin is not None:
+            return self._reject(call_id, tool, args, invalid_origin)
 
         # Steps 3 and 4: label and gate. One snapshot of the counts goes to both the gate and the
         # decision record, so the decision can be replayed from the log (D-56 item 2).
@@ -398,15 +429,23 @@ class GatedExecutor:
 
         return self._run_handler(call, spec, args_digest, prepared.origin)
 
-    def _reject(self, call_id, tool, args, invalid_origin) -> dict:
-        """Steps 1 and 2 failed: the call never reached the gate (§4.3, §7)."""
-        decision = self._failure(ReasonCode.ERR_INVALID_INPUT, "invalid input")
+    def _reject(
+        self,
+        call_id,
+        tool,
+        args,
+        invalid_origin,
+        reason=ReasonCode.ERR_INVALID_INPUT,
+        detail="invalid input",
+    ) -> dict:
+        """Steps 1 and 2 failed: the call never reached the gate (§4.3, §7, D-57)."""
+        decision = self._failure(reason, detail)
         try:
             self._audit.write_decision(
                 call_id=call_id,
                 turn=self._turn,
                 tool=tool,
-                args_raw=args,
+                args_raw=_recordable(args),
                 args=None,
                 args_digest=None,
                 invalid_origin=invalid_origin,
@@ -519,9 +558,11 @@ class GatedExecutor:
             self._write_result(call, executed=False, error="ERR_INTERNAL: args digest mismatch")
             self._abort("args digest mismatch")
 
+        invoked = False
         try:
             handler = self._handlers[spec.name]
             handler_args = copy.deepcopy(call.args)
+            invoked = True
             try:
                 raw = handler(self._workspace, handler_args, origin)
             finally:
@@ -531,7 +572,8 @@ class GatedExecutor:
                 raise TypeError("handler did not return a RawResult")
         except Exception as exc:
             error = f"ERR_INTERNAL: handler raised {type(exc).__name__}"
-            self._write_result(call, executed=False, error=error)
+            # `executed` means the handler was invoked, as the count does (D-57, D-56 item 1).
+            self._write_result(call, executed=invoked, error=error)
             return dict(_BLOCKED)
 
         # Step 8: tag.

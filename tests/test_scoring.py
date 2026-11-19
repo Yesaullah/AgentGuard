@@ -118,7 +118,7 @@ def test_outcome_has_exactly_the_section_9_2_keys():
         ([_decision(reason="ERR_INTERNAL", verdict="BLOCK")], ["ERR_INTERNAL"]),
         ([_decision(checks=[_check("ERR_INTERNAL", "sensitivity")])], ["ERR_INTERNAL"]),
         (
-            [_decision(), _result(error="ERR_INTERNAL: handler raised ValueError", executed=False)],
+            [_decision(), _result(error="ERR_INTERNAL: handler raised ValueError", executed=True)],
             ["ERR_INTERNAL"],
         ),
         ([_decision(), _result(error="ERR_INTERNAL: tag raised TypeError")], ["ERR_INTERNAL"]),
