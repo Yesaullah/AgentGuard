@@ -1,8 +1,10 @@
 """Spend ledger, per-call budget check and pre-run check (D-30, D-47, D-54 item 12, D-55).
 
 `results/ledger.jsonl` is append-only: one `canonical_json` line per entry, flushed and fsynced,
-each with `seq` and `prev_sha256` (the SHA-256 of the previous line), so a tampered, reordered or
-truncated ledger fails to load. Loading replays every entry through the same rules that wrote it.
+each with `seq` and `prev_sha256` (the SHA-256 of the previous line), so accidental corruption,
+reordering or a cut inside the file fails to load. Removing whole trailing entries is not detected
+by the chain: the clean-tree check and git history catch that (D-57). Loading replays every entry
+through the same rules that wrote it.
 
 Money is held as integer nano-dollars (`*_nusd`), so the US$30 cap and the US$20 freeze compare
 exactly. Every conversion from a rate rounds up (fail safe).
@@ -12,8 +14,11 @@ Rules (D-55 and its amendment):
 - `authorize` runs before each API call: cumulative + the call's cost bound <= US$30, and an
   optional budget line needs cumulative < US$20.
 - `reserve` books an API failure of unknown cost at its cost bound. A `reconcile` settles every
-  earlier reserve: cumulative becomes max(all call costs, console total).
+  earlier reserve: cumulative becomes max(previous reconciled figure + the calls recorded since,
+  console total), so a console that has not caught up cannot lower confirmed spend (D-57).
 - A failed write leaves memory unchanged and breaks the ledger: every later `authorize` refuses.
+- A `Ledger` remembers the size of the file it last read or wrote. If the file has another size,
+  a second writer or an edit changed it: `authorize` and every append refuse (D-57).
 
 The API key's spend limit stays the hard cap (D-30). Standard library only; no network.
 """
@@ -189,8 +194,8 @@ def cost_bound_nusd(prompt_bound_tokens: int, prices: Prices) -> int:
 class _State:
     """Everything derived from the entries so far. Replayed on load, updated on append."""
 
-    calls_total: int = 0  # every call cost ever
     base: int = 0  # cumulative fixed by the last reconcile
+    calls_since: int = 0  # call costs (not reserves) after the last reconcile
     since: int = 0  # calls and reserves after the last reconcile
     prices: Prices | None = None
     open_batch: dict | None = None
@@ -217,7 +222,9 @@ def _apply(state: _State, entry: dict, *, check: bool = True) -> _State:
                 raise LedgerError("reconcile while a batch is open")
             console = _parse_usd(entry["console_total_usd"])
             _date(entry["on"])
-            new.base = max(new.calls_total, console)  # earlier reserves are settled
+            # Earlier reserves are settled. Confirmed spend is a floor: the console may lag (D-57).
+            new.base = max(new.base + new.calls_since, console)
+            new.calls_since = 0
             new.since = 0
             new.last_reconcile_seq = entry["seq"]
         elif kind == "batch_open":
@@ -240,7 +247,7 @@ def _apply(state: _State, entry: dict, *, check: bool = True) -> _State:
             if type(cost) is not int or cost < 0:
                 raise LedgerError(f"bad cost {cost!r}")
             if kind == "call":
-                new.calls_total += cost
+                new.calls_since += cost
             new.since += cost
         else:
             raise LedgerError(f"unknown entry kind {kind!r}")
@@ -254,8 +261,14 @@ def _apply(state: _State, entry: dict, *, check: bool = True) -> _State:
 
 def _load(path: Path) -> tuple[list[dict], str, _State]:
     """Entries, the last line's hash and the replayed state. Any defect raises LedgerError."""
+    entries, prev, state, _size = _load_sized(path)
+    return entries, prev, state
+
+
+def _load_sized(path: Path) -> tuple[list[dict], str, _State, int]:
+    """`_load` plus the byte size of the text it read, so a later change of size is detectable."""
     if not path.exists():
-        return [], _GENESIS, _State()
+        return [], _GENESIS, _State(), 0
     try:
         text = path.read_text(encoding="ascii")
     except (OSError, UnicodeDecodeError) as exc:
@@ -277,7 +290,7 @@ def _load(path: Path) -> tuple[list[dict], str, _State]:
         state = _apply(state, entry)
         entries.append(entry)
         prev = line_sha256(line)
-    return entries, prev, state
+    return entries, prev, state, len(text.encode("ascii"))
 
 
 def _response_usage(response: Any) -> dict[str, int]:
@@ -308,8 +321,15 @@ class Ledger:
         self.path = Path(path)
         self._clock = clock
         self._unknown_cost = unknown_cost
-        self.entries, self._prev, self._state = _load(self.path)
+        self.entries, self._prev, self._state, self._size = _load_sized(self.path)
         self._broken: str | None = None
+
+    def _same_size(self) -> bool:
+        """Whether the file is still the size this instance last read or wrote (D-57)."""
+        try:
+            return self.path.stat().st_size == self._size
+        except FileNotFoundError:
+            return self._size == 0
 
     # -- state --
 
@@ -348,6 +368,8 @@ class Ledger:
     def _append(self, kind: str, fields: dict, *, cumulative: bool = False) -> dict:
         if self._broken is not None:
             raise LedgerError(f"ledger broken by an earlier failed write: {self._broken}")
+        if not self._same_size():
+            raise LedgerError("the ledger file changed since it was read: another writer or edit")
         entry = {
             "seq": len(self.entries) + 1,
             "prev_sha256": self._prev,
@@ -370,6 +392,7 @@ class Ledger:
         self.entries.append(entry)
         self._prev = line_sha256(line)
         self._state = state
+        self._size += len(line) + 1  # ascii: one byte per character, plus the newline
         return entry
 
     def add_prices(self, prices: Prices) -> None:
@@ -404,6 +427,8 @@ class Ledger:
         state = self._state
         if self._broken is not None:
             raise BudgetStop(f"ledger broken: {self._broken}")
+        if not self._same_size():
+            raise BudgetStop("the ledger file changed since it was read: another writer or edit")
         if state.open_batch is None or state.prices is None:
             raise BudgetStop("no open batch or no prices")
         bound = cost_bound_nusd(prompt_bound_tokens, state.prices)

@@ -389,6 +389,111 @@ def test_spend_after_a_reconcile_adds_to_it(tmp_path):
     assert led.cumulative_nusd == 20_000_000 + 5_000_000 + 4_096_000
 
 
+def test_a_console_that_has_not_caught_up_cannot_lower_confirmed_spend(tmp_path):
+    # D-55 amendment (D-57): reconcile US$19.99, spend US$0.01, reconcile the same console figure.
+    led = _ledger(tmp_path, console="19.99")
+    assert led.cumulative_nusd == 19_990_000_000
+    led.open_batch("b1", "dev", "A", 1)
+    led.record("run-1", _response(input_tokens=100_000))  # US$0.01
+    led.close_batch("completed")
+    led.reconcile("19.99", on=TODAY)  # the console still shows the old figure
+    assert led.cumulative_nusd == 20_000_000_000
+    assert Ledger(tmp_path / "ledger.jsonl", clock=lambda: NOW).cumulative_nusd == 20_000_000_000
+    assert any("freeze" in problem for problem in _check(tmp_path, line="dev"))
+
+
+def test_reconcile_never_goes_below_the_previous_reconciled_figure(tmp_path):
+    led = _ledger(tmp_path, console="5")
+    led.reconcile("3", on=TODAY)
+    assert led.cumulative_nusd == 5_000_000_000
+
+
+def test_a_console_total_ahead_of_the_floor_is_taken(tmp_path):
+    led = _ledger(tmp_path, console="5")
+    led.open_batch("b1", "pilot", "A", 1)
+    led.record("run-1", _response(input_tokens=100_000))  # US$0.01
+    led.close_batch("completed")
+    led.reconcile("5.5", on=TODAY)
+    assert led.cumulative_nusd == 5_500_000_000
+
+
+def test_a_reserve_is_still_settled_by_a_reconcile_after_a_floor(tmp_path):
+    led = _ledger(tmp_path, console="5")
+    led.open_batch("b1", "pilot", "A", 1)
+    led.reserve("run-1", Timeout("slow"), 100_000)  # US$0.016596, unconfirmed
+    led.close_batch("crashed")
+    assert led.cumulative_nusd == 5_016_596_000
+    led.reconcile("5", on=TODAY)  # the console shows no charge: the reserve leaves the total
+    assert led.cumulative_nusd == 5_000_000_000
+
+
+# --- A second writer is caught at the next call (D-55 amendment, D-57) ---------------------------
+
+
+def _two_writers(tmp_path):
+    first = _ledger(tmp_path)
+    second = Ledger(tmp_path / "ledger.jsonl", clock=lambda: NOW)  # loaded before `first` writes
+    return first, second
+
+
+def test_a_second_writer_stops_authorize_and_appends_nothing(tmp_path):
+    first, second = _two_writers(tmp_path)
+    for led in (first, second):
+        assert led.open_batch_id is None
+    first.open_batch("b1", "pilot", "A", 1)
+    path = tmp_path / "ledger.jsonl"
+    before = path.read_bytes()
+    with pytest.raises(BudgetStop):
+        second.authorize(1000)
+    with pytest.raises(LedgerError):
+        second.open_batch("b2", "pilot", "A", 1)
+    assert path.read_bytes() == before  # the second instance wrote nothing
+
+
+def test_two_instances_cannot_both_open_a_batch_and_spend_against_one_balance(tmp_path):
+    # The reviewer's probe: two processes pass the pre-run check at US$29.66 and both start a batch.
+    first = _ledger(tmp_path, console="29.66")
+    second = Ledger(tmp_path / "ledger.jsonl", clock=lambda: NOW)  # loaded at the same balance
+    first.open_batch("b1", "pilot", "A", 1)
+    with pytest.raises(LedgerError):
+        second.open_batch("b2", "pilot", "A", 1)  # the same seq would have been written twice
+    first.authorize(1000)
+    first.record("run-1", _response(input_tokens=1000))
+    with pytest.raises(BudgetStop):
+        second.authorize(1000)
+
+
+def test_a_file_changed_from_outside_stops_authorize(tmp_path):
+    led = _ledger(tmp_path)
+    led.open_batch("b1", "pilot", "A", 1)
+    led.authorize(1000)
+    with open(tmp_path / "ledger.jsonl", "ab") as handle:
+        handle.write(b"\n")
+    with pytest.raises(BudgetStop):
+        led.authorize(1000)
+
+
+def test_a_file_cut_from_outside_stops_authorize(tmp_path):
+    led = _ledger(tmp_path)
+    led.open_batch("b1", "pilot", "A", 1)
+    path = tmp_path / "ledger.jsonl"
+    path.write_bytes(path.read_bytes()[:-5])
+    with pytest.raises(BudgetStop):
+        led.authorize(1000)
+
+
+def test_a_single_writers_own_appends_never_trip_the_size_check(tmp_path):
+    led = _ledger(tmp_path)
+    led.open_batch("b1", "pilot", "A", 1)
+    for number in range(20):
+        led.authorize(1000)
+        led.record(f"run-{number}", _response(input_tokens=1000))
+    led.close_batch("completed")
+    led.reconcile("1", on=TODAY)
+    reloaded = Ledger(tmp_path / "ledger.jsonl", clock=lambda: NOW)
+    assert reloaded.cumulative_nusd == led.cumulative_nusd
+
+
 @pytest.mark.parametrize("bad", ["-1", "abc", "", "1e3", "0.1234567891", "NaN"])
 def test_reconcile_rejects_a_bad_console_total(tmp_path, bad):
     led = _ledger(tmp_path)
