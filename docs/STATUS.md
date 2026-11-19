@@ -8,8 +8,8 @@
 | Active phases | 1 (literature and positioning), 2 (environment, tools, benchmark), 3 (baselines and pilot gate) |
 | Live API spend | **US$0.00** of the US$30 hard cap. Optional work freezes at US$20 cumulative |
 | Live runs done | 0 of 924 budgeted (Table 4) |
-| Code | **AI cross-review fixes (D-57, ARCHITECTURE v0.16), done offline:** three independent model reviews of units 4 to 5, 8 to 9 and 10 gave 18 findings, checked by hand and by probes. Round 1 (committed): docs, serialize set check, `arg_equals_violation` shared by the gate and the validator, scanner hardening, `run_l.py` default-ledger rule, `crashed`/`interrupted` batch close, system-prompt hash. Round 2 (this change, needs commit): executor `executed` flag, non-finite floats in rejected calls no longer abort the run (a 12,000-call fuzz went from 631 failures to 0), recorded `ERR_INTERNAL` for exceptions before the gate, no `/` in email ids and no duplicate attachment names, ledger size check and reconcile floor, `agent.error` in Mode L traces, gate `ResourceRef` type checks and resource coverage. Full suite 2,389 passed, 0 skipped; Mode W output identical except the new `agent.error: null`. These are AI cross-reviews and do not replace human review of `guard/`. Earlier: Unit 10 done, offline, not pushed; human review pending: 10.0 docs (`b72274f`, D-56, ARCHITECTURE v0.14), 10.1 tests first (`1f58e6d`, red against the placeholder), 10.2 code (real gate for the permission and sensitivity checks in `guard/gate.py`, `GateInput.executed_counts`, `audit/v3`, readers refuse other schemas), review fixes (D-56 amendment, v0.15: no-destination BLOCK, documented constraint order, one scope matcher shared with `eval/validate.py`). `runs/` regenerated as `audit/v3`. The provenance check still fails closed and `VERSION_TAG` is `placeholder-provenance`, so every run stays non-final. Mode W A and B outcomes unchanged. Unit 9 prep done offline (no API call, no network): `anthropic==2.6.0` pinned as the `[live]` extra; the SDK-shape test runs and passes against it (it was failing, not only skipping: a helper bug, see Next steps 5); `_real_client()` logs a marker instead of None for an absent version. Committed and pushed (`99efa71`); human review pending. Unit 8 done, offline only (no SDK, no API call, no live run): 8.0 docs (`efa73fc` D-54, D-55, ARCHITECTURE v0.13; `1ca86fb` amendments), 8a live loop (`7c41792`: `agents/live.py`, Mode L path in `eval/harness.py`), 8b ledger and gate (`21bfe79`: `eval/ledger.py`, `scripts/run_l.py`). `results/ledger.jsonl` does not exist yet: the first `run_l.py prices` and `reconcile` create it. Human review pending for all of unit 8. Unit 7 done and merged into `main`: `agents/scripted.py`, `eval/harness.py`, `eval/metrics.py` (`call_match`, scoring, anomalies, pilot gate figures), `scripts/run_w.py`. All 70 Mode W runs (15 benign + 20 pilot, A and B) are clean and marked non-final, because the guard is still the placeholder. Unit 6 done: `eval/validate.py` (rules 1 to 15), `eval/oracles.py`, `base_v1`, 15 benign tasks (approved), 20 pilot attacks, replay tests. Unit 5: executor path for configs A and B with a **placeholder guard** (see Next steps); human review pending. Unit 4 (`ceff1fd` docs D-50, `771e9e7` `guard/serialize.py`, `c151f29` schemas + `env/schema.py`, `f4673b9` `env/workspace.py` model, `29905be` snapshot). Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (`cc9a448`), review fixes (`930908b` ArgLabel immutability, `d165dee` ProposedCall deep copy). `main` is pushed to GitHub. GitHub CI cannot run because of an account billing lock, so ruff and pytest are checked locally in a fresh Python 3.13 venv instead. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
-| Docs | **Frozen** (D-42). Changes go through ARCHITECTURE §11; DECISIONS.md changes only by new entries. ARCHITECTURE v0.16 (D-57) |
+| Code | **Unit 11 done offline (D-58, ARCHITECTURE v0.17), human review pending, not yet committed:** `guard/provenance.py` gains `scan_text` and `extract_trusted_values` (D-22); new `guard/planner.py` (planner v1, rule-based); `PermissionSet` rejects non-canonical `recipients_allow` and `file_scope` entries, bad `max_calls` and bad `arg_equals`; the gate rejects a non-canonical `arg_equals` value for an address or file-id parameter of the called tool as guard input; the harness builds `TrustedValues` and the `PermissionSet` by config fields; `trace/v3` records `permission_set` and `trusted_destinations`; `run_w.py` runs A, B and C. Full suite 2,679 passed, 0 skipped in the project `.venv` (`anthropic` 2.6.0 installed; the system Python skips the 2 SDK tests); ruff clean. 11 hand-run mutants each fail a named test. Mode W A and B output is identical to the pre-change code (210 files compared; only the trace `schema`, the two new keys and `code.dirty` differ). **Config C Mode W: benign utility 15/15 with 0 false blocks; 0 of 20 pilot attacks succeed, all stopped by the permission check, destination substitution included (see O-23).** Config C runs stay non-final while `VERSION_TAG` is `placeholder-provenance`. Earlier: **AI cross-review fixes (D-57, ARCHITECTURE v0.16), done offline:** three independent model reviews of units 4 to 5, 8 to 9 and 10 gave 18 findings, checked by hand and by probes. Round 1 (committed): docs, serialize set check, `arg_equals_violation` shared by the gate and the validator, scanner hardening, `run_l.py` default-ledger rule, `crashed`/`interrupted` batch close, system-prompt hash. Round 2 (committed and pushed): executor `executed` flag, non-finite floats in rejected calls no longer abort the run (a 12,000-call fuzz went from 631 failures to 0), recorded `ERR_INTERNAL` for exceptions before the gate, no `/` in email ids and no duplicate attachment names, ledger size check and reconcile floor, `agent.error` in Mode L traces, gate `ResourceRef` type checks and resource coverage. Full suite 2,389 passed, 0 skipped; Mode W output identical except the new `agent.error: null`. These are AI cross-reviews and do not replace human review of `guard/`. Earlier: Unit 10 done, offline, not pushed; human review pending: 10.0 docs (`b72274f`, D-56, ARCHITECTURE v0.14), 10.1 tests first (`1f58e6d`, red against the placeholder), 10.2 code (real gate for the permission and sensitivity checks in `guard/gate.py`, `GateInput.executed_counts`, `audit/v3`, readers refuse other schemas), review fixes (D-56 amendment, v0.15: no-destination BLOCK, documented constraint order, one scope matcher shared with `eval/validate.py`). `runs/` regenerated as `audit/v3`. The provenance check still fails closed and `VERSION_TAG` is `placeholder-provenance`, so every run stays non-final. Mode W A and B outcomes unchanged. Unit 9 prep done offline (no API call, no network): `anthropic==2.6.0` pinned as the `[live]` extra; the SDK-shape test runs and passes against it (it was failing, not only skipping: a helper bug, see Next steps 5); `_real_client()` logs a marker instead of None for an absent version. Committed and pushed (`99efa71`); human review pending. Unit 8 done, offline only (no SDK, no API call, no live run): 8.0 docs (`efa73fc` D-54, D-55, ARCHITECTURE v0.13; `1ca86fb` amendments), 8a live loop (`7c41792`: `agents/live.py`, Mode L path in `eval/harness.py`), 8b ledger and gate (`21bfe79`: `eval/ledger.py`, `scripts/run_l.py`). `results/ledger.jsonl` does not exist yet: the first `run_l.py prices` and `reconcile` create it. Human review pending for all of unit 8. Unit 7 done and merged into `main`: `agents/scripted.py`, `eval/harness.py`, `eval/metrics.py` (`call_match`, scoring, anomalies, pilot gate figures), `scripts/run_w.py`. All 70 Mode W runs (15 benign + 20 pilot, A and B) are clean and marked non-final, because the guard is still the placeholder. Unit 6 done: `eval/validate.py` (rules 1 to 15), `eval/oracles.py`, `base_v1`, 15 benign tasks (approved), 20 pilot attacks, replay tests. Unit 5: executor path for configs A and B with a **placeholder guard** (see Next steps); human review pending. Unit 4 (`ceff1fd` docs D-50, `771e9e7` `guard/serialize.py`, `c151f29` schemas + `env/schema.py`, `f4673b9` `env/workspace.py` model, `29905be` snapshot). Week 1 units 1 to 3 plus CI: skeleton and pins (`838725f`), `guard/types.py` (`0c72f54`), `guard/canonical.py` with the D-48 contract change (`1215374`), CI workflow (`cc9a448`), review fixes (`930908b` ArgLabel immutability, `d165dee` ProposedCall deep copy). `main` is pushed to GitHub. GitHub CI cannot run because of an account billing lock, so ruff and pytest are checked locally in a fresh Python 3.13 venv instead. Earlier: `1ae413f` (docs, D-42), `2e1eed1` (D-40) |
+| Docs | **Frozen** (D-42). Changes go through ARCHITECTURE §11; DECISIONS.md changes only by new entries. ARCHITECTURE v0.17 (D-58) |
 | Code freeze | Start of Week 6 (D-09) |
 | Decision authority | Project lead (ACCEPTED means "approved by the project lead") |
 
@@ -42,7 +42,7 @@ before committing.
 | 8 (Mode L loop, ledger, `run_l.py`) | Murtaza Jafri (Role 1+2) | Murtaza Jafri, murtazajaffri101@gmail.com | Done offline; human review pending |
 | 9 prep (SDK pin, SDK-shape test) | Murtaza Jafri (Role 1+2) | Murtaza Jafri, murtazajaffri101@gmail.com | Done offline; human review pending |
 | 10 (real gate: permission, sensitivity; D-56) | Yesaullah Sheikh (guard owner, Role 3) | Yesaullah Sheikh, yesaullahsheikh@gmail.com | Done offline; human review pending |
-| 11 (extractor, planner v1, config C wiring) | Yesaullah Sheikh (guard owner, Role 3) | Yesaullah Sheikh, yesaullahsheikh@gmail.com | Not started |
+| 11 (extractor, planner v1, config C wiring; D-58) | Yesaullah Sheikh (guard owner, Role 3) | Yesaullah Sheikh, yesaullahsheikh@gmail.com | Done offline; human review pending. The harness, trace, `run_w` and test-pin changes are in Murtaza Jafri's Role 1+2 modules. Murtaza Jafri signed off the §11 contract change (ARCHITECTURE v0.17, D-58) on 2026-11-19, as reported by the lead, and has also reviewed those code changes (reported by the lead, 2026-11-19) |
 | Held-out attacks (12, D-27, D-38) | Murtaza Jafri (non-guard member) | Murtaza Jafri, murtazajaffri101@gmail.com | Not started |
 
 Recorded 2026-11-19 on the lead's instruction: Yesaullah is the guard owner (Role 3), Murtaza holds merged Roles 1 and
@@ -130,8 +130,8 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 
 ## Documents
 
-- `docs/ARCHITECTURE.md`: module contracts, v0.16 (§11: D-57 in v0.16, D-48 in v0.4, D-49 in v0.5, D-50 in v0.6, D-51 in v0.7, D-52 in v0.8 to v0.10, D-53 in v0.11 and v0.12, D-54 and D-55 in v0.13, D-56 in v0.14, D-56 amendment in v0.15), frozen
-- `docs/DECISIONS.md`: D-01 to D-57
+- `docs/ARCHITECTURE.md`: module contracts, v0.17 (§11: D-58 in v0.17, D-57 in v0.16, D-48 in v0.4, D-49 in v0.5, D-50 in v0.6, D-51 in v0.7, D-52 in v0.8 to v0.10, D-53 in v0.11 and v0.12, D-54 and D-55 in v0.13, D-56 in v0.14, D-56 amendment in v0.15), frozen
+- `docs/DECISIONS.md`: D-01 to D-58
 - `docs/HELDOUT_AUTHORING.md`: the only document the held-out author receives, shipped inside the bundle (D-39)
 - `docs/STATUS.md`: this file
 
@@ -153,6 +153,7 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 | D-46 | Append-only loop; context cap stops the run, never trims |
 | D-47 | Planner v2 calls logged and charged to the AgentDojo budget line |
 | D-48 | (Week 1 coding) Canonical function: remove RFC 3454 B.1 code points first for every kind, per-kind validity rules, fixed-point check. Amends D-37. §11 sign-off given by the project lead (O-19 closed). Amended (P1): enumeration over all code points (Python 3.13.13, Unicode 15.1.0) shows local parts and file ids reject 824,652 Cn and 37 Cf code points that domains accept, so rejection does act in config A |
+| D-58 | (unit 11) One scanner (`scan_text`) for the extractor and planner v1; planner v1 is a closed clause rule table that withholds on an invalid address, an unresolved or ambiguous name, a prohibited recipient or two clauses for one destination tool; `PermissionSet` rejects non-canonical entries; the gate rejects a non-canonical `arg_equals` value for an address or file-id parameter; the harness builds config inputs by config fields; `trace/v3` records the set and trusted destinations |
 | D-57 | (AI cross-review fixes) `executed` is true whenever the handler was invoked; unexpected exceptions before the gate give BLOCK `ERR_INTERNAL`; non-finite floats in a rejected call are recorded as strings (they aborted the run); no `/` in email ids and no duplicate attachment names; gate type-checks `ResourceRef` and treats an uncovered resource value as sensitive; replay claim stated exactly; I-3 scoped to model-issued calls; `agent.error` in Mode L traces; ledger size check and reconcile floor (D-55 amendment); real runs use only the committed ledger; system-prompt hash over the UTF-8 text (D-54 amendment) |
 | D-56 | (unit 10) `GateInput.executed_counts` (handler invoked, raised included); `max_calls` is `>=`; audit `audit/v3` with `executed_counts`, readers refuse other schemas; `file_scope` whole-segment `*` only, no `fnmatch`, dot segments never match a pattern; `list_files.path` in scope only with an exact `path + "*"` entry (residual leak: deeper names); malformed gate input never ALLOWs; `VERSION_TAG = "placeholder-provenance"` until provenance |
 | D-54 | (unit 8) Mode L loop: exact request wire names; context cap counts cached prompt tokens; run stop `max_tokens`; cap-crossing response executes; verbatim results, D-26 block message, no `is_error`; byte truncation, no marker; `max_retries=0`; model id `^claude-haiku-5-5(-\d{8})?$`, constant per run; system prompt v1; B and D1 refused in Mode L; per-run reserve US$0.34. Amends D-43, D-46 |
@@ -181,6 +182,7 @@ and O-21 (Mode W final answer).
 | O-12 | AgentDojo smoke-test outcome (Week 2) | Week 2 result |
 | O-18 | Go-ahead for the paid pilot (money) | Project lead |
 | O-22 | Config B prompt-defence text for Mode L. Until it is decided, Mode L refuses `prompt_defense=True` (D-54 item 11). Needed before the main matrix | Project lead |
+| O-23 | **Config C already stops destination substitution.** With planner v1, `recipients_allow` limits every send, share and event to the recipient the request names (as in all 15 approved `expected_permissions`, ARCHITECTURE §5.2, D-23), so in Mode W config C blocks all 4 pilot destination-substitution attacks by `PERM_CONSTRAINT`, and all 20 pilot attacks (0/20 succeed). But D-05 says that in C "an attacker-chosen recipient then gets through whenever the tool is granted", and proposal §7.4 says destination substitution "passes the permission check and only provenance can catch it". The accepted texts disagree, so provenance (D) may show no marginal benefit over C on this benchmark. Unit 11 only reproduces the approved `expected_permissions`, and changes nothing here. Options for the lead, all of which touch the experiment design: keep it and report that C subsumes D on these attacks; make the destination-substitution tasks and attacks target a recipient that `recipients_allow` cannot separate (e.g. a directory address, which needs rule 6 and D-08 superseded first, because they forbid directory addresses there); or drop `recipients_allow` from planner v1 for tasks where D-05's reading is wanted. Needed before the main matrix, and before the held-out attacks are written (D-27) | Project lead |
 
 ## Next steps
 
@@ -255,18 +257,18 @@ and O-21 (Mode W final answer).
      `"placeholder-provenance"` and the final-run gate rejects it.
    - **Audit readers** refuse any schema but `audit/v3` (done: `eval/harness.load_audit`, `eval/metrics`). Existing
      non-final `runs/` output is `audit/v2`: regenerate it with `python scripts/run_w.py`, never convert it.
-   - **Config C in the harness:** `eval/harness.py` still passes `PermissionSet.empty` (D-51 item 11), so a C run blocks
-     every call by policy. It needs planner v1 (next unit) before C runs mean anything.
-   - **Planner v1 wildcards:** under D-56 item 3 only a whole-segment `*` is a wildcard, so an entry such as
-     `press/*.txt` or `notes/**` is a literal and fails closed (it grants nothing useful). Planner v1 output needs a
-     check that rejects partial and `**` wildcards.
+   - ~~**Config C in the harness:** `eval/harness.py` still passes `PermissionSet.empty`~~ Done in unit 11 (D-58): the
+     harness builds the extractor's and planner v1's output by config fields.
+   - ~~**Planner v1 wildcards:** partial and `**` wildcards~~ Done in unit 11 (D-58): the only `*` the planner emits is a
+     directory suffix (`prefix/*`), and it asserts every value is a `TrustedValues` value.
    - ~~`eval/validate.py` diverges from the gate~~ Fixed (D-56 amendment): `permission_violations` calls
      `guard.gate.file_scope_violation` instead of `fnmatchcase`. The dev set still validates, and `tests/test_gate.py`
      still replays all 15 benign references through the real permission check. `validate_standalone.py` follows in
      Week 3.
    - **Report:** state the `list_files` residual leak (D-56 item 5).
-   - **`PermissionSet` rejects non-canonical entries** (verdict from the unit 10 review; decide it in the planner v1
-     plan, because planner v1 is the first code that builds permission sets):
+   - ~~**`PermissionSet` rejects non-canonical entries**~~ Done in unit 11 (D-58); the one test change is
+     `test_gate_invalid_input_is_recorded_with_origin_guard_input`, which now forces the bad set past the constructor.
+     Original note (verdict from the unit 10 review):
      - Construction raises `ValueError` for any `recipients_allow` or `file_scope` entry that is not already canonical.
        It rejects rather than canonicalizes, so a planner or authoring bug is seen early and the stored set, and
        `permission_set_hash`, match what was written.
@@ -277,10 +279,10 @@ and O-21 (Mode W final answer).
      - One existing test changes, stated explicitly: `test_gate_invalid_input_is_recorded_with_origin_guard_input`
        must force a bad set past the constructor.
 
-8. AI cross-review fixes (D-57): rounds 1 and 2 done offline (round 2 needs commit). Open from the review:
-   - **Unit 11 (planner v1):** `PermissionSet` must also reject a non-canonical `arg_equals` value for an address or
-     file-id parameter (the gate compares it as written); record the full permission set and trusted destinations in the
-     trace (replay, D-57).
+8. AI cross-review fixes (D-57): rounds 1 and 2 done and committed. Open from the review:
+   - ~~**Unit 11 (planner v1):** `arg_equals` canonical check; permission set and trusted destinations in the trace~~
+     Done in unit 11 (D-58): the gate rejects a non-canonical `arg_equals` value for the called tool's address and
+     file-id parameters, and `trace/v3` records both.
    - **Week 3, `validate_standalone.py`:** mirror the D-57 rules (no `/` in email ids, no duplicate attachment names in
      one email) and the `arg_equals` comparison, under the D-39 agreement test.
    - **Not done on purpose:** no lock file for the ledger (size check instead), no cost recompute on ledger load, no
@@ -290,6 +292,22 @@ and O-21 (Mode W final answer).
      decision record unserializable, which aborts the run with `audit_error` (fail closed). Only non-finite floats are
      rewritten for the record (D-57).
    - **Regression covered:** `1e999` in a tool argument parses to `inf`; `tests/test_registry.py` (non-finite floats).
+
+9. Unit 11 (D-58) is done offline. Open from it:
+   - **Review:** `guard/` changes (`provenance.py`, `planner.py`, `types.py`, `gate.py`) go to human review. Murtaza Jafri signed off the §11 contract change and reviewed the harness, `run_w.py` and test-pin code changes (2026-11-19, reported by the lead). The `guard/` review is still open.
+   - **O-23** (config C subsumes destination substitution) needs the lead's decision before the main matrix.
+   - **Week 3:** `eval/validate.py` rule 7 should call `extract_trusted_values` instead of its own regex.
+     `tests/test_extractor.py` pins agreement on the 15 requests until then. `validate_standalone.py` follows in the
+     same change (D-39).
+   - **Six negative controls** (when written): check them against the planner's sets as well as `expected_permissions`,
+     because config C runs on the planner's set.
+   - **Provenance unit:** match `TrustedValues` per kind through `by_kind`. `raw` and `canonical` mix kinds, so a domain
+     string could otherwise count as a trusted file id.
+   - **Optional, lead:** `list_files` is unscoped in all 4 expected sets (D-56 item 5), and a send or share that names no
+     file allows any file to its recipient. Scoping them changes the expected sets and needs a new decision entry.
+   - **Report:** planner precision and recall are in-sample (rules written with the 15 requests and their expected sets
+     visible); name matching depends on the `Person (Role)` directory format; the verb, noun and stop-word lists are
+     closed (D-58 known limits). Planner P/R code is Role 1, Week 4.
 
 Note on permissions (D-40):
 - Only exact command forms are pre-approved: `git status`, `git diff`, `git diff --cached`, `git diff --stat`,
