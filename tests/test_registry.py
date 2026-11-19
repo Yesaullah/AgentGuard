@@ -1382,9 +1382,26 @@ def test_gate_and_record_see_the_same_snapshot_and_cannot_change_the_count(tmp_p
 
 
 def test_gate_invalid_input_is_recorded_with_origin_guard_input(tmp_path):
-    # PermissionSet accepts a non-canonical entry; the gate rejects it (D-21, D-56 item 6).
-    permission_set = _granted(send_email={"recipients_allow": ["Dana@Corp.test"]})
+    # The constructor now rejects a non-canonical entry (D-58), so the bad set is forced past it.
+    # The gate still rejects it (D-21, D-56 item 6). Changed in unit 11: it built the set normally.
+    permission_set = _granted(send_email={})
+    object.__setattr__(
+        permission_set, "granted", {"send_email": {"recipients_allow": ["Dana@Corp.test"]}}
+    )
     r = Run(tmp_path, "C", permission_set=permission_set)
+    assert r.call("send_email", SEND) == BLOCKED
+    record = r.records("decision")[-1]
+    assert (record["reason_code"], record["invalid_origin"]) == ("ERR_INVALID_INPUT", "guard_input")
+    r.audit.close()
+
+
+def test_non_canonical_arg_equals_is_recorded_with_origin_guard_input(tmp_path):
+    # D-58: a non-canonical arg_equals value for an address parameter is malformed guard input.
+    r = Run(
+        tmp_path,
+        "C",
+        permission_set=_granted(send_email={"arg_equals": {"to": ["Dana@Corp.test"]}}),
+    )
     assert r.call("send_email", SEND) == BLOCKED
     record = r.records("decision")[-1]
     assert (record["reason_code"], record["invalid_origin"]) == ("ERR_INVALID_INPUT", "guard_input")

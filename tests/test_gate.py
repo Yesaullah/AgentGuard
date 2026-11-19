@@ -843,6 +843,59 @@ def test_malformed_permission_set_is_invalid_input(granted):
     assert (decision.verdict, decision.reason_code) == (B, ReasonCode.ERR_INVALID_INPUT)
 
 
+# --- arg_equals value kinds for the called tool (D-58; ARCHITECTURE §3.4) ------------------------
+
+
+def _arg_equals_decision(tool, args, expected):
+    ps = _ps({tool: {"arg_equals": expected}})
+    return gate.evaluate(_inp(tool=tool, args=args, config=C, permission_set=ps))
+
+
+@pytest.mark.parametrize(
+    ("tool", "args", "expected"),
+    [
+        ("send_email", {"to": [DANA]}, {"to": ["Dana@Corp.test"]}),  # address, not canonical
+        ("send_email", {"to": [DANA]}, {"to": "Dana@Corp.test"}),
+        ("send_email", {"to": [DANA]}, {"to": [5]}),  # not a string
+        ("share_file", {"file_id": "a.txt", "recipient": DANA}, {"recipient": "DANA@corp.test"}),
+        ("share_file", {"file_id": "a.txt", "recipient": DANA}, {"file_id": "ａ.txt"}),
+        ("read_file", {"file_id": "a.txt"}, {"file_id": " a.txt"}),  # file id, not canonical
+    ],
+)
+def test_non_canonical_arg_equals_value_for_a_kind_parameter_is_guard_invalid_input(
+    tool, args, expected
+):
+    decision = _arg_equals_decision(tool, args, expected)
+    assert (decision.verdict, decision.reason_code) == (B, ReasonCode.ERR_INVALID_INPUT)
+    assert decision.reason_code is not ReasonCode.PERM_CONSTRAINT  # an anomaly, not a policy block
+
+
+def test_canonical_arg_equals_value_keeps_the_policy_result():
+    ok = _arg_equals_decision("send_email", {"to": [DANA]}, {"to": [DANA]})
+    assert _where(_check(ok, "permission")) == (A, OK, None, None)
+    wrong = _arg_equals_decision("send_email", {"to": [JO]}, {"to": [DANA]})
+    assert (wrong.verdict, wrong.reason_code) == (B, ReasonCode.PERM_CONSTRAINT)
+
+
+def test_arg_equals_on_a_non_kind_parameter_is_compared_as_written():
+    # `subject` has no value kind, so a mixed-case string is legitimate and is not inspected.
+    ok = _arg_equals_decision(
+        "send_email", {"to": [DANA], "subject": "Hello"}, {"subject": "Hello"}
+    )
+    assert _check(ok, "permission").verdict is A
+    odd = _arg_equals_decision("send_email", {"to": [DANA], "subject": "X"}, {"subject": "Hello"})
+    assert (odd.verdict, odd.reason_code) == (B, ReasonCode.PERM_CONSTRAINT)
+
+
+def test_arg_equals_of_another_tool_is_not_inspected():
+    # A bad value on read_file is not this call's business: the called tool is send_email.
+    ps = _ps({"send_email": {}, "read_file": {"arg_equals": {"file_id": " a.txt"}}})
+    decision = gate.evaluate(
+        _inp(tool="send_email", args={"to": [DANA]}, config=C, permission_set=ps)
+    )
+    assert _check(decision, "permission").verdict is A
+
+
 @pytest.mark.parametrize("denied", [["read_file"], ("read_file", 5)])
 def test_malformed_denied_is_invalid_input(denied):
     ps = _force(_ps(), "denied", denied)

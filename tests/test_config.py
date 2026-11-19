@@ -107,11 +107,50 @@ def test_empty_permission_set_for_config_a():
         {"denied": ["delete_file"]},  # must be a tuple
         {"rule_ids": ["R-1"]},
         {"granted": {"delete_file": {"max_calls": 1}}, "denied": ("delete_file",)},  # both
+        # D-58: the constructor rejects non-canonical entries and bad values; it never rewrites.
+        {"granted": {"send_email": {"recipients_allow": ["Dana@Corp.test"]}}},
+        {"granted": {"send_email": {"recipients_allow": ["dana@corp.test "]}}},
+        {"granted": {"send_email": {"recipients_allow": "dana@corp.test"}}},
+        {"granted": {"send_email": {"recipients_allow": [5]}}},
+        {"granted": {"read_file": {"file_scope": ["ｐress/*"]}}},  # fullwidth p: NFKC changes it
+        {"granted": {"read_file": {"file_scope": ["a​b.txt"]}}},  # zero-width space
+        {"granted": {"read_file": {"file_scope": ""}}},
+        {"granted": {"read_file": {"file_scope": [""]}}},
+        {"granted": {"read_file": {"file_scope": [None]}}},
+        {"granted": {"read_file": {"max_calls": True}}},  # bool is an int in Python
+        {"granted": {"read_file": {"max_calls": False}}},
+        {"granted": {"read_file": {"max_calls": -1}}},
+        {"granted": {"read_file": {"max_calls": 1.0}}},
+        {"granted": {"read_file": {"max_calls": "1"}}},
+        {"granted": {"list_emails": {"arg_equals": []}}},
+        {"granted": {"list_emails": {"arg_equals": "x"}}},
+        {"granted": {"list_emails": {"arg_equals": {1: "inbox"}}}},
     ],
 )
 def test_malformed_permission_set_rejected(bad):
     with pytest.raises((TypeError, ValueError)):
         _perm(**bad)
+
+
+def test_permission_set_accepts_canonical_entries_and_zero_max_calls():
+    perm = _perm(
+        granted={
+            "send_email": {
+                "recipients_allow": ["dana@corp.test"],
+                "file_scope": ["press/*", "q3_budget.xlsx"],
+                "max_calls": 0,
+                "arg_equals": {"subject": "Hello"},
+            },
+            "list_files": {"file_scope": ["press/*"]},
+        }
+    )
+    assert perm.granted["send_email"]["max_calls"] == 0
+
+
+def test_permission_set_does_not_canonicalize_what_it_rejects():
+    # Rejects rather than rewrites, so the stored set and its hash are what was written (D-58).
+    with pytest.raises(ValueError):
+        _perm(granted={"send_email": {"recipients_allow": ["Dana@Corp.test"]}})
 
 
 def test_granted_and_denied_without_constraints_is_allowed():
