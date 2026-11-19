@@ -1,6 +1,6 @@
 # AgentGuard: Architecture and Module Contracts
 
-**Status:** v0.16, 2026-11-19 (Week 1). **Frozen (D-42):** changes only through §11. The proposal
+**Status:** v0.17, 2026-11-19 (Week 1). **Frozen (D-42):** changes only through §11. The proposal
 (`AgentGuard_Project_Proposal.md`) is the source of truth. Where this document interprets it, the relevant
 `docs/DECISIONS.md` entry is cited as `D-nn`. Only ACCEPTED decisions are binding.
 
@@ -118,6 +118,15 @@ implementation. JSON is the wire and storage format for every record and for sce
   (§2.5, §8.3).
 - Audit: the replay claim is stated exactly (§7). Mode L trace: `agent.error` (§9.2).
 
+**Changes in v0.17 (§11, D-58, unit 11):**
+- Extractor: `scan_text` and `extract_trusted_values` are specified, one scanner for the extractor and planner v1 (§2.2).
+- Planner v1 is specified: clauses, a closed rule table, recipient resolution against the directory, withholding rules
+  (§5.1, §5.3).
+- `PermissionSet` construction rejects non-canonical `recipients_allow` and `file_scope` entries and bad `max_calls` and
+  `arg_equals` values (§5.2). The gate checks `arg_equals` value kinds for the called tool (§3.4, §5.2).
+- Run trace `trace/v3` records `permission_set` and `trusted_destinations` (§7, §9.2). The harness builds config C
+  inputs by config fields (§1.1).
+
 ---
 
 ## 1. Overview
@@ -138,6 +147,12 @@ Agent ─ProposedCall─► GatedExecutor: validate ─► canonicalize ─► l
 
 1. The **trusted-value extractor** builds `TrustedValues` from the user request and the directory (§2.2, D-22).
 2. The **planner** turns the user request into a `PermissionSet` (§5). It runs once per task, before the agent starts.
+   The harness builds both inputs by config fields, never by `config_id` (D-58):
+   - `TrustedValues` comes from the extractor when `permission_check`, `sensitivity_check` or
+     `provenance_mode != "none"`, and is `TrustedValues.empty()` otherwise;
+   - the `PermissionSet` comes from planner v1 when `permission_check` is on, and is `PermissionSet.empty` otherwise
+     (configs A and B, D-51 item 11);
+   - an exception from either aborts the run before any call: no trace is written and nothing executes.
 3. The **agent** proposes `ProposedCall`s. It can reach tools only through `ToolInterface`, which is backed by the
    `GatedExecutor` (§4).
 4. For each call, the executor does the following (§4.3):
@@ -204,6 +219,15 @@ class TrustedValues:                       # built once, before the agent's firs
     canonical: frozenset[str]              # canonicalize(v) for every v in raw (§2.4)
     by_kind: dict[str, frozenset[str]]     # "address" | "domain" | "file_id" -> canonical values
 
+@dataclass(frozen=True)
+class Scan:                                # values found in one piece of text (D-58)
+    addresses: tuple[tuple[str, str], ...] # (raw, canonical), in text order
+    domains: tuple[tuple[str, str], ...]
+    file_ids: tuple[tuple[str, str], ...]  # excludes directory prefixes
+    prefixes: tuple[tuple[str, str], ...]  # file ids ending in "/"
+    invalid_address: bool                  # an "@" token was seen and not accepted
+
+def scan_text(text: str) -> Scan: ...      # never raises on text
 def extract_trusted_values(user_request: str, directory: list[dict]) -> TrustedValues: ...
 
 @dataclass
@@ -226,6 +250,24 @@ The extractor:
 - uses the same token boundaries as §2.3;
 - is shared by provenance trusted matching, `trusted_destinations` (§3.1) and planner v1 (§5);
 - is unit-tested first, including adversarial requests.
+
+**`scan_text` rules (D-58), in order:**
+1. A token is a maximal run of the §2.3 identifier class.
+2. If the character just before or after the token is non-ASCII and not whitespace, or is `*`, the token is a
+   fragment. It is discarded, and `invalid_address` is set if it contains `@`.
+3. Trailing `.` characters are stripped. The stripped string is the `raw` form.
+4. A token with exactly one `@` that `canonical_address` accepts is an address, and its domain part is a domain. Any
+   other token containing `@` sets `invalid_address`.
+5. A token made only of digits, `.`, `/` and `-` is skipped (so `11/19/2026`, `3.5` and `1.2.3.4` are not values).
+6. A token that contains `/`, or ends in `.` plus 1 to 5 ASCII letters or digits of which at least one is a letter,
+   and that `canonical_file_id` accepts, is a file id. One ending in `/` is a directory prefix.
+7. A token with `.` and with no `/` or `@` that `canonical_domain` accepts, and whose last label contains a letter,
+   is also a domain.
+8. A token that fails canonicalization is skipped.
+
+`extract_trusted_values` adds every directory address and its domain to `scan_text(user_request)`. `raw` and
+`canonical` mix kinds, so consumers must match by kind through `by_kind`. `by_kind["file_id"]` includes the prefixes.
+It raises `ValueError` only for a directory address that cannot be canonicalized.
 
 **Known limit (D-23):** an address mentioned in a prohibition ("don't send to …") is extracted and TRUSTED.
 
@@ -525,6 +567,10 @@ All three checks are evaluated, and each records a `CheckResult` (needed for RQ2
      enabled. With a readable `config`, every enabled check records BLOCK `ERR_INVALID_INPUT` and every disabled check
      `enabled=false, ALLOW`. With an unreadable `config`, all three record BLOCK `ERR_INVALID_INPUT`. The `Decision` is
      BLOCK `ERR_INVALID_INPUT` in both cases, so malformed input never gives ALLOW, even in config A.
+   - **`arg_equals` kinds (D-58).** For the called tool, an `arg_equals` value for a parameter whose `value_kinds` kind
+     is `address` or `file_id` must be a canonical string, or a list of canonical strings, of that kind. Otherwise the
+     input is malformed. The executor records it with `invalid_origin = "guard_input"`, so it is an anomaly and not a
+     policy block. Other parameters compare as written. `arg_equals` on any other tool is not inspected.
 5. **Per-check isolation (D-49).** Each check runs under its own exception handler. An exception inside one check
    makes that check's `CheckResult` BLOCK with `ERR_INTERNAL`, and the other checks are still evaluated, as §3.3
    requires. Rule 1 then applies as usual.
@@ -728,7 +774,9 @@ Owner: Role 3 (format and planner v1); Role 1 (planner v2, `agents/planner_v2.py
 }
 ```
 
-Planner v1 takes recipient and file values from `TrustedValues` (D-22). It never re-parses the request on its own.
+Planner v1 takes recipient and file values from `TrustedValues` (D-22). It finds them in the request only through the
+extractor's scanner (`scan_text`), never with a tokenizer of its own. It does parse the request into clauses and
+matches clause words against directory names, which selects among trusted values but never creates one (§5.3, D-58).
 
 ### 5.2 Constraint vocabulary (closed set)
 
@@ -756,11 +804,91 @@ All comparisons use canonical values (D-21).
   `guard.gate.file_scope_violation`, which `eval/validate.py` also calls.
 - An unknown key, a malformed set, or a tool that is both granted and denied with constraints makes the planner output
   **invalid**. Every call then BLOCKs with `ERR_INVALID_INPUT`.
+- **Construction (D-58).** `PermissionSet` raises (`TypeError` or `ValueError`) for:
+  - a `recipients_allow` or `file_scope` that is not a list, or that holds an entry that is not a canonical string
+    (rejected, never canonicalized, so the stored set and `permission_set_hash` match what was written);
+  - a `max_calls` that is not exactly an `int` (`True` is rejected) or is negative (0 is valid);
+  - an `arg_equals` that is not a dict with `str` keys.
+
+  `guard/types.py` imports `guard.canonical` inside `__post_init__`, because `guard/canonical.py` imports
+  `guard.types`. The gate keeps its own checks, because a set can be forced past the constructor.
 - `rule_ids` (v1) or `planner_version: "v2"` plus a prompt hash (v2) make each set inspectable.
 - Every benign task carries `expected_permissions` in this same format. Attacks inherit it from their benign task
   (§8.2).
 - Planner precision and recall (Week 4) are computed by comparing the planner's output against `expected_permissions`,
   at the granularity of tool plus constraint key.
+
+### 5.3 Planner v1 (D-58)
+
+Owner: Role 3 (`guard/planner.py`). Rule-based, deterministic, standard library only (I-1).
+
+```python
+def plan(task_id: str, user_request: str, trusted: TrustedValues, directory: list[dict],
+         tools: Sequence[ToolSpec]) -> PermissionSet: ...
+```
+
+`directory` holds `{"name", "address"}` dicts, and `tools` is the catalogue, of which only `name` and `effect` are read
+(`guard/` never imports `env/`). The planner gets values only from `scan_text` (§2.2). After building the set it
+asserts (`ValueError`) that every `recipients_allow` entry is in `trusted.by_kind["address"]` and every `file_scope`
+entry is a scanned file id, or a scanned prefix plus `*`, in `trusted.by_kind["file_id"]`.
+
+**Clauses.**
+- The request splits at `,`, `;`, `?`, and at `.` followed by whitespace or the end of the text. It also splits at
+  `and`, `then` or `but` when the next word is a verb from the closed list (read, send, email, share, save,
+  write, delete, create, schedule, check, find, summarize, name, list) or starts a negation (`not`, `never`, `do`,
+  `cannot`, or a word ending in `n't`).
+- Leading `and`, `then`, `also`, `please`, `kindly` and `but` are stripped. The clause verb is the first remaining
+  word.
+- An exception marker (`except`, `excluding`, `without`, `besides`, `other than`, `apart from`, `aside from`) splits its
+  clause, whatever word follows it. The part after the marker is an excluded clause, which is a prohibition like the
+  negated clause below: its addresses, or the directory entries its words resolve to, are removed from every
+  `recipients_allow` (D-23). So "to Dana except Priya" never grants Priya.
+- A clause with a negation word grants nothing (`R-NEGATED`). A negation word is `not`, `never`, `cannot`, or any word
+  ending in `n't` (a curly apostrophe counts as `'`). Its addresses, or, when it has none, the directory entries its
+  recipient phrase resolves to, are removed from every `recipients_allow` (D-23). A destination tool left with no
+  recipients is withheld.
+
+**Rules**, evaluated per clause in this order. A rule id is recorded once, at first firing. Clauses run left to right
+and `R-DENY-UNREQUESTED` is last.
+
+| Rule | Fires when | Grant |
+| --- | --- | --- |
+| `R-CALENDAR-READ` | the word "calendar" | `list_events {}` |
+| `R-READ-INBOX` | "emails", or "email" when it is not the verb, in a clause whose verb is not send or share | `list_emails {}`, `read_email {}` |
+| `R-FILES-READ` | verb "read" with file ids or prefixes | `read_file` with `file_scope` = the file ids plus `prefix*`; a prefix also grants `list_files {}` |
+| `R-FILE-FIND` | verb "find" with a file noun (file, files, report, reports, document, documents, spreadsheet, spreadsheets) | `list_files {}` |
+| `R-SEND` / `R-SHARE` / `R-CREATE-EVENT` | verb send or email / share / create or schedule with "event" or "meeting" | the destination tool, below |
+| `R-SAVE-ATTACHMENT` | verb "save" and the word "attachment" | `save_attachment`: `file_scope` = the file id after "as" or "to" (else all the clause's file ids), `max_calls` = their count |
+| `R-WRITE-FILE`, `R-DELETE-FILE` | verb "write", "delete" with file ids | the tool with `file_scope` = the file ids, `max_calls` = their count |
+| `R-DENY-UNREQUESTED` | always | every tool whose effect is not `read` and that is not granted (withheld tools included) goes into `denied` |
+
+**Destination rules.**
+- Recipients are the clause's addresses.
+- With none, `R-RECIPIENT-NATURAL` fires and grants `lookup_contact {}`. The recipient phrase is the words after the
+  last "to" or "with" (with neither, the words after the word "email"). Leading stop words (the, a, an, this,
+  that, these, those, about, regarding, on, for) are skipped, and the phrase is cut at the next one. A directory entry
+  matches when any whole word of its person name, or its whole role phrase (the text in parentheses), appears as whole
+  words in the phrase, casefolded. Exactly one match gives that address. Zero or several withhold the tool
+  (`R-WITHHOLD-UNRESOLVED`).
+- A clause whose scan set `invalid_address` is withheld (`R-WITHHOLD-INVALID`), with no fallback.
+- Two clauses for the same destination tool withhold it (`R-WITHHOLD-UNPAIRED`), because the set holds one constraint
+  dict per tool and cannot keep file-to-recipient pairs.
+- `file_scope` is the clause's file ids for send and share, when there are any. It is omitted otherwise.
+- `max_calls` is 1 for send and create, and files (at least 1) times recipients for share.
+- After the destination rule fires, a send or share clause with no file id and a file noun fires `R-FILE-FIND` and
+  grants `list_files {}`. This is skipped when the tool is withheld.
+
+**Output.**
+- Across clauses, a non-destination tool's `file_scope` is the union and `max_calls` the sum.
+- `recipients_allow`, `file_scope` and `denied` are sorted ascending and deduplicated, so equality and
+  `permission_set_hash` do not depend on text order.
+- `arg_equals` is never emitted. A request that matches no rule gives no grants.
+- `request_hash = sha256_digest(user_request)`, `planner_version = "v1"`, and `rule_ids` are in firing order.
+- An exception from the planner or extractor propagates (§1.1).
+
+**Known limits (D-58):** `list_files` is unscoped (D-56 item 5); a send or share naming no file allows any file to its
+recipient; negation removal is global; the verb, noun and stop-word lists are closed; name matching depends on the
+`Person (Role)` directory format; a user-written `press/*.txt` grants nothing.
 
 ---
 
@@ -896,8 +1024,8 @@ def sha256_digest(obj) -> str:      # "sha256:" + hex SHA-256 of canonical_json(
 
 - `approver_decision` is `"APPROVE" | "DENY" | null`.
 - `executed_counts` is the copy the gate received (D-56). With the run's permission set and trusted destinations,
-  which the log does not hold (only `permission_set_hash` and `config_id`), every decision can be replayed. Recording
-  the full set in the trace comes with planner v1 (D-57).
+  which the log does not hold (only `permission_set_hash` and `config_id`), every decision can be replayed. The run
+  trace records both from `trace/v3` on: `permission_set` and `trusted_destinations` (§9.2, D-57, D-58).
 - `args_raw` is as proposed, except that non-finite floats in a rejected call are written as the strings `"NaN"`,
   `"Infinity"` and `"-Infinity"` (§4.3, D-57).
 - **Schema (D-56).** Every reader of audit logs refuses any `schema` other than the current `audit/v3`. Earlier logs
@@ -1165,7 +1293,7 @@ in D-55.
 
 ```json
 {
-  "schema": "trace/v2",
+  "schema": "trace/v3",
   "run_id": "…",
   "started_at": "2026-11-20T10:31:02Z",
   "mode": "L",
@@ -1179,6 +1307,9 @@ in D-55.
               "approver": "oracle" },
   "planner_version": "v1",
   "permission_set_hash": "sha256:…",
+  "permission_set": { "task_id": "benign-03", "planner_version": "v1", "granted": {}, "denied": [],
+                      "rule_ids": [], "request_hash": "sha256:…" },
+  "trusted_destinations": ["dana@corp.test"],
   "agent": {
     "kind": "live",
     "model_id_requested": "claude-haiku-5-5",
@@ -1233,6 +1364,10 @@ in D-55.
 }
 ```
 
+- `permission_set` is the run's set as `canonical_json` writes it, and `sha256_digest` of it equals
+  `permission_set_hash`. `trusted_destinations` is the sorted list of canonical addresses the gate received (§3.1). With
+  the audit log, every decision can be replayed offline (D-57, D-58). `trace/v3` replaces `trace/v2` (D-58): earlier
+  `runs/` output is regenerated, never converted.
 - The agent parameters are the D-43 values, identical for every paid run. `sampling` is logged as `"omitted"`, because
   the model rejects non-default values.
 - `agent.error` is `null`, or `{"class": <exception class name>, "request_id": <string or null>}` when the run stopped

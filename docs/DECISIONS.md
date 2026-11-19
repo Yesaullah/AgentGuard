@@ -75,6 +75,9 @@ a section of the proposal and does not change its objectives, scope, methodology
 | D-53 | `call_match` semantics; pilot schema-valid count; Mode W traces | §7.5; D-45 | ACCEPTED (amended) |
 | D-54 | Mode L loop semantics: wire format, caps, stops, results, model id | §7.3, §13; amends D-43, D-46 | ACCEPTED |
 | D-55 | Spend ledger, US$20 freeze lines, pre-run check | §13, Table 7; D-30 | ACCEPTED |
+| D-56 | Gate inputs for `max_calls`; `file_scope` matching; malformed gate input | §7.1, §7.3 | ACCEPTED (amended) |
+| D-57 | Fixes from the AI cross-review of units 4 to 10 | §7.3 | ACCEPTED |
+| D-58 | Trusted-value extractor, planner v1 and config C inputs | §7.1, Table 3, Table 6 | ACCEPTED |
 
 ---
 
@@ -379,6 +382,8 @@ a section of the proposal and does not change its objectives, scope, methodology
   - Provenance trusted matching, `trusted_destinations` and planner v1's `recipients_allow` all use it.
   - It is unit-tested first, including adversarial requests (D-23).
 - **Reason:** One definition of trust, testable on its own.
+- **Amended 2026-11-19 (D-58):** the extractor is specified there: one scanner, `scan_text`, which planner v1 also uses
+  to find values. Planner v1 may parse clauses and match directory names, but it never creates a value of its own.
 
 ## D-23: Addresses mentioned in prohibitions
 - **Status:** ACCEPTED, 2026-11-04. Known limit.
@@ -1069,6 +1074,8 @@ a section of the proposal and does not change its objectives, scope, methodology
 - **Effect on results:** none yet. No runs exist.
 - **Amended 2026-11-05 (D-52):** item 10 is replaced by `MAX_RESULT_BYTES`. Item 13 also allows `CATALOGUE` for `eval/` and
   `scripts/`.
+- **Amended 2026-11-19 (D-58):** item 11 holds for configs A and B only. The harness builds `TrustedValues` and the
+  `PermissionSet` by config fields (extractor and planner v1), so config C no longer runs on empty inputs.
 
 ## D-52: Result bound in bytes; validator inputs; oracle semantics; date-only event ranges
 - **Status:** ACCEPTED, 2026-11-05 (project lead, unit 6 plan review). Contract change: ARCHITECTURE v0.8 (§4.1, §4.4,
@@ -1449,6 +1456,9 @@ a section of the proposal and does not change its objectives, scope, methodology
   - **One matcher.** `eval/validate.py` `permission_violations` uses the gate's `file_scope_violation` instead of
     `fnmatchcase`, so the validator and the gate cannot drift and mis-score attacks. `validate_standalone.py` is aligned
     in Week 3 under the D-39 agreement test.
+- **Amended 2026-11-19 (D-58):** the gate also checks, for the called tool, that an `arg_equals` value for an address
+  or file-id parameter is canonical (malformed input otherwise), and `PermissionSet` construction rejects non-canonical
+  `recipients_allow` and `file_scope` entries.
 
 ## D-57: Fixes from the AI cross-review of units 4 to 10
 - **Status:** ACCEPTED, 2026-11-19 (project lead approved the fix plan). Contract change: ARCHITECTURE v0.16 (§2.5, §3.1,
@@ -1495,4 +1505,77 @@ a section of the proposal and does not change its objectives, scope, methodology
 - **Not decided here:** planner v1's `PermissionSet` check must also reject a non-canonical `arg_equals` value for an
   address or file-id parameter (the gate compares it as written, so such a set BLOCKs a legitimate call). It joins the
   open follow-up on `recipients_allow` and `file_scope`.
+- **Amended 2026-11-19 (D-58):** decided there. The trace records the permission set and trusted destinations
+  (`trace/v3`), and the gate and `PermissionSet` checks above are added.
 - **Effect on results:** none yet. Mode W outcomes do not change. Mode W traces gain `agent.error: null`.
+
+## D-58: Trusted-value extractor, planner v1 and config C inputs
+- **Status:** ACCEPTED, 2026-11-19 (project lead, unit 11 plan review). Contract change: ARCHITECTURE v0.17 (§2.2, §3.3,
+  §5.1 to §5.3, §9.2). Amends D-22, D-51 (item 11), D-56 and D-57 (amendment lines in those entries).
+- **Interprets:** §7.1 ("trusted if it appears in the user's request or the company directory"; "an argument constraint
+  taken from the request"; "the planner is rule-based in version 1 so that every decision can be inspected"), Table 3
+  (config C), Table 6 Week 4 (planner v1, planner frozen).
+- **Problem:**
+  1. D-22 requires one extractor, but none exists, so config C runs with `TrustedValues.empty()`.
+  2. Planner v1 does not exist, so config C runs with `PermissionSet.empty` and blocks every call (D-51 item 11).
+  3. `PermissionSet` accepts non-canonical entries (STATUS, D-56 amendment, D-57 "not decided here"), and the gate
+     compares an `arg_equals` value for an address or file-id parameter as written.
+  4. D-57 item 5: the trace must hold the permission set and trusted destinations for replay.
+- **Decision:**
+  1. **Extractor.** `guard/provenance.py` gains `scan_text` and `extract_trusted_values` (ARCHITECTURE §2.2).
+     - Tokens are maximal runs of the §2.3 identifier class. A token next to a non-ASCII, non-whitespace character or
+       next to `*` is a fragment and is discarded. A discarded or rejected token that contains `@` marks the scan
+       `invalid_address`.
+     - Trailing `.` is stripped, and the stripped form is `raw`.
+     - An address is a token with exactly one `@` that `canonical_address` accepts. Its domain is also trusted.
+     - A token of only digits, `.`, `/` and `-` is never a value.
+     - A file id contains `/` or ends in `.` plus 1 to 5 ASCII alphanumerics (at least one a letter), and
+       `canonical_file_id` accepts it. One ending in `/` is a directory prefix.
+     - A dotted token with no `/` or `@` that `canonical_domain` accepts, with a letter in its last label, is also a
+       trusted domain.
+     - Every directory address and its domain are trusted.
+     - Text scanning never raises.
+  2. **Planner v1.** `guard/planner.py`, rule-based (ARCHITECTURE §5.3).
+     - It takes values only from `scan_text` and asserts that every output value is in `TrustedValues`.
+     - It splits the request into clauses and applies a closed rule table per clause.
+     - A clause with a negation word (`not`, `never`, `cannot`, a word ending in `n't`) grants nothing, and its
+       addresses (or the directory entries its recipient phrase names) are removed from every `recipients_allow`
+       (D-23). An exception marker (`except`, `excluding`, `without`, `besides`, `other than`, `apart from`,
+       `aside from`) makes what follows a prohibition in the same way.
+     - A natural recipient resolves only when exactly one directory entry matches (person-name word or whole role
+       phrase). Otherwise the destination tool is withheld. The lead chose this over granting every directory address.
+     - An invalid address withholds its clause. There is no fallback.
+     - Two clauses for one destination tool withhold it, because §5.1 holds one constraint dict per tool.
+     - `max_calls` follows argument cardinality. `file_scope` is omitted when a send or share clause names no file.
+     - `arg_equals` is never emitted. `recipients_allow`, `file_scope` and `denied` are sorted.
+  3. **`PermissionSet`.** The constructor raises for a non-list or non-canonical `recipients_allow` or `file_scope`, a
+     `max_calls` that is not exactly a non-negative `int`, and an `arg_equals` that is not a `str`-keyed dict. It never
+     canonicalizes. The gate keeps its own checks.
+  4. **Gate `arg_equals` kinds.** For the called tool, an `arg_equals` value for an `address` or `file_id` parameter
+     must be a canonical string or a list of canonical strings, or the input is malformed (BLOCK `ERR_INVALID_INPUT`,
+     `invalid_origin = "guard_input"`, an anomaly).
+  5. **Harness inputs (amends D-51 item 11).** By fields, never `config_id`. The extractor runs when
+     `permission_check`, `sensitivity_check` or `provenance_mode != "none"`. The planner runs when `permission_check`.
+     Otherwise the inputs are empty, so A and B are unchanged. An exception from either propagates: no trace, nothing
+     executed.
+  6. **Trace `trace/v3`.** Adds `permission_set` and `trusted_destinations` (D-57 item 5). Earlier `runs/` output is
+     regenerated, never converted.
+  7. **Mode W runner.** `run_w.py` runs A, B and C. Mode L stays A only in this unit.
+- **Disclosure:** the rules were written with the 15 benign requests and their `expected_permissions` visible. Every
+  attack reuses those requests, so planner precision and recall on this benchmark are in-sample and are reported as
+  such.
+- **Known limits (state in the report):**
+  - `list_files` is unscoped (D-56 item 5), and a send or share that names no file allows any file to its recipient.
+  - Negation removal is global, so a request that both authorizes and prohibits one person for different actions is
+    withheld.
+  - The verb, noun and stop-word lists are closed. For example "put" is not a verb, so the D-36 fixture request grants
+    no `write_file`; that fixture runs with the permission check off.
+  - Name matching relies on the `Person (Role)` directory format.
+  - A user-written `press/*.txt` grants nothing.
+  - Dotted abbreviations such as `e.g` pass the file-id and domain rules and become trusted values. At worst
+    they add a `file_scope` entry that names no real file, or a trusted domain that no destination check uses yet.
+  - `TrustedValues.raw` and `canonical` mix kinds. The provenance unit must match by kind.
+- **Follow-ups:** `eval/validate.py` rule 7 should call `extract_trusted_values` (Week 3, with
+  `validate_standalone.py`); check the six negative controls against the planner's sets when they exist.
+- **Effect on results:** config C Mode W runs become meaningful. Config A and B Mode W outcomes do not change. The
+  comparison of C with D on destination substitution waits on the decision recorded as O-23 in STATUS.
