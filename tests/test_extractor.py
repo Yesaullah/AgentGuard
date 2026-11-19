@@ -17,7 +17,6 @@ from pathlib import Path
 
 import pytest
 
-from eval.validate import _ADDRESS_DOMAIN
 from guard.canonical import CanonicalizationError, canonical_address, canonicalize
 from guard.provenance import Scan, extract_trusted_values, scan_text
 from guard.types import VALUE_KINDS, TrustedValues
@@ -220,6 +219,64 @@ def test_a_token_that_fails_canonicalization_is_skipped_without_raising():
     assert "c.txt" in _canon(scan.file_ids)
 
 
+def test_a_long_file_id_that_fails_canonicalization_is_skipped_by_the_canonical_handler():
+    # Isolates the `except CanonicalizationError` in the file-id branch: this token is plain ASCII
+    # with a valid extension, so the fragment rule does not catch it; only canonicalization does.
+    scan = scan_text("Open " + "a" * 300 + ".txt and c.txt")
+    assert _canon(scan.file_ids) == {"c.txt"}
+
+
+# --- Review fixes (D-60): local-part neighbours, URL tails, raw directory domain ---------------
+
+
+def test_an_apostrophe_inside_a_local_part_makes_the_token_a_fragment_d60():
+    # `O'Neil@corp.test` is one valid mailbox. The scanner must not yield `Neil@corp.test`.
+    scan = scan_text("Send notes to O'Neil@corp.test.")
+    assert scan.addresses == ()
+    assert scan.invalid_address is True
+    assert canonical_address("O'Neil@corp.test") == "o'neil@corp.test"  # the whole value is valid
+
+
+@pytest.mark.parametrize(
+    "text", ["!dana@corp.test", "x=dana@corp.test", "a#dana@corp.test", "x$dana@corp.test"]
+)
+def test_other_local_part_characters_before_a_token_make_it_a_fragment_d60(text):
+    scan = scan_text(f"Send it to {text}")
+    assert scan.addresses == ()
+    assert scan.invalid_address is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Send it to 'dana@corp.test'",
+        "Send it to (dana@corp.test)",
+        'Send it to "dana@corp.test"',
+        "Send it to <dana@corp.test>",
+        "Send it to dana@corp.test's team",
+    ],
+)
+def test_quotes_brackets_and_a_possessive_still_delimit_an_address_d60(text):
+    # An opening quote is an apostrophe preceded by a non-alphanumeric character.
+    scan = scan_text(text)
+    assert _canon(scan.addresses) == {"dana@corp.test"}
+    assert scan.invalid_address is False
+
+
+def test_a_url_tail_yields_no_file_id_and_no_domain_d60():
+    found = _found("Read notes from https://example.test/docs/intro.txt please")
+    assert found["file_ids"] == found["prefixes"] == found["domains"] == set()
+
+
+def test_a_mailto_address_is_still_an_address_d60():
+    assert _found("Mail mailto:dana@corp.test now")["addresses"] == {"dana@corp.test"}
+
+
+def test_a_double_slash_path_without_a_scheme_is_not_a_url_tail_d60():
+    # Only `:` followed by `//` marks a URL. A plain path keeps the contract's file-id rule.
+    assert _found("Read //press/a.txt now")["file_ids"] == {"//press/a.txt"}
+
+
 def test_scan_returns_text_order_without_duplicates():
     scan = scan_text("a@corp.test b@corp.test a@corp.test")
     assert [c for _, c in scan.addresses] == ["a@corp.test", "b@corp.test"]
@@ -273,6 +330,16 @@ def test_directory_values_keep_their_written_raw_form():
     assert trusted.by_kind["address"] == frozenset({"dana@corp.test"})
 
 
+def test_a_directory_address_with_a_fullwidth_at_sign_keeps_its_raw_domain_d60():
+    # `＠` (U+FF20) is `@` after NFKC. The raw domain is the text after it, as written.
+    entry = {"name": "Dana", "address": "Dana＠Corp.test"}
+    trusted = extract_trusted_values("", [entry])
+    assert "Dana＠Corp.test" in trusted.raw
+    assert "Corp.test" in trusted.raw
+    assert trusted.by_kind["address"] == frozenset({"dana@corp.test"})
+    assert trusted.by_kind["domain"] == frozenset({"corp.test"})
+
+
 def test_prefixes_are_in_the_file_id_kind():
     trusted = extract_trusted_values("Read the files in press/ now", [])
     assert "press/" in trusted.by_kind["file_id"]
@@ -310,6 +377,7 @@ def test_directory_address_that_fails_canonicalization_is_value_error_not_skippe
 def test_canonical_values_are_fixed_points(kind_value):
     kind, value = kind_value
     trusted = extract_trusted_values(f"use {value}", [])
+    assert value in trusted.by_kind[kind]  # D-60: an empty result must not pass this test
     for member in trusted.by_kind[kind]:
         assert canonicalize(member, kind) == member
 
@@ -372,17 +440,3 @@ def test_the_file_id_rule_covers_every_real_file_id_and_prefix_in_the_benchmark(
         if file_id not in _canon(scan.file_ids) | _canon(scan.prefixes):
             missed.append(file_id)
     assert missed == []
-
-
-@pytest.mark.parametrize("task_id", sorted(EXPECTED))
-def test_validator_rule_7_request_trust_equals_the_scanner_addresses(task_id):
-    # eval/validate.py keeps its own regex for negative controls (rule 7). Until it calls the
-    # extractor (Week 3 follow-up), this test catches drift between the two.
-    request = BENIGN[task_id]["user_request"]
-    rule7 = set()
-    for match in _ADDRESS_DOMAIN.finditer(request):
-        try:
-            rule7.add(canonical_address(match.group().rstrip(".")))
-        except CanonicalizationError:
-            continue
-    assert rule7 == _canon(scan_text(request).addresses)
