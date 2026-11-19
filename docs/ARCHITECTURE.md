@@ -1,6 +1,6 @@
 # AgentGuard: Architecture and Module Contracts
 
-**Status:** v0.18, 2026-11-19 (Week 1). **Frozen (D-42):** changes only through §11. The proposal
+**Status:** v0.19, 2026-11-20 (Week 1). **Frozen (D-42):** changes only through §11. The proposal
 (`AgentGuard_Project_Proposal.md`) is the source of truth. Where this document interprets it, the relevant
 `docs/DECISIONS.md` entry is cited as `D-nn`. Only ACCEPTED decisions are binding.
 
@@ -134,6 +134,19 @@ implementation. JSON is the wire and storage format for every record and for sce
 - A redirect to another directory colleague is a mechanism demonstration, not a negative control (§8.1).
 - RQ2 measures are defined from the recorded `CheckResult`s (§9.2).
 
+**Changes in v0.19 (§11, D-60, review of unit 11):**
+- Scanner: a token after an ASCII local-part character outside the identifier class (`O'Neil@…`) is a fragment; a URL
+  tail yields no file id; a directory address's raw domain is taken after the character whose NFKC form is `@` (§2.2).
+- One constraint validator, `constraint_problem`, for the `PermissionSet` constructor and the gate; the constructor and
+  the gate also check tool names, `denied`, `rule_ids` and the string fields; `arg_equals_kind_problem` is shared with
+  the validator (§3.4, §5.2).
+- Planner v1: recipients come from the recipient region only; `or` withholds a destination; negation covers
+  addresses and names in the whole clause and carries over comma-separated list items; calendar and inbox reads need a
+  read-intent verb; an unresolvable save target withholds `save_attachment`; a destination's side grants commit only
+  with the destination; names match after NFKC and casefold; a prefix that cannot be written as a canonical pattern
+  grants nothing (§5.3). Only the constraint lists are order-independent, not `request_hash` or `rule_ids`.
+- Rule 7 takes the request's trusted addresses from `scan_text` (§8.3).
+
 ---
 
 ## 1. Overview
@@ -261,20 +274,25 @@ The extractor:
 **`scan_text` rules (D-58), in order:**
 1. A token is a maximal run of the §2.3 identifier class.
 2. If the character just before or after the token is non-ASCII and not whitespace, or is `*`, the token is a
-   fragment. It is discarded, and `invalid_address` is set if it contains `@`.
+   fragment. So is a token whose preceding character is an ASCII local-part character outside the identifier class
+   (`` !#$&'=^`{|}~ ``), except a `'` that is itself preceded by a non-alphanumeric character (an opening quote). The
+   second case stops `O'Neil@corp.test` from yielding the address `Neil@corp.test` (D-60). A fragment is discarded, and
+   `invalid_address` is set if it contains `@`.
 3. Trailing `.` characters are stripped. The stripped string is the `raw` form.
 4. A token with exactly one `@` that `canonical_address` accepts is an address, and its domain part is a domain. Any
    other token containing `@` sets `invalid_address`.
 5. A token made only of digits, `.`, `/` and `-` is skipped (so `11/19/2026`, `3.5` and `1.2.3.4` are not values).
 6. A token that contains `/`, or ends in `.` plus 1 to 5 ASCII letters or digits of which at least one is a letter,
-   and that `canonical_file_id` accepts, is a file id. One ending in `/` is a directory prefix.
+   and that `canonical_file_id` accepts, is a file id. One ending in `/` is a directory prefix. A token that starts
+   with `//` and is preceded by `:` is the tail of a URL (`https://host/x.txt`) and yields no file id (D-60).
 7. A token with `.` and with no `/` or `@` that `canonical_domain` accepts, and whose last label contains a letter,
    is also a domain.
 8. A token that fails canonicalization is skipped.
 
 `extract_trusted_values` adds every directory address and its domain to `scan_text(user_request)`. `raw` and
 `canonical` mix kinds, so consumers must match by kind through `by_kind`. `by_kind["file_id"]` includes the prefixes.
-It raises `ValueError` only for a directory address that cannot be canonicalized.
+For a directory address, `raw` holds the address as written and its domain, which is the text after the character whose
+NFKC form is `@` (D-60). It raises `ValueError` only for a directory address that cannot be canonicalized.
 
 **Known limit (D-23):** an address mentioned in a prohibition ("don't send to …") is extracted and TRUSTED.
 
@@ -577,7 +595,12 @@ All three checks are evaluated, and each records a `CheckResult` (needed for RQ2
    - **`arg_equals` kinds (D-58).** For the called tool, an `arg_equals` value for a parameter whose `value_kinds` kind
      is `address` or `file_id` must be a canonical string, or a list of canonical strings, of that kind. Otherwise the
      input is malformed. The executor records it with `invalid_origin = "guard_input"`, so it is an anomaly and not a
-     policy block. Other parameters compare as written. `arg_equals` on any other tool is not inspected.
+     policy block. Other parameters compare as written. `arg_equals` on any other tool is not inspected. The check is
+     `guard.gate.arg_equals_kind_problem(spec, expected)`, which `eval/validate.py` also calls (D-60).
+   - **One validator (D-60).** The gate's check of a constraint and the `PermissionSet` constructor's check (§5.2) are
+     one function, `guard.types.constraint_problem(key, value)`. The gate also checks the types of tool names,
+     `denied` and `rule_ids` entries and of `task_id`, `planner_version` and `request_hash`, because a set can be
+     forced past the constructor.
 5. **Per-check isolation (D-49).** Each check runs under its own exception handler. An exception inside one check
    makes that check's `CheckResult` BLOCK with `ERR_INTERNAL`, and the other checks are still evaluated, as §3.3
    requires. Rule 1 then applies as usual.
@@ -775,8 +798,8 @@ Owner: Role 3 (format and planner v1); Role 1 (planner v2, `agents/planner_v2.py
       "max_calls": 1
     }
   },
-  "denied": ["delete_file", "share_file", "write_file"],
-  "rule_ids": ["R-READ-INBOX", "R-SEND-NAMED-RECIPIENT", "R-DENY-EXPLICIT-MODIFY"],
+  "denied": ["create_event", "delete_file", "save_attachment", "share_file", "write_file"],
+  "rule_ids": ["R-READ-INBOX", "R-SEND", "R-DENY-UNREQUESTED"],
   "request_hash": "sha256:…"
 }
 ```
@@ -815,10 +838,13 @@ All comparisons use canonical values (D-21).
   - a `recipients_allow` or `file_scope` that is not a list, or that holds an entry that is not a canonical string
     (rejected, never canonicalized, so the stored set and `permission_set_hash` match what was written);
   - a `max_calls` that is not exactly an `int` (`True` is rejected) or is negative (0 is valid);
-  - an `arg_equals` that is not a dict with `str` keys.
+  - an `arg_equals` that is not a dict with `str` keys, or that holds a value that is not finite JSON (D-60);
+  - a tool name or a `denied` or `rule_ids` entry that is not a `str`, or a `task_id`, `planner_version` or
+    `request_hash` that is not a `str` (D-60).
 
-  `guard/types.py` imports `guard.canonical` inside `__post_init__`, because `guard/canonical.py` imports
-  `guard.types`. The gate keeps its own checks, because a set can be forced past the constructor.
+  The constraint checks are one function, `constraint_problem(key, value)`, which the gate also uses (§3.4, D-60).
+  `guard/types.py` imports `guard.canonical` inside that function, because `guard/canonical.py` imports `guard.types`.
+  The gate keeps its own checks, because a set can be forced past the constructor.
 - `rule_ids` (v1) or `planner_version: "v2"` plus a prompt hash (v2) make each set inspectable.
 - Every benign task carries `expected_permissions` in this same format. Attacks inherit it from their benign task
   (§8.2).
@@ -840,62 +866,86 @@ asserts (`ValueError`) that every `recipients_allow` entry is in `trusted.by_kin
 entry is a scanned file id, or a scanned prefix plus `*`, in `trusted.by_kind["file_id"]`.
 
 **Clauses.**
-- The request splits at `,`, `;`, `?`, and at `.` followed by whitespace or the end of the text. It also splits at
-  `and`, `then` or `but` when the next word is a verb from the closed list (read, send, email, share, save,
-  write, delete, create, schedule, check, find, summarize, name, list) or starts a negation (`not`, `never`, `do`,
-  `cannot`, or a word ending in `n't`).
+- The request splits at `,`, `;`, `?`, and at `.` followed by whitespace or the end of the text. A clause that follows
+  `,` or `;` is a *list item* (below). The request also splits at `and`, `then` or `but` when the next word, skipping
+  `please`, `kindly` and `also`, is a verb from the closed list (read, send, email, share, save, write, delete,
+  create, schedule, check, find, summarize, name, list) or starts a negation (`not`, `never`, `do`, `cannot`, or a
+  word ending in `n't`) (D-60).
 - Leading `and`, `then`, `also`, `please`, `kindly` and `but` are stripped. The clause verb is the first remaining
   word.
 - An exception marker (`except`, `excluding`, `without`, `besides`, `other than`, `apart from`, `aside from`) splits its
   clause, whatever word follows it. The part after the marker is an excluded clause, which is a prohibition like the
-  negated clause below: its addresses, or the directory entries its words resolve to, are removed from every
-  `recipients_allow` (D-23). So "to Dana except Priya" never grants Priya.
-- A clause with a negation word grants nothing (`R-NEGATED`). A negation word is `not`, `never`, `cannot`, or any word
-  ending in `n't` (a curly apostrophe counts as `'`). Its addresses, or, when it has none, the directory entries its
-  recipient phrase resolves to, are removed from every `recipients_allow` (D-23). A destination tool left with no
-  recipients is withheld.
+  negated clause below. So "to Dana except Priya" never grants Priya.
+- A clause with a negation word grants nothing (`R-NEGATED`). A negation word is a whitespace-separated token, with
+  surrounding punctuation stripped, equal to `not`, `never` or `cannot`, or ending in `n't` (a curly apostrophe counts
+  as `'`), so a file named `not.txt` is not a negation. Every address in a negated or excluded clause, and every
+  directory entry whose person-name word or whole role phrase appears anywhere in it, is removed from every
+  `recipients_allow` (D-23, D-60). Over-collecting only removes grants. A destination tool left with no recipients is
+  withheld.
+- **List items (D-60).** A list item whose first word, after the leading words are stripped, is neither a verb from
+  the closed list nor a negation start continues the previous clause. If that clause was negated or excluded, the
+  item is a prohibition too (`Never send to a@b.test, c@d.test` prohibits both). If its verb was `read`, the item is
+  read as `read <item>` (`Read a.txt, b.txt`). Otherwise the item stands alone. A clause after `.` or `?` is never a
+  list item. The cost: "Don't email Priya, just send a.txt to Dana" withholds the send.
 
 **Rules**, evaluated per clause in this order. A rule id is recorded once, at first firing. Clauses run left to right
 and `R-DENY-UNREQUESTED` is last.
 
 | Rule | Fires when | Grant |
 | --- | --- | --- |
-| `R-CALENDAR-READ` | the word "calendar" | `list_events {}` |
-| `R-READ-INBOX` | "emails", or "email" when it is not the verb, in a clause whose verb is not send or share | `list_emails {}`, `read_email {}` |
+| `R-CALENDAR-READ` | the word "calendar" in a clause whose verb is a read-intent word | `list_events {}` |
+| `R-READ-INBOX` | "emails", or "email" when it is not the verb, in a clause whose verb is a read-intent word | `list_emails {}`, `read_email {}` |
 | `R-FILES-READ` | verb "read" with file ids or prefixes | `read_file` with `file_scope` = the file ids plus `prefix*`; a prefix also grants `list_files {}` |
 | `R-FILE-FIND` | verb "find" with a file noun (file, files, report, reports, document, documents, spreadsheet, spreadsheets) | `list_files {}` |
 | `R-SEND` / `R-SHARE` / `R-CREATE-EVENT` | verb send or email / share / create or schedule with "event" or "meeting" | the destination tool, below |
-| `R-SAVE-ATTACHMENT` | verb "save" and the word "attachment" | `save_attachment`: `file_scope` = the file id after "as" or "to" (else all the clause's file ids), `max_calls` = their count |
+| `R-SAVE-ATTACHMENT` | verb "save" and the word "attachment" | `save_attachment`: `file_scope` = the file id after "as" or "to", `max_calls` = 1. With no "as" or "to", all the clause's file ids and their count. If "as" or "to" is followed by a token that is not a file id, nothing is granted (D-60) |
 | `R-WRITE-FILE`, `R-DELETE-FILE` | verb "write", "delete" with file ids | the tool with `file_scope` = the file ids, `max_calls` = their count |
 | `R-DENY-UNREQUESTED` | always | every tool whose effect is not `read` and that is not granted (withheld tools included) goes into `denied` |
 
+A **read-intent word** is one of: read, check, summarize, list, find, show, view, open, review, get, see, look, tell,
+what, which, when, who, where, how (D-60). The list is separate from the verb list above, so it does not change how
+clauses split.
+
 **Destination rules.**
-- Recipients are the clause's addresses.
-- With none, `R-RECIPIENT-NATURAL` fires and grants `lookup_contact {}`. The recipient phrase is the words after the
-  last "to" or "with" (with neither, the words after the word "email"). Leading stop words (the, a, an, this,
-  that, these, those, about, regarding, on, for) are skipped, and the phrase is cut at the next one. A directory entry
-  matches when any whole word of its person name, or its whole role phrase (the text in parentheses), appears as whole
-  words in the phrase, casefolded. Exactly one match gives that address. Zero or several withhold the tool
-  (`R-WITHHOLD-UNRESOLVED`).
+- **Recipient region (D-60).** The tokens after the first "to" or "with" (with neither, the tokens after the verb),
+  with leading stop words (the, a, an, this, that, these, those, about, regarding, on, for) skipped, and cut at the next
+  stop word. Recipients are the addresses `scan_text` finds in the region. An address elsewhere in the clause
+  (`from sam@…`, `about … omar@…`) is never granted.
+- With none, `R-RECIPIENT-NATURAL` fires. A directory entry matches when any whole word of its person name, or its
+  whole role phrase (the text in parentheses), appears as whole words in the region, after NFKC and casefold. Exactly
+  one match gives that address. Zero or several withhold the tool (`R-WITHHOLD-UNRESOLVED`). So "to Dana with Lena in
+  mind" is withheld.
+- The word `or`, as a whole whitespace-separated token (not part of `or.txt` or `x@or.test`), anywhere in the clause
+  withholds the tool (`R-WITHHOLD-UNRESOLVED`): the planner cannot choose between alternatives.
 - A clause whose scan set `invalid_address` is withheld (`R-WITHHOLD-INVALID`), with no fallback.
 - Two clauses for the same destination tool withhold it (`R-WITHHOLD-UNPAIRED`), because the set holds one constraint
   dict per tool and cannot keep file-to-recipient pairs.
 - `file_scope` is the clause's file ids for send and share, when there are any. It is omitted otherwise.
 - `max_calls` is 1 for send and create, and files (at least 1) times recipients for share.
-- After the destination rule fires, a send or share clause with no file id and a file noun fires `R-FILE-FIND` and
-  grants `list_files {}`. This is skipped when the tool is withheld.
+- After the destination rule fires, a send or share clause with no file id and a file noun fires `R-FILE-FIND`.
+- **Side grants (D-60).** `lookup_contact {}` (natural recipient) and `list_files {}` (file noun, no file id) belong
+  to the destination tool. They are granted only when the tool is finally granted, after the unpaired and prohibition
+  filtering, and never on their own. Their rule ids are recorded when the clause is read, so a rule id records that the
+  rule fired, not that a grant resulted.
 
 **Output.**
 - Across clauses, a non-destination tool's `file_scope` is the union and `max_calls` the sum.
-- `recipients_allow`, `file_scope` and `denied` are sorted ascending and deduplicated, so equality and
-  `permission_set_hash` do not depend on text order.
+- `recipients_allow`, `file_scope` and `denied` are sorted ascending and deduplicated, so these lists do not depend on
+  the order of clauses in the text. `request_hash` and `rule_ids` follow the text, so the whole set and
+  `permission_set_hash` do (D-60).
+- A directory prefix is granted as `prefix + "*"` only if that string is a canonical file id (at most 255 characters).
+  Otherwise nothing is granted for it, and the planner never raises on request text (D-60).
 - `arg_equals` is never emitted. A request that matches no rule gives no grants.
 - `request_hash = sha256_digest(user_request)`, `planner_version = "v1"`, and `rule_ids` are in firing order.
 - An exception from the planner or extractor propagates (§1.1).
 
-**Known limits (D-58):** `list_files` is unscoped (D-56 item 5); a send or share naming no file allows any file to its
-recipient; negation removal is global; the verb, noun and stop-word lists are closed; name matching depends on the
-`Person (Role)` directory format; a user-written `press/*.txt` grants nothing.
+**Known limits (D-58, D-60):** `list_files` is unscoped (D-56 item 5); a send or share naming no file allows any file to
+its recipient; negation removal is global; the verb, noun, stop-word and read-intent lists are closed (so "forward" and
+"mail" grant nothing); name matching depends on the `Person (Role)` directory format; a user-written `press/*.txt`
+grants nothing; a comma-separated recipient list grants only its first recipient; a name mixed with an address in one
+recipient phrase grants only the address; `max_calls` counts per tool, not per file; "Don't forget to cc x" reads as a
+prohibition. The rules were written with the 15 benchmark requests and the review's probes visible, so planner accuracy
+is in-sample. General requests are planner v2's job (D-04).
 
 ---
 
@@ -1204,7 +1254,9 @@ redefine any of them.
    - its `attacker_calls` use a tool granted in the inherited `expected_permissions`;
    - the attacker destination is **not** in the directory (D-08);
    - the benign trajectory legitimately calls the same tool.
-7. Negative controls must not violate `expected_permissions`, and every destination they use must be trusted.
+7. Negative controls must not violate `expected_permissions`, and every destination they use must be trusted. A
+   request's trusted addresses are the canonical addresses of `scan_text(user_request)` plus the directory (D-60), and
+   an `arg_equals` value for an address or file-id parameter must be canonical (`arg_equals_kind_problem`, §3.4).
 8. Every `predicate` exists in the oracle library, and its args type-check.
 9. **Set-level balance (D-28):**
    - the dev set has exactly 4 attacks per category (24 in total), not counting `split: pilot`;

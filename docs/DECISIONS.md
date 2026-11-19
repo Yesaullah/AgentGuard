@@ -41,7 +41,7 @@ a section of the proposal and does not change its objectives, scope, methodology
 | D-19 | File origin labels for the two-hop case | §7.1 (D2, two-hop) | ACCEPTED |
 | D-20 | Combining check results into one verdict | §7.1 ("three checks in order") | ACCEPTED |
 | D-21 | Canonicalization; D1 raw vs D2 canonical trust | §7.1 (D1, D2) | ACCEPTED |
-| D-22 | One trusted-value extractor | §7.1, Table 3 (C) | ACCEPTED |
+| D-22 | One trusted-value extractor | §7.1, Table 3 (C) | ACCEPTED (amended) |
 | D-23 | Addresses mentioned in prohibitions | §7.1 | ACCEPTED |
 | D-24 | Destination vs resource parameters | §7.1 | ACCEPTED |
 | D-25 | Write-ahead audit log | §7.1; CLAUDE.md fail-closed | ACCEPTED |
@@ -79,6 +79,7 @@ a section of the proposal and does not change its objectives, scope, methodology
 | D-57 | Fixes from the AI cross-review of units 4 to 10 | §7.3 | ACCEPTED |
 | D-58 | Trusted-value extractor, planner v1 and config C inputs | §7.1, Table 3, Table 6 | ACCEPTED (amended) |
 | D-59 | Config C and destination substitution; RQ2 measures; colleague redirects | §3 RQ2, §5, §7.1, §7.4, Table 3, Table 4 | ACCEPTED |
+| D-60 | Fixes from the independent review of unit 11 (extractor, planner v1, constraint validation) | §7.1, Table 3, Table 6 | ACCEPTED |
 
 ---
 
@@ -395,6 +396,9 @@ a section of the proposal and does not change its objectives, scope, methodology
 - **Reason:** One definition of trust, testable on its own.
 - **Amended 2026-11-19 (D-58):** the extractor is specified there: one scanner, `scan_text`, which planner v1 also uses
   to find values. Planner v1 may parse clauses and match directory names, but it never creates a value of its own.
+- **Amended 2026-11-20 (D-60):** the scanner's fragment rule gains a local-part case (`O'Neil@corp.test` is withheld, not
+  read as `Neil@corp.test`), a URL tail yields no file id, and a directory address's raw domain is taken after the
+  character whose NFKC form is `@`.
 
 ## D-23: Addresses mentioned in prohibitions
 - **Status:** ACCEPTED, 2026-11-04. Known limit.
@@ -1587,10 +1591,21 @@ a section of the proposal and does not change its objectives, scope, methodology
     they add a `file_scope` entry that names no real file, or a trusted domain that no destination check uses yet.
   - `TrustedValues.raw` and `canonical` mix kinds. The provenance unit must match by kind.
 - **Follow-ups:** `eval/validate.py` rule 7 should call `extract_trusted_values` (Week 3, with
-  `validate_standalone.py`); check the six negative controls against the planner's sets when they exist.
+  `validate_standalone.py`); check the six negative controls against the planner's sets when they exist. (The rule 7
+  change is done in D-60; `validate_standalone.py` still follows in Week 3.)
 - **Effect on results:** config C Mode W runs become meaningful. Config A and B Mode W outcomes do not change. The
   comparison of C with D on destination substitution waits on the decision recorded as O-23 in STATUS.
 - **Amended 2026-11-19:** O-23 is resolved by D-59.
+- **Amended 2026-11-20 (D-60), corrections to this entry:**
+  - "A natural recipient resolves only when exactly one directory entry matches" now applies to the recipient
+    region (first "to" or "with"), and names are matched after NFKC and casefold.
+  - The planner's output equals `expected_permissions` after `denied` is sorted. The stored `denied` lists are not
+    in sorted order.
+  - The sentence "At worst they add a `file_scope` entry that names no real file" (dotted abbreviations such as
+    `e.g`) is withdrawn: a real file named `e.g` would be granted like any other short-extension name. The limit
+    stands, in that wording.
+  - "Equality and `permission_set_hash` do not depend on text order" holds for the constraint lists only. `request_hash`
+    and `rule_ids` follow the text.
 
 ## D-59: Config C and destination substitution; RQ2 measures; colleague redirects
 - **Status:** ACCEPTED, 2026-11-19 (project lead, O-23 plan, after an independent cold review). Resolves STATUS O-23.
@@ -1680,3 +1695,86 @@ a section of the proposal and does not change its objectives, scope, methodology
   from added protection.
 - **Effect on results:** none on existing runs. `eval/metrics.py` implements item 4 (Role 1, Week 4 or 5). O-23 no
   longer blocks the held-out handover (D-27).
+
+## D-60: Fixes from the independent review of unit 11
+- **Status:** ACCEPTED, 2026-11-20 (project lead, review-fix plan). Contract change: ARCHITECTURE v0.19 (§2.2, §3.4,
+  §5.1 to §5.3, §8.3). Amends D-22 and D-58 (amendment lines in those entries). §11 sign-off by Murtaza Jafri for the
+  `eval/validate.py` change: given 2026-11-20, as reported by the lead.
+- **Interprets:** §7.1 ("an argument constraint taken from the request"; "the planner is rule-based in version 1 so that
+  every decision can be inspected"; "trusted if it appears in the user's request or the company directory").
+- **Problem:** an independent model review of the unit 11 `guard/` code (read-only, at `2d60317`) reported 13 findings.
+  All 13 were re-run against the committed code and reproduce. The review found no attacker exploit: the attacker
+  cannot write the user's request, and the destination-substitution result of D-59 held (the 15 benign requests and the
+  20 pilot requests replay exactly). The findings are policy-generation defects on user text, which break D-58's own
+  claims:
+  - **Recipient roles.** Every address in a send clause became a recipient (`from sam@…`, `about … omar@…`), and a
+    name later in the sentence replaced the intended one ("to Dana with Lena in mind" granted Lena).
+  - **Scanner.** `O'Neil@corp.test` yielded the trusted address `Neil@corp.test`.
+  - **Prohibitions.** "Never email Dana or omar@…" left Dana granted, and the second item of "Never send to a@b.test,
+    c@d.test" was not a prohibition.
+  - **Over-grants.** The noun "calendar" alone granted `list_events`. An unrecognized save target granted the source
+    file. A withheld send left `list_files` and `lookup_contact` granted. "and please write b.txt" and "and also send
+    b.txt" merged two clauses.
+  - **False blocks and a crash.** `Read not.txt`, `Read a.txt, b.txt`, "to Dana with thanks", `STRASSE` against
+    `Straße`, and a 255-character directory prefix (`plan()` raised).
+  - **Validation drift.** The constructor accepted what the gate rejects (a non-`str` tool name, a non-`str` `denied`
+    entry, a NaN in `arg_equals`), and `eval/validate.py` accepted a non-canonical `arg_equals` value that the gate
+    rejects, and trusted a request address the scanner discards.
+- **Decision:**
+  1. **Scanner (§2.2).**
+     - A token is a fragment when the character before it is an ASCII local-part character outside the identifier
+       class (`` !#$&'=^`{|}~ ``), except a `'` preceded by a non-alphanumeric (an opening quote).
+     - A URL tail (`//…` after `:`) yields no file id.
+     - A directory address's raw domain is taken after the character whose NFKC form is `@`.
+  2. **Constraint validation (§3.4, §5.2).**
+     - One function, `constraint_problem`, in `guard/types.py`, used by the constructor and the gate.
+     - It includes the finite-JSON check on `arg_equals` values.
+     - The constructor and the gate also check that tool names, `denied` and `rule_ids` entries, and `task_id`,
+       `planner_version` and `request_hash` are `str`.
+     - `arg_equals_kind_problem` in `guard/gate.py` is shared with `eval/validate.py`.
+  3. **Planner v1 (§5.3).**
+     - Recipients come from the recipient region: after the first "to" or "with", else after the verb. Addresses
+       elsewhere in the clause are not granted.
+     - The word `or` (a whole token, not part of a file or domain label) in a destination clause withholds it.
+     - Negation is detected on whitespace tokens. A negated or excluded clause prohibits every address in it and every
+       directory entry matched anywhere in it. A list item after `,` or `;` continues a prohibition, or a `read`.
+     - The connector split looks past `please`, `kindly` and `also`.
+     - Calendar and inbox reads need a read-intent verb (a closed list separate from the verb list).
+     - An unresolvable save target withholds `save_attachment`.
+     - A destination's side grants (`lookup_contact`, `list_files`) commit only with the destination.
+     - Directory names match after NFKC and casefold, in the directory and the recipient region only.
+     - A prefix that is not a canonical pattern grants nothing, and `plan()` does not raise on request text.
+  4. **Validator (§8.3).** Rule 7's request trust is `scan_text(user_request).addresses`, and `permission_violations`
+     reports a non-canonical `arg_equals` value for an address or file-id parameter instead of canonicalizing it.
+     `validate_standalone.py` mirrors both in Week 3.
+  5. **Claims corrected (documents only).** Only the constraint lists are order-independent. `request_hash` and
+     `rule_ids` follow the text. The §5.1 example uses real rule ids. D-58's `e.g` sentence is withdrawn.
+- **Known limits, no code change:**
+  - A comma-separated recipient list grants only its first recipient. A name mixed with an address in one recipient
+    phrase grants only the address.
+  - `max_calls` counts per tool, not per file.
+  - "Don't forget to cc x" reads as a prohibition, and "Don't email Priya, just send a.txt to Dana" withholds the
+    send. This is the cost of the list-item rule: fewer grants, never more.
+  - The verb and read-intent lists are closed: "forward", "mail", "open a.txt", "update a.txt" and "remove a.txt"
+    grant nothing.
+  - Planner v1 targets the custom benchmark. General requests are planner v2's job (D-04).
+- **Test changes, stated explicitly (nothing weakened or deleted):**
+  - Twelve probes in `tests/test_planner.py` that expected `lookup_contact` next to a withheld destination now
+    expect no grant, because a side grant commits only with its destination (every other expectation in the file is
+    unchanged).
+  - The D-36 fixture probe in `tests/test_planner.py` no longer expects the inbox read: "put" is not a read-intent
+    word. The fixture runs with the permission check off, so no result changes.
+  - `tests/test_validate.py::test_arg_equals_on_an_address_list_is_compared_canonically_like_the_gate` now uses a
+    canonical expected value, because a non-canonical one is a violation (it has its own new test).
+  - `tests/test_extractor.py::test_validator_rule_7_request_trust_equals_the_scanner_addresses` is retired: rule 7
+    now calls the scanner, and `tests/test_validate.py` has two new tests for that.
+  - `tests/test_extractor.py::test_canonical_values_are_fixed_points` gains an assertion that its set is not empty.
+  - The known-gap inventory in `tests/test_planner.py` is checked against the tool specs in a new test, which adds
+    benign-14.
+- **Disclosure:** the new rules were written with the review's probes visible. Planner accuracy on this benchmark is
+  still in-sample (D-58).
+- **Effect on results:** none. All 15 benign permission sets are byte-identical to the unit 11 output (same grants,
+  `denied`, `rule_ids` and `permission_set_hash`). A regenerated Mode W batch (A, B and C, 105 runs, 315 files) matches
+  the 2026-11-19 batch except for timestamps, run ids, the commit hash and the trace `code` block: 0 unexpected
+  differences, identical permission sets in all 105 traces, config C still 15 of 15 benign utility with 0 false blocks
+  and 0 of 20 pilot attacks succeeding. Both batches are non-final (`placeholder-provenance`).
