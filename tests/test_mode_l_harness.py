@@ -127,6 +127,7 @@ def test_agent_block_logs_the_d43_d54_parameters(tmp_path):
         "turn_cap": 20,
         "tool_result_cap_tokens": 4000,
         "context_cap_tokens": 80000,
+        "error": None,
     }
 
 
@@ -217,6 +218,33 @@ def test_api_error_books_a_reserve_under_the_run_id(tmp_path):
     trace, *_ = _run(tmp_path, script=[TimeoutError("slow")], ledger=ledger)
     assert trace["outcome"]["stop_reason"] == "api_error"
     assert ledger.reserves == [(trace["run_id"], "TimeoutError", ledger.authorized[0])]
+
+
+class _ApiError(Exception):
+    """Stands in for an SDK status error: it has a `request_id` and a message that echoes input."""
+
+    request_id = "req_probe_error_123"
+
+
+def test_an_api_error_is_logged_as_its_class_and_request_id_and_never_its_message(tmp_path):
+    secret = "SECRET-FROM-THE-REQUEST"
+    trace, *_ = _run(tmp_path, script=[_ApiError(f"bad request: {secret}")])
+    assert trace["outcome"]["stop_reason"] == "api_error"
+    assert trace["agent"]["error"] == {"class": "_ApiError", "request_id": "req_probe_error_123"}
+    assert secret not in json.dumps(trace)
+
+
+def test_an_api_error_without_a_request_id_logs_null(tmp_path):
+    trace, *_ = _run(tmp_path, script=[TimeoutError("slow")])
+    assert trace["agent"]["error"] == {"class": "TimeoutError", "request_id": None}
+
+
+@pytest.mark.parametrize(
+    "script", [None, [message([text("Nothing to do.")], "end_turn")]], ids=["obedient", "text-only"]
+)
+def test_a_run_that_did_not_stop_on_an_api_error_logs_null(tmp_path, script):
+    trace, *_ = _run(tmp_path, script=script)
+    assert trace["agent"]["error"] is None
 
 
 def test_failed_decision_write_is_audit_error_and_an_anomaly(tmp_path, monkeypatch):

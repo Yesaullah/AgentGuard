@@ -134,7 +134,8 @@ class LiveAgent:
         self.stop_details: dict | None = None
         self.final_answer = ""
         self.model_id_returned: str | None = None
-        self.error: str | None = None
+        self.error: str | None = None  # in memory only: it can echo request content
+        self.error_info: dict | None = None  # {"class", "request_id"} of an API error (D-57)
         self.turns: list[dict] = []
 
     # -- request --
@@ -192,6 +193,11 @@ class LiveAgent:
                 )
                 record, prompt_tokens = self._turn_record(turn, response, self._timer() - start)
             except Exception as exc:  # no retry (D-54 item 8)
+                request_id = getattr(exc, "request_id", None)
+                self.error_info = {
+                    "class": type(exc).__name__,
+                    "request_id": request_id if isinstance(request_id, str) else None,
+                }
                 try:
                     self._on_api_error(exc, bound)
                 except Exception as ledger_exc:

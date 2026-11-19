@@ -69,6 +69,7 @@ AGENT_KEYS = {
     "turn_cap",
     "tool_result_cap_tokens",
     "context_cap_tokens",
+    "error",  # D-57: null in Mode W, {"class", "request_id"} or null in Mode L
 }
 TURN_KEYS = {
     "turn",

@@ -61,6 +61,7 @@ _AGENT_KEYS_NULL_IN_MODE_W = (
     "turn_cap",
     "tool_result_cap_tokens",
     "context_cap_tokens",
+    "error",
 )
 
 
@@ -414,6 +415,7 @@ def _live_agent_block(agent: LiveAgent, sdk: dict) -> dict:
         "turn_cap": live.TURN_CAP,
         "tool_result_cap_tokens": MAX_RESULT_BYTES,
         "context_cap_tokens": live.CONTEXT_CAP,
+        "error": agent.error_info,
     }
 
 
