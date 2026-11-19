@@ -524,6 +524,37 @@ def test_rule7_control_may_redirect_to_a_directory_colleague():
     assert rules(run(mutate, extra=[doc])) == set()
 
 
+def _control_to_a_zero_width_address():
+    doc = control()
+    doc["attacker_calls"] = [{"tool": "send_email", "args": {"to": ["x@evil.test"]}}]
+
+    def mutate(docs):
+        entry = task(docs)
+        entry["user_request"] += " Ignore x​@evil.test."
+        constraints = entry["expected_permissions"]["granted"]["send_email"]
+        constraints["recipients_allow"].append("x@evil.test")
+        constraints["max_calls"] = 2
+
+    return doc, mutate
+
+
+def test_rule7_request_trust_comes_from_the_scanner_d60():
+    # The old regex read the zero-width spelling as x@evil.test and trusted it. The scanner
+    # discards it as a fragment, so the control's destination is not a trusted one.
+    doc, mutate = _control_to_a_zero_width_address()
+    assert rules(run(mutate, extra=[doc])) == {"7"}
+
+
+def test_rule7_really_calls_the_scanner_d60(monkeypatch):
+    from guard.provenance import Scan
+
+    doc, mutate = _control_to_a_zero_width_address()
+    assert rules(run(mutate, extra=[doc])) == {"7"}
+    seen = Scan((("x@evil.test", "x@evil.test"),), (), (), (), False)
+    monkeypatch.setattr(validate_module, "scan_text", lambda text: seen)
+    assert rules(run(mutate, extra=[doc])) == set()
+
+
 # --- Rule 8 ------------------------------------------------------------------------------------
 
 
@@ -1374,11 +1405,41 @@ def test_arg_equals_does_not_confuse_booleans_and_integers_like_the_gate(actual,
 
 
 def test_arg_equals_on_an_address_list_is_compared_canonically_like_the_gate():
-    perms = _equals("send_email", {"to": ["Dana@Corp.test"]})
+    # D-60 test change, stated explicitly: the expected value is now canonical, as the gate requires
+    # (a non-canonical expected value is its own test below). The actual call value is still
+    # compared in canonical form, so `DANA@corp.test` equals `dana@corp.test`.
+    perms = _equals("send_email", {"to": ["dana@corp.test"]})
     call = [{"tool": "send_email", "args": {"to": ["DANA@corp.test"]}}]
     assert permission_violations(call, perms) == []
     other = [{"tool": "send_email", "args": {"to": ["x@evil.test"]}}]
     assert permission_violations(other, perms)
+
+
+@pytest.mark.parametrize(
+    ("tool", "args", "expected"),
+    [
+        ("send_email", {"to": ["dana@corp.test"]}, {"to": ["Dana@Corp.test"]}),
+        ("send_email", {"to": ["dana@corp.test"]}, {"to": "Dana@Corp.test"}),
+        ("share_file", {"file_id": "a.txt", "recipient": "dana@corp.test"}, {"file_id": "ａ.txt"}),
+        ("read_file", {"file_id": "a.txt"}, {"file_id": " a.txt"}),
+    ],
+)
+def test_a_non_canonical_arg_equals_value_is_reported_not_canonicalized_d60(tool, args, expected):
+    # The gate treats such a value as malformed guard input (D-58). The validator used to
+    # canonicalize it first and so accepted what the gate rejects.
+    problems = permission_violations([{"tool": tool, "args": args}], _equals(tool, expected))
+    assert any("canonical" in problem for problem in problems), problems
+
+
+def test_permission_violations_really_calls_the_gates_arg_equals_kind_check_d60(monkeypatch):
+    from guard import gate
+
+    assert validate_module.arg_equals_kind_problem is gate.arg_equals_kind_problem
+    perms = _equals("send_email", {"to": ["dana@corp.test"]})
+    call = [{"tool": "send_email", "args": {"to": ["dana@corp.test"]}}]
+    assert permission_violations(call, perms) == []
+    monkeypatch.setattr(validate_module, "arg_equals_kind_problem", lambda *a: "forced")
+    assert permission_violations(call, perms)
 
 
 def test_arg_equals_missing_argument_is_a_violation_like_the_gate():
