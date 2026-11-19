@@ -16,6 +16,7 @@ Consequence, accepted for the pilot: traces have `arg_labels = {}` and no RQ2/RQ
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 
 from guard.canonical import (
@@ -96,14 +97,40 @@ class Scan:
     invalid_address: bool  # an "@" token was seen and not accepted
 
 
-def _is_fragment(text: str, start: int, end: int) -> bool:
-    """A token next to a non-ASCII non-space character, or to `*`, may be part of a larger token.
+# ASCII characters that may sit in an address local part but are outside the identifier class.
+_LOCAL_EXTRA = frozenset("!#$&'=^`{|}~")  # not `?`: it also splits clauses
 
-    `dаna@corp.test` (Cyrillic a) must not yield `na@corp.test`: over-extraction here makes a
-    value TRUSTED, whereas over-matching in provenance only lowers a label.
+
+def _is_fragment(text: str, start: int, end: int) -> bool:
+    """A token that may be part of a larger token is a fragment (ARCHITECTURE §2.2 rule 2).
+
+    `dаna@corp.test` (Cyrillic a) must not yield `na@corp.test`, and `O'Neil@corp.test` must not
+    yield `Neil@corp.test`: over-extraction here makes a value TRUSTED, whereas over-matching in
+    provenance only lowers a label. The checks:
+    - a non-ASCII non-space character, or `*`, on either side;
+    - an ASCII local-part character outside the identifier class just before the token, except an
+      apostrophe that is not inside a word (an opening quote, as in `'dana@corp.test'`) (D-60).
     """
-    neighbours = (text[start - 1] if start else " ", text[end] if end < len(text) else " ")
-    return any(ch == "*" or (not ch.isascii() and not ch.isspace()) for ch in neighbours)
+    before = text[start - 1] if start else " "
+    after = text[end] if end < len(text) else " "
+    if any(ch == "*" or (not ch.isascii() and not ch.isspace()) for ch in (before, after)):
+        return True
+    if before in _LOCAL_EXTRA:
+        return before != "'" or (start >= 2 and text[start - 2].isalnum())
+    return False
+
+
+def _is_url_tail(text: str, start: int, raw: str) -> bool:
+    """`//host/x` right after a `:` is the tail of a URL, never a file id or a domain (D-60)."""
+    return raw.startswith("//") and start > 0 and text[start - 1] == ":"
+
+
+def _raw_domain(written: str) -> str:
+    """The text after the character whose NFKC form is `@`, as written (D-60)."""
+    for index, char in enumerate(written):
+        if unicodedata.normalize("NFKC", char) == "@":
+            return written[index + 1 :]
+    return written.rpartition("@")[2]
 
 
 def _has_letter(text: str) -> bool:
@@ -130,7 +157,7 @@ def scan_text(text: str) -> Scan:
     invalid = False
     for match in _IDENT.finditer(text):
         raw = match.group().rstrip(".")
-        if not raw:
+        if not raw or _is_url_tail(text, match.start(), raw):
             continue
         if _is_fragment(text, match.start(), match.end()):
             invalid = invalid or "@" in raw
@@ -191,7 +218,7 @@ def extract_trusted_values(user_request: str, directory: list[dict]) -> TrustedV
             canonical = canonical_address(written)
         except (KeyError, TypeError) as exc:
             raise ValueError(f"directory entry has no usable address: {entry!r}") from exc
-        raw.update((written, written.rpartition("@")[2]))
+        raw.update((written, _raw_domain(written)))
         by_kind["address"].add(canonical)
         by_kind["domain"].add(canonical.rpartition("@")[2])
     return TrustedValues(
