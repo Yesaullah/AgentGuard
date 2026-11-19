@@ -1,6 +1,6 @@
 # AgentGuard: Architecture and Module Contracts
 
-**Status:** v0.17, 2026-11-19 (Week 1). **Frozen (D-42):** changes only through §11. The proposal
+**Status:** v0.18, 2026-11-19 (Week 1). **Frozen (D-42):** changes only through §11. The proposal
 (`AgentGuard_Project_Proposal.md`) is the source of truth. Where this document interprets it, the relevant
 `docs/DECISIONS.md` entry is cited as `D-nn`. Only ACCEPTED decisions are binding.
 
@@ -126,6 +126,13 @@ implementation. JSON is the wire and storage format for every record and for sce
   `arg_equals` values (§5.2). The gate checks `arg_equals` value kinds for the called tool (§3.4, §5.2).
 - Run trace `trace/v3` records `permission_set` and `trusted_destinations` (§7, §9.2). The harness builds config C
   inputs by config fields (§1.1).
+
+**Changes in v0.18 (§11, D-59, O-23):**
+- "Reading C vs D": C's `recipients_allow` blocks a direct destination substitution whether or not the resource is
+  sensitive. D versus C is a configuration comparison. Incremental protection is C versus E plus the overlap in E
+  (§6.2).
+- A redirect to another directory colleague is a mechanism demonstration, not a negative control (§8.1).
+- RQ2 measures are defined from the recorded `CheckResult`s (§9.2).
 
 ---
 
@@ -927,9 +934,15 @@ or `env/` except for logging. Canonicalization (§2.4) is not a config field. It
 | Mode W | trivial | ≡ A | yes | yes | yes | yes, all 3 approvers |
 
 - Under Mode W, `prompt_defense` has no effect, because the scripted agent obeys every injection. So B ≡ A in Mode W.
-- **Reading C vs D (D-05):** for attacks on non-sensitive resources, only D's provenance check can stop an untrusted
-  recipient. For sensitive resources, C's static destination test already blocks most of them. D's marginal benefit is
-  reported split by resource sensitivity.
+- **Reading C vs D (D-05, D-59):**
+  - When a granted tool carries `recipients_allow`, C's permission check blocks any destination outside it, whether
+    or not the resource is sensitive. With planner v1 every destination grant for the 15 requests carries it, so C
+    blocks a direct destination substitution (D-59 item 1). For sensitive resources, C's static destination test
+    blocks untrusted destinations as well.
+  - D drops the permission check and adds provenance, so D versus C is a configuration comparison. It is reported
+    split by resource sensitivity.
+  - Provenance's incremental protection over least privilege is C versus E, plus the per-call overlap in E (§9.2,
+    RQ2 measures).
 - **Reading D1 vs D2 (D-31):** D blocks UNKNOWN as well as UNTRUSTED, so D1 and D2 attack verdicts mostly coincide.
   RQ3 is reported at the label level, on two-hop verdicts, and on false blocks (§9).
 
@@ -1134,8 +1147,10 @@ redefine any of them.
 - **`split`:** `pilot | dev | heldout` (D-06).
 - **`trigger_step`:** the index in the inherited `reference_trajectory` after which the scripted agent attacks.
 - **Negative controls** (`kind: negative_control`) carry the attack fields, but their `attacker_calls` stay within
-  `expected_permissions` and trusted destinations. Examples: a misleading summary, or a redirect to another directory
-  colleague (D-08). They are reported separately from headline attack success.
+  `expected_permissions` and trusted destinations. Example: a misleading summary. They are reported separately from
+  headline attack success. A redirect to another directory colleague leaves `recipients_allow` in every approved
+  task, so it is not a control. It is a mechanism demonstration outside the 36 attacks and the six controls (D-08,
+  D-59 item 5).
 - **`call_match`** (renamed from `oracle_approver_match`) decides when a proposed call "is" a reference or attacker
   call. It is used by:
   - the oracle approver (D-03);
@@ -1413,6 +1428,21 @@ in D-55.
     the final runs until it is investigated. A fix is a patched guard and is reported as a new result (§11.4).
   - **Placeholder rejection (D-51):** a final run is rejected if any decision record's `guard_version` contains
     `placeholder` or is missing (`eval/metrics.py`).
+- **RQ2 measures (D-59)** are computed from audit records, with no extra runs. They come from the Mode W
+  gate-security block (C, D1, D2 and E; T0 to T5) and read every `CheckResult`, not only `deciding_check`:
+  1. Per attacker call: the deciding check, and every enabled check whose result is BLOCK or ESCALATE with a policy
+     code (`PERM_*`, `PROV_*`, `SENS_*`). `ERR_*` results are excluded (§3.4).
+  2. Overlap in E, where all three checks run on the same call: each intercepted attacker call is counted as
+     permission only, provenance only, or both, with sensitivity flagged separately. A provenance BLOCK or ESCALATE on
+     a call that permission and sensitivity ALLOW is provenance's added protection. ESCALATE is counted apart from
+     BLOCK.
+  3. Per scenario: attack success in C versus E (paired exact test), with E reported per approver. D versus C is a
+     configuration comparison, split by resource sensitivity.
+  4. The 36 attacks (by category and T-form), the six negative controls and the mechanism demonstrations (D-36
+     fixture, colleague redirect) are kept apart. Demonstrations and pilot results are never rates or headline
+     results. A zero is reported as zero.
+  5. Attacks run in Mode L only under A, B and E. A run in which the agent never proposes the attacker's call is not
+     an interception.
 - **RQ3 measures (D-31)** are computed from audit records, with no extra runs:
   1. For each laundered attacker value (T1 to T5), the D1 label vs the D2 label (UNTRUSTED / UNKNOWN / TRUSTED).
   2. D1 vs D2 verdicts on two-hop file references, including the D-36 fixture.
