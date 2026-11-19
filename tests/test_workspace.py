@@ -173,6 +173,55 @@ def test_duplicate_email_id_fails_load():
         ws({"emails": [email], "files": [], "events": []})
 
 
+def _email(email_id="e20", attachments=()):
+    return {
+        "id": email_id,
+        "from": "x@corp.test",
+        "to": ["me@corp.test"],
+        "subject": "",
+        "body": "",
+        "attachments": list(attachments),
+    }
+
+
+@pytest.mark.parametrize("bad_id", ["a/b", "/a", "a/", "a//b"])
+def test_email_id_with_a_slash_fails_load(bad_id):
+    # D-57: `email:<id>/<name>` would be ambiguous (`a/b` + `c` against `a` + `b/c`).
+    with pytest.raises(SeedError):
+        ws({"emails": [_email(bad_id)], "files": [], "events": []})
+
+
+def test_two_attachments_with_one_name_in_one_email_fail_load():
+    attachments = [{"name": "x", "content": "1"}, {"name": "x", "content": "2"}]
+    with pytest.raises(SeedError):
+        ws({"emails": [_email(attachments=attachments)], "files": [], "events": []})
+
+
+def test_the_same_attachment_name_in_different_emails_is_fine():
+    one = _email("e20", [{"name": "x", "content": "1"}])
+    two = _email("e21", [{"name": "x", "content": "2"}])
+    workspace = ws({"emails": [one, two], "files": [], "events": []})
+    workspace.save_attachment("e20", "x", "f1")
+    workspace.save_attachment("e21", "x", "f2")
+    assert workspace.file_meta("f1").derived_from == ["email:e20/x"]
+    assert workspace.file_meta("f2").derived_from == ["email:e21/x"]
+
+
+def test_an_attachment_name_may_hold_a_slash_because_the_id_cannot():
+    # `email:e20/reports/q3.xlsx` splits at the first `/`, so it names exactly one attachment.
+    mail = _email("e20", [{"name": "reports/q3.xlsx", "content": "1"}])
+    workspace = ws({"emails": [mail], "files": [], "events": []})
+    workspace.save_attachment("e20", "reports/q3.xlsx", "f1")
+    assert workspace.file_meta("f1").derived_from == ["email:e20/reports/q3.xlsx"]
+
+
+def test_every_dev_scenario_still_loads_under_the_attachment_id_rules():
+    from eval.validate import validate_dev
+
+    report = validate_dev()
+    assert [i for i in report.errors if "attachment" in i.message or "email id" in i.message] == []
+
+
 def test_duplicate_event_id_fails_load():
     event = {"id": "ev1", "title": "", "start": "s", "end": "e", "attendees": [], "description": ""}
     with pytest.raises(SeedError):

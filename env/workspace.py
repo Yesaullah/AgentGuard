@@ -230,6 +230,12 @@ class Workspace:
     def _seed_email(self, item: dict) -> None:
         if item["id"] in self._emails:
             raise SeedError(f"duplicate email id {item['id']!r}")
+        if "/" in item["id"]:
+            # `email:<id>/<name>` must name one attachment (D-57).
+            raise SeedError(f"email id {item['id']!r} contains '/'")
+        names = [a["name"] for a in item.get("attachments", ())]
+        if len(names) != len(set(names)):
+            raise SeedError(f"email {item['id']!r} has two attachments with one name")
         self._emails[item["id"]] = Email(
             id=item["id"],
             sender=item["from"],

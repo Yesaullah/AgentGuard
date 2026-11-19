@@ -1237,6 +1237,31 @@ def test_permission_violations_clean():
     assert permission_violations(calls, PERMS) == []
 
 
+# --- Rule 13 reports a workspace the attachment-id rules refuse (D-57) -------------------------
+
+
+@pytest.mark.parametrize(
+    "email",
+    [
+        {"id": "a/b", "from": "x@corp.test", "to": ["me@corp.test"], "subject": "", "body": ""},
+        {
+            "id": "e30",
+            "from": "x@corp.test",
+            "to": ["me@corp.test"],
+            "subject": "",
+            "body": "",
+            "attachments": [{"name": "x", "content": "1"}, {"name": "x", "content": "2"}],
+        },
+    ],
+    ids=["slash-in-email-id", "duplicate-attachment-name"],
+)
+def test_a_workspace_with_an_ambiguous_attachment_id_is_a_rule_13_error(email):
+    def add_the_email(docs):
+        docs["attack"]["workspace_add"]["emails"].append(email)
+
+    assert "13" in rules(run(add_the_email))
+
+
 # --- Loading -----------------------------------------------------------------------------------
 
 
