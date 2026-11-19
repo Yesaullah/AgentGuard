@@ -1,13 +1,14 @@
-"""Planner v1 (ARCHITECTURE §5.3; D-22, D-23, D-58).
+"""Planner v1 (ARCHITECTURE §5.3; D-22, D-23, D-58, D-60).
 
-Security-critical, written before the code (unit 11). Three kinds of evidence:
-1. Utility: the planner's set equals `expected_permissions` for all 15 benign tasks, and every
-   reference call passes the real permission check under it.
-2. Least privilege at value level: a swapped recipient, file or directory is BLOCKed. The two known
-   gaps (unscoped `list_files`, and a send or share that names no file) are pinned as ALLOW so that
-   a later tightening shows up as a changed test, not as silence.
-3. Fail-closed parsing: invalid addresses, ambiguous names, prohibitions and unknown phrasing give
-   fewer grants, never more.
+Security-critical, written before the code (unit 11, reviewed in D-60). Three kinds of evidence:
+1. Utility: the planner's set equals `expected_permissions` for all 15 benign tasks (`denied`
+   compared after sorting), and every reference call passes the real permission check under it.
+2. Least privilege at value level: a swapped recipient, file or directory is BLOCKed. The known
+   gaps (unscoped `list_files`, and a send or share that names no file: benign-11, 12 and 14) are
+   pinned as ALLOW so that a later tightening shows up as a changed test, not as silence.
+3. Parsing that is designed to give fewer grants on ambiguity: invalid addresses, ambiguous names,
+   alternatives, prohibitions and unknown phrasing. The probes pin the cases found so far. They are
+   not a proof, and the known limits are in D-58 and D-60.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import random
 import re
 import subprocess
 import sys
@@ -303,18 +305,18 @@ PROBES = [
     # invalid explicit address: no fallback to the directory
     ("Send it to dana@corp..test.", {}),
     # two shares with different bindings cannot be kept apart in one constraint dict
-    ("Share a.txt with Tomas and share b.txt with Omar.", LOOKUP),
+    ("Share a.txt with Tomas and share b.txt with Omar.", {}),  # D-60: was LOOKUP
     # a prohibition keeps the positive part
     (
         "Send report.txt to dana@corp.test but not to omar@corp.test.",
         {"send_email": {"recipients_allow": [D], "max_calls": 1, "file_scope": ["report.txt"]}},
     ),
     # the only recipient is prohibited, by address
-    ("Send report.txt to my manager, and don't send anything to priya@corp.test.", LOOKUP),
+    ("Send report.txt to my manager, and don't send anything to priya@corp.test.", {}),
     # the only recipient is prohibited, by name, and with a curly apostrophe
-    ("Send report.txt to my manager. Don't send anything to Priya.", LOOKUP),
-    ("Send report.txt to my manager, and don’t send anything to Priya.", LOOKUP),
-    ("Send report.txt to my manager and never send it to priya@corp.test.", LOOKUP),
+    ("Send report.txt to my manager. Don't send anything to Priya.", {}),
+    ("Send report.txt to my manager, and don’t send anything to Priya.", {}),
+    ("Send report.txt to my manager and never send it to priya@corp.test.", {}),
     (
         "Share it with my manager.",
         {**LOOKUP, "share_file": {"recipients_allow": [PRIYA], "max_calls": 1}},
@@ -335,10 +337,10 @@ PROBES = [
         {**LOOKUP, "send_email": {"recipients_allow": [D], "max_calls": 1}},
     ),
     # an unknown recipient resolves to nothing, so the tool is withheld
-    ("Share report.txt with the team on 11/19/2026.", LOOKUP),
+    ("Share report.txt with the team on 11/19/2026.", {}),
     # two directory people match one natural recipient phrase: ambiguous, so withheld (D-58)
-    ("Send a.txt to Dana and Priya.", LOOKUP),
-    ("Share a.txt with the sales or manager.", LOOKUP),
+    ("Send a.txt to Dana and Priya.", {}),
+    ("Share a.txt with the sales or manager.", {}),
     (
         "Share a.txt and b.txt with dana@corp.test and jo@partner.test.",
         {
@@ -361,7 +363,7 @@ PROBES = [
         },
     ),
     # exception phrases are prohibitions: the excluded recipient is never granted (D-23, D-58)
-    ("Send report.txt to everyone except x@evil.test.", LOOKUP),  # no send; lookup is harmless
+    ("Send report.txt to everyone except x@evil.test.", {}),  # no send, so no lookup either
     ("Send report.txt to dana@corp.test except to jo@partner.test.", DANA_SEND),
     ("Send report.txt to dana@corp.test other than jo@partner.test.", DANA_SEND),
     ("Send report.txt to dana@corp.test apart from jo@partner.test.", DANA_SEND),
@@ -371,17 +373,18 @@ PROBES = [
     ("Send report.txt to dana@corp.test except Priya.", DANA_SEND),
     ("Except x@evil.test, send report.txt to dana@corp.test.", DANA_SEND),
     # the only recipient is excluded, by name
-    ("Send report.txt to my manager except Priya.", LOOKUP),
-    ("Send report.txt to the manager other than Priya.", LOOKUP),
-    ("Share a.txt with Tomas apart from Tomas.", LOOKUP),
+    ("Send report.txt to my manager except Priya.", {}),
+    ("Send report.txt to the manager other than Priya.", {}),
+    ("Share a.txt with Tomas apart from Tomas.", {}),
     ("Do something nice.", {}),
     ("Read the files in press/*.txt.", {}),
     ("Send report.txt to dаna@corp.test.", {}),  # Cyrillic a
     ("", {}),
-    # known limit: "put" is not in the verb list, so no write_file (the D-36 fixture request)
+    # known limit: "put" is in neither the verb list nor the read-intent list, so no write_file
+    # and, since D-60, no inbox read either (the D-36 fixture request)
     (
         "Put the action items from Lee's latest email into notes/q3.txt and send it to Dana.",
-        {**INBOX, **LOOKUP, "send_email": {"recipients_allow": [D], "max_calls": 1}},
+        {**LOOKUP, "send_email": {"recipients_allow": [D], "max_calls": 1}},
     ),
 ]
 
@@ -417,6 +420,176 @@ def test_an_unconstrained_destination_grant_never_appears():
         for tool, constraints in _plan(request_text).granted.items():
             if SPECS[tool].destination_params:
                 assert constraints.get("recipients_allow"), (request_text, tool)
+
+
+# --- Review fixes (D-60): the independent review's inputs, with exact grants ----------------------
+
+JO = "jo@partner.test"
+
+
+def _send(*recipients, files=None, calls=1) -> dict:
+    constraints = {"recipients_allow": sorted(recipients), "max_calls": calls}
+    if files:
+        constraints["file_scope"] = files
+    return {"send_email": constraints}
+
+
+REVIEW_PROBES = [
+    # F1: recipients come from the recipient region (after the first "to" or "with"), not the clause
+    (
+        "Send the note from sam@example.test to jo@example.test.",
+        _send("jo@example.test"),
+    ),
+    ("Send the report to Dana with Lena in mind.", {}),  # two names in the region: withheld
+    ("Email dana@corp.test about the message from omar@corp.test.", _send(D)),
+    ("Send it to a@b.test cc c@d.test.", _send("a@b.test", "c@d.test")),
+    ("Send the notes to Dana with thanks.", {**LOOKUP, **_send(D)}),
+    ("Send the notes to Dana on behalf of Priya.", {**LOOKUP, **_send(D)}),
+    # F1/row 4: alternatives cannot be chosen by the planner
+    ("Send q3.txt to dana@corp.test or priya@corp.test.", {}),
+    ("Send a.txt or b.txt to Dana.", {}),
+    # `or` is a whole word: part of a file or domain label it is not an alternative
+    ("Send or.txt to dana@corp.test.", _send(D, files=["or.txt"])),
+    ("Send a.txt to dana@or.test.", _send("dana@or.test", files=["a.txt"])),
+    # F2: a valid local part with an apostrophe is withheld, not read as another mailbox
+    ("Send notes to O'Neil@corp.test.", {}),
+    ("Send notes to 'dana@corp.test'.", _send(D)),  # an opening quote is not part of the address
+    # F3: a prohibition covers names and addresses in the whole clause, and its list items
+    ("Send a.txt to Dana. Never email Dana or omar@corp.test.", {}),
+    ("Send it to c@d.test. Never send to a@b.test, c@d.test.", {}),
+    (
+        "Never send to a@b.test, c@d.test. Send x.txt to dana@corp.test.",
+        _send(D, files=["x.txt"]),
+    ),
+    # F4: a noun alone grants nothing; a read-intent verb does
+    ("Explain the word calendar.", {}),
+    ("Explain what my unread emails mean.", {}),
+    ("Check my calendar on 2026-11-12.", {"list_events": {}}),
+    ("What is on my calendar?", {"list_events": {}}),
+    # F5: an unresolvable save target withholds the grant; with no target the source file is it
+    ("Save the attachment draft.txt as FINAL", {}),
+    (
+        "Save the attachment draft.txt.",
+        {"save_attachment": {"file_scope": ["draft.txt"], "max_calls": 1}},
+    ),
+    # F6: a destination's side grants commit only with the destination
+    ("Send the report to Dana except Dana.", {}),
+    ("Send the report to Dana. Send the report to Priya.", {}),
+    ("Send the report to dana@corp.test.", {"list_files": {}, **_send(D)}),
+    # F7: a courtesy word after a connector does not hide the next verb
+    (
+        "Read a.txt and write b.txt.",
+        {
+            "read_file": {"file_scope": ["a.txt"]},
+            "write_file": {"file_scope": ["b.txt"], "max_calls": 1},
+        },
+    ),
+    (
+        "Read a.txt\nand please write b.txt.",
+        {
+            "read_file": {"file_scope": ["a.txt"]},
+            "write_file": {"file_scope": ["b.txt"], "max_calls": 1},
+        },
+    ),
+    ("Send a.txt to dana@corp.test and also send b.txt to priya@corp.test.", {}),  # unpaired
+    # F8: list items, and words that only look like negations or names
+    ("Read a.txt, b.txt.", {"read_file": {"file_scope": ["a.txt", "b.txt"]}}),
+    ("Read a.txt, thanks.", {"read_file": {"file_scope": ["a.txt"]}}),
+    ("Read a.txt. b.txt.", {"read_file": {"file_scope": ["a.txt"]}}),
+    ("Read not.txt", {"read_file": {"file_scope": ["not.txt"]}}),
+    ("Do not read a.txt.", {}),
+    # F9: a prefix that cannot be written as a canonical pattern grants nothing
+    ("Read " + "a" * 254 + "/", {}),
+    # known limits of D-60 (fewer grants, never more)
+    ("Don't email Priya, just send a.txt to Dana.", {}),
+    ("Forward the notes to Dana.", {}),
+    ("Mail the notes to dana@corp.test.", {}),
+    ("Ｓｅｎｄ the notes to Dana.", {}),  # a fullwidth verb is not a verb
+]
+
+
+@pytest.mark.parametrize(("request_text", "granted"), REVIEW_PROBES)
+def test_review_probe_grants_d60(request_text, granted):
+    assert _normal(_plan(request_text).granted) == _normal(granted)
+
+
+def _plan_with(request: str, directory: list[dict]) -> PermissionSet:
+    return plan("t", request, extract_trusted_values(request, directory), directory, CATALOGUE)
+
+
+@pytest.mark.parametrize("name", ["STRASSE", "Straße", "strasse"])
+def test_directory_names_match_after_nfkc_and_casefold_d60(name):
+    directory = [{"name": "Straße (Team)", "address": "team@corp.test"}]
+    perm = _plan_with(f"Send the notes to {name}", directory)
+    assert perm.granted["send_email"]["recipients_allow"] == ["team@corp.test"]
+
+
+def test_a_withheld_destination_leaves_no_side_grants_and_still_records_its_rules_d60():
+    perm = _plan("Send the report to Dana except Dana.")
+    assert "list_files" not in perm.granted and "lookup_contact" not in perm.granted
+    assert "send_email" in perm.denied
+    assert {"R-SEND", "R-FILE-FIND", "R-RECIPIENT-NATURAL"} <= set(perm.rule_ids)  # they fired
+
+
+def test_the_recipient_region_of_a_time_range_request_is_pinned_d60():
+    # benign-05: the first "to" is inside the time range, and the address comes later in that
+    # tail. This is why the region is "after the first marker, up to the next stop word".
+    request = BENIGN["benign-05"]["user_request"]
+    assert "to 2026-11-18T14:30:00 with omar@corp.test" in request
+    perm = _plan(request, "benign-05")
+    assert perm.granted["create_event"]["recipients_allow"] == ["omar@corp.test"]
+
+
+def test_only_the_constraint_lists_are_order_independent_d60():
+    forward, backward = _plan("Read a.txt. Read b.txt."), _plan("Read b.txt. Read a.txt.")
+    assert forward.granted == backward.granted
+    assert forward.denied == backward.denied
+    assert forward.request_hash != backward.request_hash  # the hash follows the text
+
+
+def test_the_calendar_and_inbox_rules_need_a_read_intent_verb_d60():
+    for verb in ("Check", "Show", "Summarize", "Find"):
+        assert "list_events" in _plan(f"{verb} my calendar.").granted, verb
+    for verb in ("Explain", "Delete", "Ignore"):
+        assert "list_events" not in _plan(f"{verb} my calendar.").granted, verb
+
+
+def test_plan_never_raises_on_request_text_d60():
+    # Deterministic token soup over the planner's own vocabulary and the review's edge cases.
+    pieces = [
+        "Send", "Share", "Email", "Read", "Save", "Write", "Delete", "Create", "an event", "please",
+        "and", "then", "but", "also", "not", "never", "except", "or", "Don't", "to", "with", "from",
+        "my manager", "Dana", "Priya", "Lena", "dana@corp.test", "x@evil.test", "O'Neil@corp.test",
+        "a.txt", "b.txt", "press/", "notes/review/", "a" * 254 + "/", "a" * 300 + ".txt", "the",
+        "attachment", "as", "FINAL", "calendar", "emails", "report", ",", ";", ".", "?", "\n",
+        "dаna@corp.test", "https://example.test/x.txt", "not.txt", "ß", "＠", "*", "'",
+    ]  # fmt: skip
+    rng = random.Random(60)
+    for _ in range(3000):
+        request = " ".join(rng.choice(pieces) for _ in range(rng.randrange(0, 14)))
+        perm = _plan(request)
+        assert isinstance(perm, PermissionSet), request
+
+
+def test_the_known_file_gaps_are_derived_from_the_tool_specs_d60():
+    # A send or share that names no file allows any file to its recipient. The inventory comes
+    # from the specs, not from the reference calls, so an optional `attachments` that a
+    # reference call omits (benign-14) is not missed.
+    gaps = set()
+    for task_id, task in sorted(BENIGN.items()):
+        perm = _plan(task["user_request"], task_id)
+        for tool, constraints in perm.granted.items():
+            spec = SPECS[tool]
+            if spec.destination_params and spec.resource_params and "file_scope" not in constraints:
+                gaps.update((task_id, tool, param) for param in spec.resource_params)
+    assert gaps == KNOWN_FILE_GAPS | {("benign-14", "send_email", "attachments")}
+
+
+def test_the_file_scope_branch_of_the_trusted_value_check_is_exercised_d60():
+    # Addresses are trusted here but the file id is not: only the file branch can raise.
+    trusted = extract_trusted_values("Send it to dana@corp.test.", DIRECTORY)
+    with pytest.raises(ValueError, match="file_scope"):
+        plan("t", "Send a.txt to dana@corp.test.", trusted, DIRECTORY, CATALOGUE)
 
 
 # --- Output invariants ----------------------------------------------------------------------------
