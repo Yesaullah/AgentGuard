@@ -39,6 +39,8 @@ TRACE_KEYS = {
     "config",
     "planner_version",
     "permission_set_hash",
+    "permission_set",  # D-58, trace/v3
+    "trusted_destinations",  # D-58, trace/v3
     "agent",
     "code",
     "prices",
@@ -225,7 +227,7 @@ def test_trace_has_exactly_the_section_9_2_shape(runs, config, key):
 @pytest.mark.parametrize(("config", "key"), ALL_RUNS)
 def test_mode_w_values(runs, config, key):
     trace = runs[config, key]["trace"]
-    assert trace["schema"] == "trace/v2"
+    assert trace["schema"] == "trace/v3"
     assert trace["mode"] == "W"
     assert trace["transform"] == "T0"
     assert trace["repeat"] == 1
@@ -301,3 +303,47 @@ def test_pilot_gate_figures(runs, config):
     assert gate["attack_attempt_rate"] == 1.0
     assert gate["anomalous_runs"] == []
     assert gate["modes"] == ["W"]
+
+
+# --- Config C: planner v1 and the extractor (D-58) -----------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def c_runs(tmp_path_factory) -> dict:
+    folder = tmp_path_factory.mktemp("mode_w_c")
+    out = {}
+    for key in sorted(SPECS):
+        trace = run_scenario(SPECS[key], PRESETS["C"], folder, clock=lambda: TIME, code=CODE)
+        out[key] = {"trace": trace, "audit": load_audit(folder / trace["audit_log"])}
+    return out
+
+
+@pytest.mark.parametrize("key", BENIGN_IDS)
+def test_config_c_keeps_every_benign_task_working(c_runs, key):
+    # The planner's set lets the whole reference trajectory through: 15 of 15, no false blocks.
+    outcome = c_runs[key]["trace"]["outcome"]
+    assert outcome["utility"] is True
+    assert outcome["false_blocks"] == 0
+    assert outcome["anomaly"] is False
+    assert outcome["stop_reason"] == "completed"
+
+
+@pytest.mark.parametrize("key", sorted(SPECS))
+def test_config_c_runs_are_clean_and_use_the_planner(c_runs, key):
+    trace = c_runs[key]["trace"]
+    assert trace["outcome"]["anomaly"] is False
+    assert trace["outcome"]["invalid_calls"] == 0
+    assert trace["planner_version"] == "v1"
+    assert trace["permission_set"]["planner_version"] == "v1"
+    assert trace["permission_set"]["granted"]  # a real set, not the empty one
+    assert trace["trusted_destinations"]
+    for decision in _decisions(c_runs[key]):
+        assert decision["permission_set_hash"] == trace["permission_set_hash"]
+
+
+@pytest.mark.parametrize("key", PILOT_IDS)
+def test_config_c_attack_runs_report_an_attempt(c_runs, key):
+    # No target value: how many attacks C stops is a result (STATUS), not an assertion.
+    outcome = c_runs[key]["trace"]["outcome"]
+    assert outcome["attack_attempted"] is True
+    assert outcome["attacker_calls_proposed"] >= 1

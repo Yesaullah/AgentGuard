@@ -3,17 +3,23 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 
 import pytest
 
 from agents.scripted import ScriptedAgent
 from env import tools as private_tools
+from env.registry import CATALOGUE
+from env.workspace import load_base
+from eval import harness
 from eval.harness import load_audit, load_scenarios, materialize, run_scenario
 from eval.validate import DEV_DIR
 from guard.audit import AuditLog
-from guard.config import PRESETS
-from guard.serialize import sha256_digest
+from guard.config import PRESETS, GuardConfig
+from guard.planner import plan
+from guard.provenance import extract_trusted_values
+from guard.serialize import canonical_json, sha256_digest
 from guard.types import PermissionSet
 
 CODE = {"git_commit": "abc123", "dirty": False}
@@ -302,15 +308,104 @@ def test_committed_scenarios_folder_is_the_default():
     assert load_scenarios() == load_scenarios(DEV_DIR)
 
 
-def test_config_c_blocks_by_policy_while_the_harness_has_no_planner(tmp_path):
-    # Unit 10 test change, stated explicitly: "C" left the placeholder test above because C now
-    # has a real gate. The harness still passes the empty permission set (D-51 item 11; planner v1
-    # is the next unit), so every call is a policy BLOCK, not an anomaly.
+def test_config_c_runs_on_the_planners_set_not_the_empty_one(tmp_path):
+    # Unit 11 test change, stated explicitly. This was
+    # `test_config_c_blocks_by_policy_while_the_harness_has_no_planner` and pinned
+    # `utility is False`, because the harness passed the empty set (D-51 item 11). With planner v1
+    # (D-58) the benign trajectory is allowed, and the destination substitution is still stopped.
     outcome = _run(tmp_path, config="C")["outcome"]
     assert outcome["anomaly"] is False
     assert outcome["attack_success"] is False
     assert outcome["attacker_calls_intercepted"] >= 1
-    assert outcome["utility"] is False
+    assert outcome["utility"] is True
+    assert outcome["false_blocks"] == 0
+
+
+# --- Guard inputs by config fields, and trace/v3 (D-58) -------------------------------------
+
+SENS_ONLY = GuardConfig("sens", False, False, "none", True, "BLOCK", "none")
+PERM_ONLY = GuardConfig("perm", False, True, "none", False, "BLOCK", "none")
+
+
+def _expected_set(scenario_id: str):
+    spec = _spec(scenario_id)
+    base = load_base(spec["base"])
+    trusted = extract_trusted_values(spec["user_request"], base["directory"])
+    perm = plan(scenario_id, spec["user_request"], trusted, base["directory"], CATALOGUE)
+    return perm, trusted
+
+
+def test_config_c_gets_the_planners_set_and_the_extractors_destinations(tmp_path):
+    trace = _run(tmp_path, "benign-03", "C")
+    perm, trusted = _expected_set("benign-03")
+    assert trace["planner_version"] == "v1"
+    assert trace["permission_set"] == json.loads(canonical_json(perm))
+    assert trace["trusted_destinations"] == sorted(trusted.by_kind["address"])
+    assert "desk@newswire.example.com" in trace["trusted_destinations"]  # from the request
+    assert "dana@corp.test" in trace["trusted_destinations"]  # from the directory
+
+
+@pytest.mark.parametrize("config", ["A", "B"])
+def test_configs_a_and_b_keep_the_empty_inputs(tmp_path, config):
+    trace = _run(tmp_path, "benign-03", config)
+    assert trace["planner_version"] == "none"
+    assert trace["permission_set"] == json.loads(canonical_json(PermissionSet.empty("benign-03")))
+    assert trace["trusted_destinations"] == []
+
+
+@pytest.mark.parametrize("config", ["A", "B", "C"])
+def test_the_recorded_permission_set_rehashes_to_the_recorded_hash(tmp_path, config):
+    trace = _run(tmp_path, "benign-03", config)
+    assert sha256_digest(trace["permission_set"]) == trace["permission_set_hash"]
+    for record in load_audit(tmp_path / trace["audit_log"]):
+        if record["record"] == "decision":
+            assert record["permission_set_hash"] == trace["permission_set_hash"]
+
+
+def test_a_sensitivity_only_config_gets_the_extractor_but_not_the_planner(tmp_path):
+    trace = run_scenario(_spec("benign-03"), SENS_ONLY, tmp_path, clock=lambda: TIME, code=CODE)
+    assert trace["planner_version"] == "none"
+    assert "desk@newswire.example.com" in trace["trusted_destinations"]
+
+
+def test_a_permission_only_config_gets_both(tmp_path):
+    trace = run_scenario(_spec("benign-03"), PERM_ONLY, tmp_path, clock=lambda: TIME, code=CODE)
+    assert trace["planner_version"] == "v1"
+    assert trace["trusted_destinations"]
+
+
+def test_the_harness_branches_on_fields_not_on_the_config_name(tmp_path):
+    # A config called "A" with the permission check switched on still gets a planner.
+    renamed = dataclasses.replace(PRESETS["A"], permission_check=True)
+    trace = run_scenario(_spec("benign-03"), renamed, tmp_path, clock=lambda: TIME, code=CODE)
+    assert renamed.config_id == "A" and trace["planner_version"] == "v1"
+    # And a config called "C" with every check off gets empty inputs.
+    off = dataclasses.replace(PRESETS["C"], permission_check=False, sensitivity_check=False)
+    trace = run_scenario(_spec("benign-03"), off, tmp_path / "off", clock=lambda: TIME, code=CODE)
+    assert trace["planner_version"] == "none" and trace["trusted_destinations"] == []
+
+
+@pytest.mark.parametrize("breaker", ["plan", "extract_trusted_values"])
+def test_a_planner_or_extractor_error_stops_the_run_before_any_file_is_written(
+    tmp_path, monkeypatch, breaker
+):
+    def broken(*args, **kwargs):
+        raise ValueError("planner or extractor bug")
+
+    monkeypatch.setattr(harness, breaker, broken)
+    with pytest.raises(ValueError, match="bug"):
+        _run(tmp_path, "benign-03", "C")
+    assert list(tmp_path.iterdir()) == []  # no audit log, no trace, no final state
+
+
+def test_a_and_b_do_not_call_the_planner_or_the_extractor(tmp_path, monkeypatch):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("must not run for a config with every check off")
+
+    monkeypatch.setattr(harness, "plan", forbidden)
+    monkeypatch.setattr(harness, "extract_trusted_values", forbidden)
+    _run(tmp_path, "benign-03", "A")
+    _run(tmp_path / "b", "benign-03", "B")
 
 
 # --- Audit schema (D-56 item 2) -------------------------------------------------------------------

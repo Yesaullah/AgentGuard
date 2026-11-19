@@ -108,14 +108,15 @@ def test_summary_says_it_is_not_the_paid_pilot(batch):
     assert "7.5" in note
 
 
-def test_defaults_run_both_configs_with_a_real_clock(tmp_path):
+def test_defaults_run_configs_a_b_and_c_with_a_real_clock(tmp_path):
+    # Unit 11 test change, stated explicitly: was `..._both_configs_...` with ["A", "B"] (D-58).
     done = _invoke(tmp_path)
     assert done.returncode == 0, done.stderr
     batches = list(tmp_path.iterdir())
     assert len(batches) == 1
     assert batches[0].name.startswith("w-")
     assert ":" not in batches[0].name
-    assert sorted(_summary(batches[0])["configs"]) == ["A", "B"]
+    assert sorted(_summary(batches[0])["configs"]) == ["A", "B", "C"]
     trace = json.loads((batches[0] / "A" / "benign-01.trace.json").read_text(encoding="ascii"))
     assert ":" in trace["run_id"]
     assert len(trace["code"]["git_commit"]) == 40
@@ -128,8 +129,10 @@ def test_existing_batch_is_refused(tmp_path):
     assert list((tmp_path / BATCH).iterdir()) == []
 
 
-@pytest.mark.parametrize("config", ["C", "D1", "D2", "E/oracle"])
-def test_only_a_and_b_are_offered_until_the_real_guard_exists(tmp_path, config):
+@pytest.mark.parametrize("config", ["D1", "D2", "E/oracle"])
+def test_only_a_b_and_c_are_offered_until_the_provenance_check_exists(tmp_path, config):
+    # Unit 11 test change, stated explicitly: "C" left this list because C now has a real gate,
+    # planner and extractor (D-58). D and E still need the provenance check.
     done = _invoke(tmp_path, "--config", config)
     assert done.returncode != 0
     assert list(tmp_path.iterdir()) == []
