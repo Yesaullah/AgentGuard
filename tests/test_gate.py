@@ -896,6 +896,30 @@ def test_arg_equals_of_another_tool_is_not_inspected():
     assert _check(decision, "permission").verdict is A
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("task_id", 5),
+        ("planner_version", None),
+        ("request_hash", b"x"),
+        ("rule_ids", ["R-1"]),  # not a tuple
+        ("rule_ids", ("R-1", 2)),
+    ],
+)
+def test_malformed_set_metadata_is_invalid_input_d60(field, value):
+    # A set forced past the constructor: the gate checks the fields that reach the audit record.
+    ps = _force(_ps(), field, value)
+    decision = gate.evaluate(_inp(config=C, permission_set=ps))
+    assert (decision.verdict, decision.reason_code) == (B, ReasonCode.ERR_INVALID_INPUT)
+
+
+def test_arg_equals_kind_problem_is_public_d60():
+    spec = SPECS["send_email"]
+    assert gate.arg_equals_kind_problem(spec, {"to": ["dana@corp.test"]}) is None
+    assert gate.arg_equals_kind_problem(spec, {"to": ["Dana@Corp.test"]}) is not None
+    assert gate.arg_equals_kind_problem(spec, {"subject": "Hello"}) is None  # no value kind
+
+
 @pytest.mark.parametrize("denied", [["read_file"], ("read_file", 5)])
 def test_malformed_denied_is_invalid_input(denied):
     ps = _force(_ps(), "denied", denied)

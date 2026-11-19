@@ -125,11 +125,60 @@ def test_empty_permission_set_for_config_a():
         {"granted": {"list_emails": {"arg_equals": []}}},
         {"granted": {"list_emails": {"arg_equals": "x"}}},
         {"granted": {"list_emails": {"arg_equals": {1: "inbox"}}}},
+        # D-60: the constructor checks what the gate checks.
+        {"granted": {3: {}}},  # tool name is not a str
+        {"denied": (3,)},
+        {"rule_ids": (1,)},
+        {"granted": {"list_emails": {"arg_equals": {"folder": float("nan")}}}},  # not finite JSON
+        {"granted": {"list_emails": {"arg_equals": {"folder": object()}}}},
+        {"task_id": 5},
+        {"planner_version": None},
+        {"request_hash": b"x"},
     ],
 )
 def test_malformed_permission_set_rejected(bad):
     with pytest.raises((TypeError, ValueError)):
         _perm(**bad)
+
+
+# One validator for the constructor and the gate (D-60): the three of them must agree.
+CONSTRAINT_CASES = [
+    ("recipients_allow", ["dana@corp.test"]),
+    ("recipients_allow", []),
+    ("recipients_allow", ["Dana@Corp.test"]),
+    ("recipients_allow", "dana@corp.test"),
+    ("recipients_allow", [5]),
+    ("file_scope", ["press/*", "a.txt"]),
+    ("file_scope", ["ｐress/*"]),
+    ("file_scope", [None]),
+    ("file_scope", "a.txt"),
+    ("max_calls", 0),
+    ("max_calls", 3),
+    ("max_calls", True),
+    ("max_calls", -1),
+    ("max_calls", 1.0),
+    ("arg_equals", {"subject": "Hello"}),
+    ("arg_equals", {"folder": float("nan")}),
+    ("arg_equals", {"folder": float("inf")}),
+    ("arg_equals", {"folder": object()}),
+    ("arg_equals", {1: "x"}),
+    ("arg_equals", []),
+]
+
+
+@pytest.mark.parametrize(("key", "value"), CONSTRAINT_CASES)
+def test_constructor_and_gate_share_one_constraint_validator(key, value):
+    from guard import gate
+    from guard.types import constraint_problem
+
+    problem = constraint_problem(key, value)
+    try:
+        _perm(granted={"list_emails": {key: value}})
+        constructor_accepts = True
+    except (TypeError, ValueError):
+        constructor_accepts = False
+    assert constructor_accepts is (problem is None)
+    assert (gate._constraint_problem(key, value) is None) is (problem is None)
 
 
 def test_permission_set_accepts_canonical_entries_and_zero_max_calls():
