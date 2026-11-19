@@ -160,6 +160,28 @@ def _permission_set_problem(permission_set: object) -> str | None:
     return None
 
 
+def _arg_equals_kind_problem(permission_set: PermissionSet, spec: ToolSpec) -> str | None:
+    """An `arg_equals` value for an address or file-id parameter of the called tool must be
+    canonical.
+
+    The gate compares `arg_equals` as written, so a non-canonical value would turn a legitimate
+    call into a policy block that looks like a defence. It is malformed guard input instead
+    (D-58). Only the called tool is inspected, and only parameters that have a value kind.
+    """
+    expected = permission_set.granted.get(spec.name, {}).get("arg_equals")
+    if not expected:
+        return None
+    for param, want in expected.items():
+        kind = spec.value_kinds.get(param)
+        if kind not in ("address", "file_id"):
+            continue
+        canonical = canonical_address if kind == "address" else canonical_file_id
+        values = want if type(want) is list else [want]
+        if not all(_is_canonical(value, canonical) for value in values):
+            return f"{spec.name}: arg_equals {param} must be canonical"
+    return None
+
+
 def _call_problem(call: object, spec: object) -> str | None:
     if not isinstance(call, ProposedCall) or not isinstance(spec, ToolSpec):
         return "call or tool_spec"
@@ -200,6 +222,7 @@ def _problem(inp: object) -> str | None:
     if _readable_config(inp) is None:
         return "config"
     problem = _call_problem(inp.call, inp.tool_spec) or _permission_set_problem(inp.permission_set)
+    problem = problem or _arg_equals_kind_problem(inp.permission_set, inp.tool_spec)
     if problem:
         return problem
     labels = inp.arg_labels

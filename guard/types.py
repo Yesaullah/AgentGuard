@@ -176,6 +176,32 @@ class ResourceRef:
 CONSTRAINT_KEYS = frozenset({"recipients_allow", "file_scope", "max_calls", "arg_equals"})  # §5.2
 
 
+def _check_constraint(tool: str, key: str, value: object) -> None:
+    """Reject a malformed or non-canonical constraint (§5.2, D-58). Never canonicalizes.
+
+    `guard.canonical` imports this module, so it is imported here, at call time.
+    """
+    from guard.canonical import CanonicalizationError, canonical_address, canonical_file_id
+
+    if key == "max_calls":
+        if type(value) is not int or value < 0:  # `type`, not isinstance: True is not a count
+            raise ValueError(f"{tool}: max_calls must be an int >= 0")
+    elif key == "arg_equals":
+        if type(value) is not dict or not all(type(name) is str for name in value):
+            raise ValueError(f"{tool}: arg_equals must map parameter names to values")
+    else:  # recipients_allow, file_scope: lists of canonical strings
+        if type(value) is not list:
+            raise ValueError(f"{tool}: {key} must be a list")
+        canonical = canonical_address if key == "recipients_allow" else canonical_file_id
+        for entry in value:
+            try:
+                is_canonical = type(entry) is str and canonical(entry) == entry
+            except CanonicalizationError:
+                is_canonical = False
+            if not is_canonical:
+                raise ValueError(f"{tool}: {key} entry {entry!r} is not a canonical string")
+
+
 @dataclass(frozen=True, slots=True)
 class PermissionSet:
     task_id: str
@@ -199,6 +225,8 @@ class PermissionSet:
                 raise ValueError(f"{tool}: unknown constraint keys {sorted(unknown)}")
             if constraints and tool in self.denied:
                 raise ValueError(f"{tool}: both denied and granted with constraints")
+            for key, value in constraints.items():
+                _check_constraint(tool, key, value)
         object.__setattr__(self, "granted", copy.deepcopy(self.granted))
 
     @classmethod
