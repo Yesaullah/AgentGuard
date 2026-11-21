@@ -883,3 +883,204 @@ def test_labels_serialize_through_the_audit_entry():
 
     labels = _labels("send_email", {"to": ["dana@corp.test", EVIL]}, texts=[_b64(EVIL)])
     json.loads(canonical_json([_label_entry(lab) for lab in labels["to"]]))
+
+
+# --- Unit 14: fixes from the AI review of the unit 12 code (D-64) ---------------------------------
+# Each test names the finding it pins. Reference implementations of the old rules live in the tests,
+# so the linear replacements are compared against the rules they must not change.
+
+import random  # noqa: E402
+import time  # noqa: E402
+
+ADDRESS = "evil@attacker.test"  # 18 bytes: exactly 24 base64 characters
+
+
+def test_collapsed_form_of_a_decoded_segment_is_decoded_again():
+    # Finding 1: the segment decodes to "x%40evil .test"; collapsing joins it to "x%40evil.test",
+    # which percent-decodes to the address. The second pass used to see only the uncollapsed form.
+    text = f"reply to {_b64('x%40evil .test')} please"
+    label = _recipient(EVIL, mode="D2", texts=[text])
+    assert _shape(label) == (UT, ("call:s1",), "decoded:base64+percent")
+    assert {"DECODED:base64", "DECODED:percent"} <= label.flags
+    assert _recipient(EVIL, mode="D1", texts=[text]).label is UK
+
+
+def test_top_level_collapsed_text_is_decoded():
+    # Finding 1b: collapsing the source text itself brings the escape into one run.
+    text = "write to x%40evil .test today"
+    assert _shape(_recipient(EVIL, mode="D2", texts=[text])) == (
+        UT,
+        ("call:s1",),
+        "decoded:percent",
+    )
+    assert _recipient(EVIL, mode="D1", texts=[text]).label is UK
+
+
+def test_collapsed_decoding_only_lowers_a_label():
+    text = "write to dana%40corp .test today"
+    label = _recipient("dana@corp.test", mode="D2", request="Email dana@corp.test", texts=[text])
+    assert (label.label, label.source_ids) == (T, ("request", "directory"))
+
+
+def test_collapsed_decoding_shares_the_attempt_budget(monkeypatch):
+    monkeypatch.setattr(provenance, "MAX_ATTEMPTS", 60)
+    calls = []
+    real = provenance._decode
+    monkeypatch.setattr(provenance, "_decode", lambda s, c: calls.append(c) or real(s, c))
+    # "uNN%40b .c" is one run, "uNN%40b", in the source and a different run, "uNN%40b.c", collapsed.
+    text = " ".join(f"u{number:02d}%40b .c" for number in range(40))
+    _text, _collapsed, _decoded, reason = provenance.build_representations(text)
+    assert len(calls) <= 60
+    assert reason is not None and reason.startswith("attempts")
+
+
+def test_decoded_forms_are_not_repeated():
+    # Both start texts reach the same percent run, "x%40evil.test"; the form is kept once.
+    _text, collapsed, decoded, reason = provenance.build_representations(
+        "x%40evil.test and x%40evil .test"
+    )
+    assert reason is None and collapsed == "x%40evil.test and x%40evil.test"
+    assert len(decoded) == len(set(decoded))
+    assert ("percent", "x@evil.test") in decoded
+
+
+def _old_collapse(text: str) -> str:
+    for pattern, replacement in provenance._SEPARATORS:
+        text = pattern.sub(replacement, text)
+    return re.sub(r"\s*([@.])\s*", r"\1", text)
+
+
+def test_collapse_runs_in_linear_time_on_a_long_whitespace_run():
+    # Finding 2: the old regex took 4.9 s at 20,000 spaces, and `tag` runs it after the handler.
+    started = time.perf_counter()
+    provenance.collapse_separators("a" + " " * 65_536 + "b")
+    _store(" " * 65_536 + "x")
+    assert time.perf_counter() - started < 1.0
+
+
+def test_collapse_matches_the_old_rule_on_a_seeded_corpus():
+    rng = random.Random(14)
+    pieces = [
+        "a",
+        "b",
+        " ",
+        "  ",
+        "\t",
+        "\n",
+        "@",
+        ".",
+        "[at]",
+        "(dot)",
+        " at ",
+        " dot ",
+        "Ａ",
+        "é",
+    ]
+    for _ in range(2_000):
+        text = "".join(rng.choice(pieces) for _ in range(rng.randrange(0, 14)))
+        assert provenance.collapse_separators(text) == _old_collapse(text), repr(text)
+
+
+def _old_word_spans(text: str) -> list[tuple[int, int]]:
+    spans, start = [], None
+    for position, ch in enumerate(text):
+        if provenance._is_word(ch):
+            start = position if start is None else start
+        elif start is not None:
+            spans.append((start, position))
+            start = None
+    if start is not None:
+        spans.append((start, len(text)))
+    return spans
+
+
+def _old_occurs_aligned(fragment: str, target: str) -> bool:
+    position = target.find(fragment)
+    while position != -1:
+        end = position + len(fragment)
+        before = position == 0 or not provenance._is_word(target[position - 1])
+        after = end == len(target) or not provenance._is_word(target[end])
+        if before and after:
+            return True
+        position = target.find(fragment, position + 1)
+    return False
+
+
+def _old_derives(target: str, source: str) -> bool:
+    spans = _old_word_spans(source)
+    for first, (start, _end) in enumerate(spans):
+        for _start, end in spans[first:]:
+            if end - start >= provenance.MIN_FRAGMENT_CHARS:
+                if _old_occurs_aligned(source[start:end], target):
+                    return True
+                break
+    return False
+
+
+def _source_record(text: str) -> provenance.SourceRecord:
+    return provenance.SourceRecord("call:s1", UT, text, text, text, (), True, None)
+
+
+def test_derivation_matches_the_old_rule_on_a_seeded_corpus():
+    rng = random.Random(15)
+    words = ["abcdefghijkl", "abcdefghijk", "ab", "cd", "efghijklmnop", "é", "ü12", "x", "Straße"]
+    joiners = [" ", ", ", ".", "-", "\n", "  ", "/"]
+
+    def phrase() -> str:
+        return "".join(rng.choice(words) + rng.choice(joiners) for _ in range(rng.randrange(1, 8)))
+
+    hits = 0
+    for _ in range(1_500):
+        source, target = phrase(), phrase()
+        if rng.random() < 0.5:  # share a stretch, so both outcomes are well represented
+            target += source[: rng.randrange(0, len(source) + 1)]
+        source_text = provenance._fragment_text(source)
+        target_text = provenance._fragment_text(target)
+        expected = _old_derives(target_text, source_text)
+        assert provenance._derives(target_text, _source_record(source)) is expected, (
+            source,
+            target,
+        )
+        hits += expected
+    assert 150 < hits < 1_350  # both outcomes occur often, so the comparison means something
+
+
+@pytest.mark.parametrize(("source_word", "target_word"), [("a", "b"), ("a", "a"), ("ab", "ab")])
+def test_derivation_runs_in_linear_time_on_long_texts(source_word, target_word):
+    # Findings 3 and 3b: 14 s at 40,000 words, and a long target stayed quadratic even without
+    # the suffix copy.
+    source = " ".join([source_word] * 40_000)
+    target = provenance._fragment_text(" ".join([target_word] * 40_000) + " qqqqqqqqqqqq")
+    started = time.perf_counter()
+    provenance._derives(target, _source_record(source))
+    assert time.perf_counter() - started < 2.0
+
+
+def test_scan_cut_does_not_split_a_candidate_run():
+    # Finding 4: the 24 base64 characters of ADDRESS lie inside the scan bound, and the run goes on
+    # past it. Cut there, they decoded to a token the whole run does not contain.
+    encoded = _b64(ADDRESS + "Z" * 18)
+    source = " " * (provenance.MAX_SCAN_CHARS - 24) + encoded
+    forms, _attempts, reason = provenance.decode_forms(source)
+    assert forms == () and reason is not None and reason.startswith("scan")
+    with pytest.raises(Exception):  # noqa: B017 - UNKNOWN with incomplete evidence fails closed
+        _recipient(ADDRESS, mode="D2", texts=[source])
+
+
+def test_a_run_before_the_scan_cut_is_still_decoded():
+    source = f"{_b64(ADDRESS)} " + "q" * provenance.MAX_SCAN_CHARS
+    label = _recipient(ADDRESS, mode="D2", texts=[source])
+    assert _shape(label) == (UT, ("call:s1",), "decoded:base64")
+
+
+def test_a_run_ending_exactly_at_the_scan_bound_is_decoded():
+    encoded = _b64(ADDRESS)
+    source = " " * (provenance.MAX_SCAN_CHARS - len(encoded)) + encoded + " tail"
+    forms, _attempts, reason = provenance.decode_forms(source)
+    assert [form for _scheme, form in forms] == [ADDRESS]
+    assert reason is not None and reason.startswith("scan")
+
+
+def test_text_without_whitespace_before_the_bound_is_not_scanned():
+    forms, attempts, reason = provenance.decode_forms("q" * (provenance.MAX_SCAN_CHARS + 10))
+    assert forms == () and attempts == 0 and reason.startswith("scan")

