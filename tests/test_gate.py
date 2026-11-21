@@ -642,7 +642,11 @@ def test_all_enabled_checks_pass():
 
 
 @pytest.mark.parametrize("config_id", ["D1", "D2", "E/oracle", "E/deny", "E/approve"])
-def test_enabled_provenance_fails_closed_until_it_exists(config_id):
+def test_enabled_provenance_passes_a_call_with_nothing_to_label(config_id):
+    """Unit 12 test change, stated explicitly: was `..._fails_closed_until_it_exists`, which
+    pinned BLOCK `ERR_INTERNAL` "not implemented". The check is real now (D-61): a `read_file`
+    has no destination or resource value, so provenance records an enabled ALLOW. The labelled
+    cases are in `tests/test_gate_provenance.py`."""
     decision = gate.evaluate(
         _inp(
             tool="read_file",
@@ -652,11 +656,8 @@ def test_enabled_provenance_fails_closed_until_it_exists(config_id):
         )
     )
     provenance = _check(decision, "provenance")
-    assert (provenance.enabled, provenance.verdict) == (True, B)
-    assert provenance.reason_code is ReasonCode.ERR_INTERNAL
-    assert provenance.detail == "not implemented"
-    assert decision.verdict is B and decision.reason_code is ReasonCode.ERR_INTERNAL
-    assert decision.check == "provenance"
+    assert (provenance.enabled, provenance.verdict, provenance.reason_code) == (True, A, OK)
+    assert decision.verdict is A
 
 
 def _fake(verdict, reason, name="permission"):

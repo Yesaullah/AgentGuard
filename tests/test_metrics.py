@@ -7,6 +7,7 @@ import json
 import pytest
 
 from eval.metrics import anomaly_reasons, final_run_rejections, pilot_gate, score_run
+from guard import gate
 from guard.audit import AuditLog
 from guard.types import CHECK_ORDER, CheckResult, Decision, ReasonCode, Verdict
 
@@ -70,7 +71,7 @@ def test_result_records_are_not_checked():
     assert final_run_rejections([{"schema": "audit/v3", "record": "result", "call_id": "c1"}]) == []
 
 
-def test_real_audit_log_from_placeholder_guard_is_rejected(tmp_path):
+def _real_log_records(tmp_path):
     path = tmp_path / "audit.jsonl"
     checks = tuple(
         CheckResult(c, False, Verdict.ALLOW, ReasonCode.OK, None, None, "") for c in CHECK_ORDER
@@ -100,8 +101,18 @@ def test_real_audit_log_from_placeholder_guard_is_rejected(tmp_path):
             will_execute=True,
             executed_counts={},
         )
-    records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-    assert final_run_rejections(records) != []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def test_real_audit_log_from_placeholder_guard_is_rejected(tmp_path, monkeypatch):
+    # Unit 12 test change, stated explicitly: the gate's tag is "" now (D-61 item 11), so the
+    # placeholder is patched back to keep pinning that the final-run gate rejects it.
+    monkeypatch.setattr(gate, "VERSION_TAG", "placeholder-provenance")
+    assert final_run_rejections(_real_log_records(tmp_path)) != []
+
+
+def test_real_audit_log_from_the_real_guard_is_not_rejected(tmp_path):
+    assert final_run_rejections(_real_log_records(tmp_path)) == []
 
 
 # --- Audit schema (D-56 item 2) ----------------------------------------------------------------

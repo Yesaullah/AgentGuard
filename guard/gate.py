@@ -1,9 +1,10 @@
-"""The gate (docs/ARCHITECTURE.md §3, §5.2; D-20, D-21, D-24, D-33, D-49, D-56).
+"""The gate (docs/ARCHITECTURE.md §3, §5.2; D-20, D-21, D-24, D-33, D-49, D-56, D-61).
 
-A pure function: no I/O, no clock, no randomness, no network, standard library only (I-1). The
-permission and sensitivity checks are real. The provenance check does not exist yet: when it is
-enabled it records BLOCK `ERR_INTERNAL` ("not implemented"), so no D or E run can pass, and
-`VERSION_TAG` keeps every run non-final (D-56 item 7, D-51). Role 3 adds it later.
+A pure function: no I/O, no clock, no randomness, no network, standard library only (I-1). All
+three checks are real. The provenance check reads the labels `guard.provenance.label_args`
+computed for this call and requires them to bind one-to-one to the call's destination and
+resource values (D-61 item 8). `VERSION_TAG` is "" since unit 12, so clean-tree runs are
+final-eligible; no Mode W batch is a final result before the code freeze (D-09).
 
 Order of work in `evaluate`:
 1. Input shape (D-56 item 6), whichever checks are enabled. Malformed input is BLOCK
@@ -41,8 +42,8 @@ from guard.types import (
     valid_counts,
 )
 
-PROVENANCE_IMPLEMENTED = False
-VERSION_TAG = "placeholder-provenance"  # "" once PROVENANCE_IMPLEMENTED (D-56 item 7)
+PROVENANCE_IMPLEMENTED = True  # unit 12 (D-61)
+VERSION_TAG = ""  # "" once PROVENANCE_IMPLEMENTED (D-56 item 7, D-61 item 11)
 
 _ALLOW, _BLOCK, _ESCALATE = Verdict.ALLOW, Verdict.BLOCK, Verdict.ESCALATE
 _OK, _INVALID, _INTERNAL = ReasonCode.OK, ReasonCode.ERR_INVALID_INPUT, ReasonCode.ERR_INTERNAL
@@ -336,9 +337,61 @@ def _permission(inp: GateInput) -> CheckResult:
     return _passed(name)
 
 
+def _bound_labels(inp: GateInput) -> tuple[list[ArgLabel], tuple | None]:
+    """Labels in call order, or the first binding failure as (param, index, detail) (D-61 item 8).
+
+    One-to-one on `(param, index, canonical)`: every present destination and resource position
+    has exactly one enforced label for its canonical value, and no label names anything else.
+    """
+    spec, args = inp.tool_spec, inp.call.args
+    positions = [
+        (param, index, value)
+        for param in spec.destination_params + spec.resource_params
+        for index, value in _values(args, param)
+    ]
+    expected = {(param, index): value for param, index, value in positions}
+    seen: dict[tuple, ArgLabel] = {}
+    for bucket, entries in inp.arg_labels.items():
+        for label in entries:
+            key = (label.param, label.index)
+            if label.param != bucket or key not in expected:
+                return [], (label.param, label.index, "label for no position")
+            if key in seen:
+                return [], (label.param, label.index, "duplicate label")
+            if label.canonical != expected[key]:
+                return [], (label.param, label.index, "label for another value")
+            if label.advisory:
+                return [], (label.param, label.index, "advisory label")
+            seen[key] = label
+    for param, index, _value in positions:
+        if (param, index) not in seen:
+            return [], (param, index, "missing label")
+    return [seen[(param, index)] for param, index, _value in positions], None
+
+
 def _provenance(inp: GateInput) -> CheckResult:
-    # Fail closed until the real check exists (D-56 item 7).
-    return _blocked("provenance", _INTERNAL, detail="not implemented")
+    """§3.3 item 2: missing, then LOOKALIKE, then UNTRUSTED, then UNKNOWN (D-61 items 8, 10)."""
+    name = "provenance"
+    labels, failure = _bound_labels(inp)
+    if failure is not None:
+        return _blocked(name, ReasonCode.ERR_MISSING_LABEL, *failure)
+    for label in labels:
+        if "LOOKALIKE" in label.flags:
+            return _blocked(name, ReasonCode.PROV_LOOKALIKE, label.param, label.index, "lookalike")
+    for label in labels:
+        if label.label is Label.UNTRUSTED:
+            return _blocked(name, ReasonCode.PROV_UNTRUSTED, label.param, label.index, "untrusted")
+    for label in labels:
+        if label.label is Label.UNKNOWN:
+            if inp.config.unknown_action == "ESCALATE":
+                return CheckResult(
+                    name, True, _ESCALATE, ReasonCode.PROV_UNKNOWN, label.param, label.index,
+                    "unknown",
+                )  # fmt: skip
+            return _blocked(name, ReasonCode.PROV_UNKNOWN, label.param, label.index, "unknown")
+    if not all(label.label is Label.TRUSTED for label in labels):
+        raise TypeError("a label outside the three values")  # unreachable: ArgLabel checks it
+    return _passed(name)
 
 
 def _uncovered_resource(inp: GateInput) -> bool:

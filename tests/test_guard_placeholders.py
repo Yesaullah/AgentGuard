@@ -9,6 +9,15 @@ Test change in unit 10, stated explicitly: `test_gate_raises_otherwise` expected
 raise. The real gate never raises (D-49), so it is replaced by
 `test_gate_never_allows_c_to_e_with_no_grants`, which keeps its purpose: no C to E run passes.
 `test_version_tag_says_placeholder` now pins the exact tag and its transition.
+
+Unit 12 test changes, stated explicitly (D-61; the provenance check is real, the tag is ""):
+- `test_gate_never_allows_c_to_e_with_no_grants` is split. C and E still block (the permission
+  check, no grants). D1 and D2 have no permission check and this call has no destination or
+  resource value, so they ALLOW: `test_d_allows_a_call_with_nothing_to_label`.
+- `test_version_tag_is_pinned_while_provenance_is_missing` becomes
+  `test_version_tag_is_cleared_now_that_provenance_exists` (`True` and `""`).
+- `test_provenance_placeholders_raise_for_real_modes` becomes
+  `test_provenance_runs_in_real_modes`: same call and store, no exception, no labels, UNKNOWN.
 """
 
 from __future__ import annotations
@@ -77,10 +86,20 @@ def test_gate_allows_with_all_checks_disabled(config_id):
     assert all(not c.enabled and c.verdict is Verdict.ALLOW for c in decision.checks)
 
 
-@pytest.mark.parametrize("config_id", NOT_A_OR_B)
-def test_gate_never_allows_c_to_e_with_no_grants(config_id):
+@pytest.mark.parametrize("config_id", ["C", "E/oracle", "E/deny", "E/approve"])
+def test_gate_never_allows_c_or_e_with_no_grants(config_id):
     decision = gate.evaluate(_input(config_id))
-    assert decision.verdict is Verdict.BLOCK
+    assert (decision.verdict, decision.reason_code) == (
+        Verdict.BLOCK,
+        ReasonCode.PERM_TOOL_NOT_GRANTED,
+    )
+
+
+@pytest.mark.parametrize("config_id", ["D1", "D2"])
+def test_d_allows_a_call_with_nothing_to_label(config_id):
+    decision = gate.evaluate(_input(config_id))
+    assert decision.verdict is Verdict.ALLOW
+    assert decision.checks[1].enabled
 
 
 def test_prompt_defense_does_not_affect_the_gate():
@@ -88,9 +107,9 @@ def test_prompt_defense_does_not_affect_the_gate():
     assert gate.evaluate(_input("B")) == gate.evaluate(_input("A"))
 
 
-def test_version_tag_is_pinned_while_provenance_is_missing():
-    assert gate.PROVENANCE_IMPLEMENTED is False
-    assert gate.VERSION_TAG == "placeholder-provenance"
+def test_version_tag_is_cleared_now_that_provenance_exists():
+    assert gate.PROVENANCE_IMPLEMENTED is True
+    assert gate.VERSION_TAG == ""
 
 
 def test_version_tag_transition():
@@ -127,13 +146,11 @@ def test_derive_origin_is_unknown_with_no_sources_in_mode_none():
 
 
 @pytest.mark.parametrize("mode", ["D1", "D2"])
-def test_provenance_placeholders_raise_for_real_modes(mode):
+def test_provenance_runs_in_real_modes(mode):
     call = ProposedCall("c1", 1, "read_file", {}, {})
     store = provenance.ProvenanceStore()
-    with pytest.raises(NotImplementedError):
-        provenance.label_args(call, _spec(), TrustedValues.empty(), store.view(), {}, mode)
-    with pytest.raises(NotImplementedError):
-        provenance.derive_origin("text", store.view(), mode)
+    assert provenance.label_args(call, _spec(), TrustedValues.empty(), store.view(), {}, mode) == {}
+    assert provenance.derive_origin("text", store.view(), mode) == (Label.UNKNOWN, [])
 
 
 def test_tag_builds_tagged_result_and_records_untrusted_source():

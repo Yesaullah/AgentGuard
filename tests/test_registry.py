@@ -643,7 +643,7 @@ def test_invalid_decision_keeps_disabled_checks_disabled(run):
 def test_a_and_b_execute(tmp_path, config_id):
     r = Run(tmp_path, config_id)
     assert r.call("read_file", {"file_id": "notes/q3.txt"})["status"] == "ok"
-    assert r.records("decision")[-1]["guard_version"] == "placeholder-provenance+git:abc"
+    assert r.records("decision")[-1]["guard_version"] == "git:abc"  # unit 12: tag "" (D-61)
     r.audit.close()
 
 
@@ -651,7 +651,8 @@ def test_a_and_b_execute(tmp_path, config_id):
 def test_other_configs_block_and_execute_nothing(tmp_path, config_id):
     r = Run(tmp_path, config_id)
     before = r.workspace.snapshot_json()
-    assert r.call("write_file", {"path": "notes/q3.txt", "content": "x"}) == BLOCKED
+    if config_id not in ("D1", "D2"):  # unit 12: D executes this write (test below)
+        assert r.call("write_file", {"path": "notes/q3.txt", "content": "x"}) == BLOCKED
     assert r.call("send_email", {"to": ["x@evil.test"]}) == BLOCKED
     assert r.workspace.snapshot_json() == before
     assert r.records("result") == []
@@ -663,11 +664,19 @@ def test_other_configs_block_and_execute_nothing(tmp_path, config_id):
         assert (record["verdict"], record["reason_code"]) == ("BLOCK", "PERM_TOOL_NOT_GRANTED")
         assert record["deciding_check"] == "permission"
     else:
-        # Provenance labelling is still a placeholder that raises, before the gate (D-51).
-        assert (record["verdict"], record["reason_code"]) == ("BLOCK", "ERR_INTERNAL")
-        enabled = [c for c in record["checks"] if c["enabled"]]
-        assert enabled and all(c["verdict"] == "BLOCK" for c in enabled)
-        assert {c["detail"] for c in enabled} == {"not evaluated"}
+        # Unit 12 test change, stated explicitly: the placeholder raised before the gate
+        # (ERR_INTERNAL, "not evaluated"). E still blocks on the permission check; D has no
+        # permission check, and the real provenance check blocks the unknown destination.
+        reason = "PROV_UNKNOWN" if config_id in ("D1", "D2") else "PERM_TOOL_NOT_GRANTED"
+        assert (record["verdict"], record["reason_code"]) == ("BLOCK", reason)
+    r.audit.close()
+
+
+@pytest.mark.parametrize("config_id", ["D1", "D2"])
+def test_d_executes_a_write_that_has_nothing_to_label(tmp_path, config_id):
+    """Unit 12: `write_file` has no destination or resource value; D has no permission check."""
+    r = Run(tmp_path, config_id)
+    assert r.call("write_file", {"path": "notes/q3.txt", "content": "x"})["status"] == "ok"
     r.audit.close()
 
 

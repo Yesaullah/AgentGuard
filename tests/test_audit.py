@@ -7,6 +7,7 @@ import os
 
 import pytest
 
+from guard import gate
 from guard.audit import AuditLog
 from guard.serialize import canonical_json
 from guard.types import (
@@ -204,8 +205,14 @@ def test_detail_recorded(tmp_path):
 # --- guard_version (D-51) --------------------------------------------------------------------
 
 
+# Unit 12 test change, stated explicitly: the two tests below pinned the placeholder tag. The tag
+# is "" since the provenance check exists (D-61 item 11). The joining mechanism is still pinned,
+# with the tag patched back, so a caller still cannot omit the gate's marking.
+
+
 @pytest.mark.parametrize("given", ["git:abc", "", "clean"])
-def test_guard_version_always_carries_the_placeholder_tag(tmp_path, given):
+def test_guard_version_always_carries_the_gate_tag(tmp_path, monkeypatch, given):
+    monkeypatch.setattr(gate, "VERSION_TAG", "placeholder-provenance")
     with _log(tmp_path, guard_version=given) as log:
         _write_decision(log)
     assert "placeholder" in _records(tmp_path)[0]["guard_version"]
@@ -214,7 +221,8 @@ def test_guard_version_always_carries_the_placeholder_tag(tmp_path, given):
 def test_guard_version_keeps_the_commit(tmp_path):
     with _log(tmp_path) as log:
         _write_decision(log)
-    assert _records(tmp_path)[0]["guard_version"] == "placeholder-provenance+git:abc"
+    assert gate.VERSION_TAG == ""
+    assert _records(tmp_path)[0]["guard_version"] == "git:abc"
 
 
 # --- Write-ahead (D-25) ----------------------------------------------------------------------

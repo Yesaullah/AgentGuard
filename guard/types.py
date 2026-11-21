@@ -16,6 +16,7 @@ execution (I-8).
 from __future__ import annotations
 
 import copy
+import dataclasses
 from dataclasses import dataclass
 from enum import Enum
 
@@ -270,26 +271,44 @@ class PermissionSet:
         return cls(task_id, "none", {}, (), (), "")
 
 
+TRUST_SOURCES = ("request", "directory")  # §2.2: where a TRUSTED value came from, in this order
+
+
 @dataclass(frozen=True, slots=True)
 class TrustedValues:
     raw: frozenset[str]
     canonical: frozenset[str]
     by_kind: dict  # "address" | "domain" | "file_id" -> frozenset of canonical values
+    # D-61 item 2: kind -> raw values as written, so D1's exact match is typed.
+    raw_by_kind: dict = dataclasses.field(default_factory=dict)
+    # (kind, canonical) -> ("request",), ("directory",) or both, for `ArgLabel.source_ids`.
+    sources: dict = dataclasses.field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        for field in ("raw", "canonical"):
-            if not isinstance(getattr(self, field), frozenset):
-                raise TypeError(f"{field} must be a frozenset")
-        for kind, values in self.by_kind.items():
-            if kind not in VALUE_KINDS:
-                raise ValueError(f"unknown value kind {kind!r}")
-            if not isinstance(values, frozenset):
-                raise TypeError(f"by_kind[{kind!r}] must be a frozenset")
+        for name in ("raw", "canonical"):
+            if not isinstance(getattr(self, name), frozenset):
+                raise TypeError(f"{name} must be a frozenset")
+        for name in ("by_kind", "raw_by_kind"):
+            for kind, values in getattr(self, name).items():
+                if kind not in VALUE_KINDS:
+                    raise ValueError(f"unknown value kind {kind!r}")
+                if not isinstance(values, frozenset):
+                    raise TypeError(f"{name}[{kind!r}] must be a frozenset")
+        for key, origins in self.sources.items():
+            if type(key) is not tuple or len(key) != 2 or key[0] not in VALUE_KINDS:
+                raise ValueError(f"sources key {key!r} must be (kind, value)")
+            if type(origins) is not tuple:
+                raise TypeError(f"sources[{key!r}] must be a tuple")
+            if not origins or origins != tuple(s for s in TRUST_SOURCES if s in origins):
+                raise ValueError(
+                    f"sources[{key!r}] must be a non-empty ordered subset of {TRUST_SOURCES}"
+                )
 
     @classmethod
     def empty(cls) -> TrustedValues:
         """Nothing is trusted (D-51)."""
-        return cls(frozenset(), frozenset(), {kind: frozenset() for kind in VALUE_KINDS})
+        nothing = {kind: frozenset() for kind in VALUE_KINDS}
+        return cls(frozenset(), frozenset(), dict(nothing), dict(nothing), {})
 
 
 # --- Gate input (§3.1) -----------------------------------------------------------------------
