@@ -213,6 +213,15 @@ def test_missing_file_is_an_empty_ledger(tmp_path):
     assert not (tmp_path / "ledger.jsonl").exists()
 
 
+def test_first_write_creates_a_missing_folder(tmp_path):
+    # A fresh clone has no results/ folder; the first `run_l.py prices` must still write.
+    path = tmp_path / "results" / "ledger.jsonl"
+    led = Ledger(path, clock=lambda: NOW)
+    assert not path.parent.exists()  # loading alone creates nothing
+    led.add_prices(PRICES)
+    assert Ledger(path, clock=lambda: NOW).prices == PRICES
+
+
 def test_failed_write_changes_nothing_in_memory_and_breaks_the_ledger(tmp_path, monkeypatch):
     led = _ledger(tmp_path)
     led.open_batch("b1", "pilot", "A", 35)

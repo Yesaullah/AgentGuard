@@ -2,8 +2,9 @@
 
 So far: `call_match` semantics, scoring one run, the anomaly classification, the pilot gate figures
 that need no API, and the placeholder rule of the final-run gate. Everything is computed from audit
-records and a final-state snapshot, so a run can be rescored with no API calls. The remaining §7.5
-and RQ3 metrics arrive with the real gate.
+records and a final-state snapshot, so a run can be rescored with no API calls. Not here yet: the
+remaining §7.5 metrics, the RQ2 measures over every `CheckResult` (D-59 item 4) and the RQ3
+measures. `final_run_rejections` does not yet reject a dirty-tree run (O-25).
 """
 
 from __future__ import annotations

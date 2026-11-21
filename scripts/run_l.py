@@ -8,8 +8,9 @@ session (CLAUDE.md, Cost). Subcommands:
 - `check`: the pre-run check alone. Writes nothing.
 - `run`: the pre-run check, then one batch. `anthropic` is imported only after the check passes.
 
-Only config A is offered until the real guard exists (D-51 item 12); B and D1 are refused in Mode L
-(D-54 item 11). Exit code: 0 done, 1 a run was anomalous or the batch stopped early, 2 refused.
+Only config A is offered: the pilot runs config A only (§7.5). Adding C, D2 and E for the main
+matrix is a later change; B and D1 are refused in Mode L (D-54 item 11, O-22). Exit code: 0 done,
+1 a run was anomalous or the batch stopped early, 2 refused.
 """
 
 from __future__ import annotations

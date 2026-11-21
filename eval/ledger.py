@@ -382,6 +382,8 @@ class Ledger:
         state = _apply(self._state, entry)  # a rule break writes nothing
         line = canonical_json(entry)
         try:
+            # A fresh clone has no results/ folder: the first write creates it.
+            self.path.parent.mkdir(parents=True, exist_ok=True)
             with open(self.path, "a", encoding="ascii", newline="\n") as handle:
                 handle.write(line + "\n")
                 handle.flush()
