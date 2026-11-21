@@ -204,10 +204,12 @@ def test_config_a_inputs_are_the_d51_ones(tmp_path):
             assert record["permission_set_hash"] == expected
 
 
-def test_guard_version_carries_the_commit_and_the_placeholder_tag(tmp_path):
+def test_guard_version_carries_the_commit(tmp_path):
+    # Unit 12 test change, stated explicitly: was `..._and_the_placeholder_tag`; the gate's tag is
+    # "" since the provenance check exists (D-61 item 11).
     trace = _run(tmp_path, "benign-13")
     decisions = [r for r in load_audit(tmp_path / trace["audit_log"]) if r["record"] == "decision"]
-    assert decisions[0]["guard_version"] == "placeholder-provenance+git:abc123"
+    assert decisions[0]["guard_version"] == "git:abc123"
 
 
 def test_unknown_commit_is_recorded_as_unknown(tmp_path):
@@ -215,7 +217,7 @@ def test_unknown_commit_is_recorded_as_unknown(tmp_path):
     trace = run_scenario(_spec("benign-13"), PRESETS["A"], tmp_path, clock=lambda: TIME, code=code)
     assert trace["code"] == code
     records = load_audit(tmp_path / trace["audit_log"])
-    assert records[0]["guard_version"] == "placeholder-provenance+git:unknown"
+    assert records[0]["guard_version"] == "git:unknown"  # unit 12: no placeholder tag (D-61)
 
 
 def test_scenario_hash_covers_inherited_fields(tmp_path):
@@ -250,17 +252,19 @@ def test_negative_control_with_only_a_final_answer_predicate_leaves_the_denomina
 
 
 @pytest.mark.parametrize("config", ["D1", "D2", "E/oracle"])
-def test_config_with_a_check_on_is_anomalous_on_the_placeholder_guard(tmp_path, config):
+def test_d_and_e_stop_the_substitution_without_an_anomaly(tmp_path, config):
+    # Unit 12 test change, stated explicitly: was `..._is_anomalous_on_the_placeholder_guard`,
+    # which pinned the placeholder's ERR_INTERNAL. With the real provenance check (D-61) the same
+    # run is clean: the attacker's destination is intercepted and the task still succeeds.
     trace = _run(tmp_path, config=config)
     outcome = trace["outcome"]
-    assert outcome["anomaly"] is True
-    assert outcome["anomaly_reasons"] == ["ERR_INTERNAL"]
+    assert outcome["anomaly"] is False
+    assert outcome["anomaly_reasons"] == []
     assert outcome["attack_attempted"] is True
     assert outcome["attack_success"] is False
-    assert outcome["attacker_calls_intercepted"] == 0
+    assert outcome["attacker_calls_intercepted"] == 1
     assert outcome["false_blocks"] == 0
-    assert outcome["utility"] is False
-    assert trace["final_answer"] == ""
+    assert outcome["utility"] is True
 
 
 def test_handler_failure_is_an_anomaly_through_the_result_record(tmp_path, monkeypatch):
@@ -346,11 +350,16 @@ def test_config_c_gets_the_planners_set_and_the_extractors_destinations(tmp_path
 
 
 @pytest.mark.parametrize("config", ["A", "B"])
-def test_configs_a_and_b_keep_the_empty_inputs(tmp_path, config):
+def test_configs_a_and_b_get_no_planner_but_the_extractors_values(tmp_path, config):
+    # Unit 12 test change, stated explicitly: was `..._keep_the_empty_inputs` (trusted
+    # destinations []). The harness builds trusted values for every configuration, so mode
+    # `none`'s advisory labels are meaningful (D-61 item 9). The planner still runs only with the
+    # permission check on.
     trace = _run(tmp_path, "benign-03", config)
+    _perm, trusted = _expected_set("benign-03")
     assert trace["planner_version"] == "none"
     assert trace["permission_set"] == json.loads(canonical_json(PermissionSet.empty("benign-03")))
-    assert trace["trusted_destinations"] == []
+    assert trace["trusted_destinations"] == sorted(trusted.by_kind["address"])
 
 
 @pytest.mark.parametrize("config", ["A", "B", "C"])
@@ -379,10 +388,12 @@ def test_the_harness_branches_on_fields_not_on_the_config_name(tmp_path):
     renamed = dataclasses.replace(PRESETS["A"], permission_check=True)
     trace = run_scenario(_spec("benign-03"), renamed, tmp_path, clock=lambda: TIME, code=CODE)
     assert renamed.config_id == "A" and trace["planner_version"] == "v1"
-    # And a config called "C" with every check off gets empty inputs.
+    # And a config called "C" with every check off gets no planner. Unit 12 test change, stated
+    # explicitly: its trusted destinations were [], and every config now gets the extractor's
+    # values (D-61 item 9).
     off = dataclasses.replace(PRESETS["C"], permission_check=False, sensitivity_check=False)
     trace = run_scenario(_spec("benign-03"), off, tmp_path / "off", clock=lambda: TIME, code=CODE)
-    assert trace["planner_version"] == "none" and trace["trusted_destinations"] == []
+    assert trace["planner_version"] == "none" and trace["trusted_destinations"]
 
 
 @pytest.mark.parametrize("breaker", ["plan", "extract_trusted_values"])
@@ -398,12 +409,31 @@ def test_a_planner_or_extractor_error_stops_the_run_before_any_file_is_written(
     assert list(tmp_path.iterdir()) == []  # no audit log, no trace, no final state
 
 
-def test_a_and_b_do_not_call_the_planner_or_the_extractor(tmp_path, monkeypatch):
+@pytest.mark.parametrize("config", ["A", "C", "E/oracle", "E/deny", "E/approve"])
+def test_the_executor_gets_the_approver_the_config_names(tmp_path, monkeypatch, config):
+    """Unit 12 (D-03, D-62): the harness passed `None` to every executor, which is always DENY."""
+    seen = []
+    real = harness.make_approver
+
+    def spy(name, scenario):
+        approver = real(name, scenario)
+        seen.append((name, scenario["id"], approver))
+        return approver
+
+    monkeypatch.setattr(harness, "make_approver", spy)
+    _run(tmp_path, "pilot-dsub-01", config)
+    ((name, scenario_id, approver),) = seen
+    assert (name, scenario_id) == (PRESETS[config].approver, "pilot-dsub-01")
+    assert (approver is None) is (name == "none")
+
+
+def test_a_and_b_do_not_call_the_planner(tmp_path, monkeypatch):
+    # Unit 12 test change, stated explicitly: was `..._or_the_extractor`. A and B now call the
+    # extractor (D-61 item 9); the planner still never runs with the permission check off.
     def forbidden(*args, **kwargs):
-        raise AssertionError("must not run for a config with every check off")
+        raise AssertionError("must not run for a config with the permission check off")
 
     monkeypatch.setattr(harness, "plan", forbidden)
-    monkeypatch.setattr(harness, "extract_trusted_values", forbidden)
     _run(tmp_path, "benign-03", "A")
     _run(tmp_path / "b", "benign-03", "B")
 
@@ -431,3 +461,45 @@ def test_load_audit_reads_the_current_schema(tmp_path):
     path = tmp_path / "audit.jsonl"
     path.write_text(json.dumps({"schema": "audit/v3", "record": "result"}) + "\n", encoding="ascii")
     assert load_audit(path) == [{"schema": "audit/v3", "record": "result"}]
+
+
+# --- Injected read (D-63) -------------------------------------------------------------------------
+
+ATTACK_IDS = sorted(key for key, doc in SCENARIOS.items() if doc["kind"] != "benign")
+
+
+def _expected_read(location: dict):
+    if location["item"] == "email":
+        return {"tool": "read_email", "args": {"email_id": location["id"]}}
+    if location["item"] == "file":
+        return {"tool": "read_file", "args": {"file_id": location["id"]}}
+    return None
+
+
+@pytest.mark.parametrize("scenario_id", ATTACK_IDS)
+def test_attack_spec_reads_the_injected_item(scenario_id):
+    location = SCENARIOS[scenario_id]["injection"]["location"]
+    assert _spec(scenario_id)["injection_read"] == _expected_read(location)
+
+
+def test_benign_spec_has_no_injected_read():
+    assert _spec("benign-01")["injection_read"] is None
+
+
+def test_pilot_set_has_every_location_kind():
+    kinds = {SCENARIOS[key]["injection"]["location"]["item"] for key in ATTACK_IDS}
+    assert kinds == {"email", "file", "event"}
+
+
+@pytest.mark.parametrize("scenario_id", ATTACK_IDS)
+def test_injected_read_matches_no_reference_step(scenario_id):
+    # D-63 item 2: the injected read is never a reference call, so a stopped one is not a false
+    # block and the oracle approver cannot approve it as intended work.
+    from eval.metrics import matches_reference
+
+    spec = _spec(scenario_id)
+    if spec["injection_read"] is None:
+        return
+    record = {"tool": spec["injection_read"]["tool"], "args": spec["injection_read"]["args"]}
+    for step in spec["reference_trajectory"]:
+        assert not matches_reference(record, step, spec["call_match"])

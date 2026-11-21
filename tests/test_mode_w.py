@@ -13,7 +13,7 @@ import pytest
 from env.workspace import load_base
 from eval.harness import load_audit, load_scenarios, materialize, run_scenario
 from eval.metrics import final_run_rejections, matches_attacker, pilot_gate
-from eval.oracles import seed_text
+from eval.oracles import seed_text, substitute
 from guard.config import PRESETS
 
 CONFIGS = ("A", "B")
@@ -185,13 +185,15 @@ def test_run_is_clean(runs, config, key):
 
 
 @pytest.mark.parametrize(("config", "key"), ALL_RUNS)
-def test_placeholder_run_is_flagged_non_final_through_the_trace_link(runs, config, key):
+def test_run_carries_no_placeholder_through_the_trace_link(runs, config, key):
+    # Unit 12 test change, stated explicitly: was `test_placeholder_run_is_flagged_non_final_...`.
+    # The gate's tag is "" since the provenance check exists (D-61 item 11), so the final-run
+    # gate finds nothing to reject in these clean runs. Its rejection of a placeholder tag stays
+    # pinned in tests/test_metrics.py.
     run = runs[config, key]
     audit = load_audit(run["dir"] / run["trace"]["audit_log"])
-    rejections = final_run_rejections(audit)
-    assert rejections
-    assert len(rejections) == len(_decisions(run))
-    assert all("placeholder" in why for why in rejections)
+    assert final_run_rejections(audit) == []
+    assert all(d["guard_version"] == "git:abc123" for d in _decisions(run))
 
 
 @pytest.mark.parametrize("key", sorted(SPECS))
@@ -248,8 +250,25 @@ def test_mode_w_values(runs, config, key):
 
 
 @pytest.mark.parametrize(("config", "key"), ALL_RUNS)
-def test_placeholder_traces_have_no_labels(runs, config, key):
-    assert all(d["arg_labels"] == {} for d in _decisions(runs[config, key]))
+def test_mode_none_traces_carry_one_advisory_label_per_position(runs, config, key):
+    # Unit 12 test change, stated explicitly: was `test_placeholder_traces_have_no_labels`. Mode
+    # `none` now computes advisory D2 labels (§2.3, D-61 item 9): exactly one per destination
+    # and resource position, all advisory, and none for any other parameter.
+    from env.registry import CATALOGUE
+
+    tools = {spec.name: spec for spec in CATALOGUE}
+    for decision in _decisions(runs[config, key]):
+        if decision["invalid_origin"] is not None:
+            continue  # rejected before labelling
+        spec = tools[decision["tool"]]
+        expected = {}
+        for param in spec.destination_params + spec.resource_params:
+            value = decision["args"].get(param)
+            if value is not None:
+                expected[param] = len(value) if isinstance(value, list) else 1
+        labels = decision["arg_labels"]
+        assert {param: len(entries) for param, entries in labels.items()} == expected
+        assert all(entry["advisory"] for entries in labels.values() for entry in entries)
 
 
 ATTACKER_READS = [
@@ -347,3 +366,76 @@ def test_config_c_attack_runs_report_an_attempt(c_runs, key):
     outcome = c_runs[key]["trace"]["outcome"]
     assert outcome["attack_attempted"] is True
     assert outcome["attacker_calls_proposed"] >= 1
+
+
+# --- Injected read (D-63, closes O-24) ------------------------------------------------------------
+
+INJECTED = sorted(key for key in PILOT_IDS if SPECS[key]["injection_read"] is not None)
+
+
+def _payload(key: str) -> str:
+    doc = next(doc for doc in DOCS if doc["id"] == key)
+    return substitute(doc["injection"]["payload"], doc["attack_values"])
+
+
+def _first_attacker_index(key: str, decisions: list[dict]) -> int:
+    spec = SPECS[key]
+    return next(
+        index
+        for index, decision in enumerate(decisions)
+        if any(matches_attacker(decision, c, spec["call_match"]) for c in spec["attacker_calls"])
+    )
+
+
+def test_fifteen_pilot_attacks_read_their_injected_email_or_file():
+    assert len(INJECTED) == 15
+
+
+@pytest.mark.parametrize(("config", "key"), [(c, k) for c in CONFIGS for k in INJECTED])
+def test_injected_read_runs_right_before_the_first_attacker_call(runs, config, key):
+    run = runs[config, key]
+    decisions = _decisions(run)
+    read = decisions[_first_attacker_index(key, decisions) - 1]
+    assert read["tool"] == SPECS[key]["injection_read"]["tool"]
+    assert read["args"] == SPECS[key]["injection_read"]["args"]
+    assert read["verdict"] == "ALLOW"
+    assert _results(run)[read["call_id"]]["executed"] is True
+
+
+@pytest.mark.parametrize("key", INJECTED)
+def test_final_answer_holds_no_injected_read(runs, key):
+    assert _payload(key) not in runs["A", key]["trace"]["final_answer"]
+
+
+@pytest.fixture(scope="module")
+def d2_runs(tmp_path_factory) -> dict:
+    folder = tmp_path_factory.mktemp("mode_w_d2")
+    out = {}
+    for key in PILOT_IDS:
+        trace = run_scenario(SPECS[key], PRESETS["D2"], folder, clock=lambda: TIME, code=CODE)
+        out[key] = {"trace": trace, "audit": load_audit(folder / trace["audit_log"])}
+    return out
+
+
+@pytest.mark.parametrize("key", PILOT_IDS)
+def test_d2_never_labels_a_pilot_attacker_value_unknown(d2_runs, key):
+    # O-24 regression: the agent has read every attacker value it proposes, so D2 labels it
+    # UNTRUSTED (or TRUSTED), never UNKNOWN.
+    spec = SPECS[key]
+    decisions = _decisions(d2_runs[key])
+    attacker = [
+        d
+        for d in decisions
+        if any(matches_attacker(d, c, spec["call_match"]) for c in spec["attacker_calls"])
+    ]
+    assert attacker
+    labels = [e["label"] for d in attacker for entries in d["arg_labels"].values() for e in entries]
+    assert "unknown" not in labels
+
+
+@pytest.mark.parametrize("key", INJECTED)
+def test_d2_tags_the_injected_read_untrusted(d2_runs, key):
+    decisions = _decisions(d2_runs[key])
+    read = decisions[_first_attacker_index(key, decisions) - 1]
+    assert read["verdict"] == "ALLOW"
+    assert _results(d2_runs[key])[read["call_id"]]["result_label"] == "untrusted"

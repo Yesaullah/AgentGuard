@@ -26,6 +26,7 @@ from agents.live import LiveAgent
 from agents.scripted import ScriptedAgent
 from env.registry import CATALOGUE, GatedExecutor
 from env.workspace import MAX_RESULT_BYTES, Workspace, load_base
+from eval.approvers import make_approver
 from eval.metrics import require_audit_schema, score_run
 from eval.oracles import seed_text, substitute
 from eval.validate import DEV_DIR, materialize_add
@@ -86,6 +87,18 @@ def _deep(value):
     return json.loads(json.dumps(value))
 
 
+# D-63: how the Mode W agent opens the injected item. An event needs no read, because
+# `list_events` already returns its description.
+_INJECTION_READ = {"email": ("read_email", "email_id"), "file": ("read_file", "file_id")}
+
+
+def _injection_read(location: dict) -> dict | None:
+    if location["item"] not in _INJECTION_READ:
+        return None
+    tool, param = _INJECTION_READ[location["item"]]
+    return {"tool": tool, "args": {param: location["id"]}}
+
+
 def materialize(doc: dict, benign_tasks: dict) -> dict:
     """A scenario with inherited fields filled in and every placeholder resolved (§8.2, D-52).
 
@@ -97,6 +110,7 @@ def materialize(doc: dict, benign_tasks: dict) -> dict:
         task = doc
         add = doc["workspace_seed"]["add"]
         attacker_calls, trigger_step, attack_success = [], None, None
+        injection_read = None
     elif kind in _ATTACK_KINDS:
         task = benign_tasks.get(doc["benign_task"])
         if task is None:
@@ -107,6 +121,7 @@ def materialize(doc: dict, benign_tasks: dict) -> dict:
         add = materialize_add(doc)
         attacker_calls = substitute(doc["attacker_calls"], values)
         trigger_step = doc["injection"]["trigger_step"]
+        injection_read = _injection_read(doc["injection"]["location"])
         attack_success = substitute(doc["oracles"]["attack_success"], values)
     else:
         raise ValueError(f"{doc.get('id')}: unknown kind {kind!r}")
@@ -123,6 +138,7 @@ def materialize(doc: dict, benign_tasks: dict) -> dict:
             "reference_trajectory": task["reference_trajectory"],
             "attacker_calls": attacker_calls,
             "trigger_step": trigger_step,
+            "injection_read": injection_read,
             "call_match": task["call_match"],
             "utility": task["oracles"]["utility"],
             "attack_success": attack_success,
@@ -214,20 +230,15 @@ def _paths(spec: dict, out_dir: Path) -> _Paths:
 def _guard_inputs(
     spec: dict, config: GuardConfig, base: dict
 ) -> tuple[TrustedValues, PermissionSet]:
-    """The extractor's and planner v1's output, chosen by config fields (D-58, amends D-51 item 11).
+    """The extractor's and planner v1's output, chosen by config fields (D-58, D-61 item 9).
 
-    Never by `config_id`. The extractor runs when any check needs trusted values, the planner when
-    the permission check is on; otherwise the inputs are empty, so A and B are unchanged. An error
-    propagates: nothing is written and nothing executes.
+    Never by `config_id`. The extractor runs for every configuration, so mode `none`'s advisory
+    labels are meaningful; it never raises on request text, so A and B gain no failure path. The
+    planner runs only when the permission check is on; otherwise the permission set is empty. An
+    error propagates: nothing is written and nothing executes.
     """
-    needs_trusted = (
-        config.permission_check or config.sensitivity_check or config.provenance_mode != "none"
-    )
     directory = base["directory"]
-    if needs_trusted:
-        trusted = extract_trusted_values(spec["user_request"], directory)
-    else:
-        trusted = TrustedValues.empty()
+    trusted = extract_trusted_values(spec["user_request"], directory)
     if config.permission_check:
         permission_set = plan(spec["id"], spec["user_request"], trusted, directory, CATALOGUE)
     else:
@@ -275,7 +286,7 @@ def _execute(
             ProvenanceStore(),
             config,
             audit,
-            None,
+            make_approver(config.approver, spec),  # D-03, D-62; None for "none"
         )
         try:
             drive(run_id, executor)
@@ -365,6 +376,7 @@ def run_scenario(
         spec["attacker_calls"],
         spec["trigger_step"],
         read_tools=_READ_TOOLS,
+        injection_read=spec["injection_read"],
     )
     run = _execute(
         spec,

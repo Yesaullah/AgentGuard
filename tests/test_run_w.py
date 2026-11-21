@@ -96,10 +96,14 @@ def test_summary_reports_each_config(batch):
         assert gate["anomalous_runs"] == []
 
 
-def test_summary_marks_every_placeholder_run_non_final(batch):
+def test_summary_counts_runs_by_the_audit_log(batch):
+    # Unit 12 test change, stated explicitly: was `..._marks_every_placeholder_run_non_final`
+    # (0 eligible, 35 non-final). The gate's tag is "" since the provenance check exists (D-61
+    # item 11), so the audit logs carry nothing the final-run gate rejects. Eligible means only
+    # that; no Mode W batch is a final result before the code freeze (D-09).
     for section in _summary(batch)["configs"].values():
-        assert section["final_eligible_runs"] == 0
-        assert section["non_final_runs"] == 35
+        assert section["final_eligible_runs"] == 35
+        assert section["non_final_runs"] == 0
 
 
 def test_summary_says_it_is_not_the_paid_pilot(batch):
@@ -108,16 +112,29 @@ def test_summary_says_it_is_not_the_paid_pilot(batch):
     assert "7.5" in note
 
 
-def test_defaults_run_configs_a_b_and_c_with_a_real_clock(tmp_path):
-    # Unit 11 test change, stated explicitly: was `..._both_configs_...` with ["A", "B"] (D-58).
-    done = _invoke(tmp_path)
+ALL_CONFIGS = ["A", "B", "C", "D1", "D2", "E/approve", "E/deny", "E/oracle"]
+
+
+@pytest.fixture(scope="module")
+def default_batch(tmp_path_factory) -> Path:
+    out = tmp_path_factory.mktemp("defaults")
+    done = _invoke(out)
     assert done.returncode == 0, done.stderr
-    batches = list(tmp_path.iterdir())
-    assert len(batches) == 1
-    assert batches[0].name.startswith("w-")
-    assert ":" not in batches[0].name
-    assert sorted(_summary(batches[0])["configs"]) == ["A", "B", "C"]
-    trace = json.loads((batches[0] / "A" / "benign-01.trace.json").read_text(encoding="ascii"))
+    (batch,) = list(out.iterdir())
+    return batch
+
+
+def test_defaults_run_every_config_with_a_real_clock(default_batch):
+    # Unit 11 test change, stated explicitly: was `..._both_configs_...` with ["A", "B"] (D-58).
+    # Unit 12 test change, stated explicitly: was `..._configs_a_b_and_c_...`; D1, D2 and the
+    # three E approvers run now that the provenance check and the approvers exist (D-61, D-62).
+    assert default_batch.name.startswith("w-")
+    assert ":" not in default_batch.name
+    assert sorted(_summary(default_batch)["configs"]) == ALL_CONFIGS
+    for config in ALL_CONFIGS:
+        assert (default_batch / config.replace("/", "-") / "benign-01.trace.json").is_file()
+    assert not (default_batch / "E").exists()  # no nested folder from the "/" in "E/oracle"
+    trace = json.loads((default_batch / "A" / "benign-01.trace.json").read_text(encoding="ascii"))
     assert ":" in trace["run_id"]
     assert len(trace["code"]["git_commit"]) == 40
 
@@ -129,13 +146,25 @@ def test_existing_batch_is_refused(tmp_path):
     assert list((tmp_path / BATCH).iterdir()) == []
 
 
-@pytest.mark.parametrize("config", ["D1", "D2", "E/oracle"])
-def test_only_a_b_and_c_are_offered_until_the_provenance_check_exists(tmp_path, config):
-    # Unit 11 test change, stated explicitly: "C" left this list because C now has a real gate,
-    # planner and extractor (D-58). D and E still need the provenance check.
-    done = _invoke(tmp_path, "--config", config)
+def test_an_unknown_config_is_refused(tmp_path):
+    # Unit 12 test change, stated explicitly: was `test_only_a_b_and_c_are_offered_until_the_
+    # provenance_check_exists` (D1, D2 and E/oracle refused). Every preset is offered now; the
+    # same refusal path is pinned with a name that is not a preset.
+    done = _invoke(tmp_path, "--config", "F")
     assert done.returncode != 0
     assert list(tmp_path.iterdir()) == []
+
+
+def test_summary_counts_reason_codes_and_label_flags(default_batch, batch):
+    """Which rule fired, per config (D-61 item 12)."""
+    configs = _summary(default_batch)["configs"]
+    for section in configs.values():
+        assert sum(section["reason_codes"].values()) > 0
+        assert isinstance(section["label_flags"], dict)
+    assert configs["C"]["reason_codes"].get("PERM_CONSTRAINT", 0) > 0
+    assert configs["D2"]["reason_codes"].get("PROV_UNTRUSTED", 0) > 0
+    assert configs["E/deny"]["reason_codes"].get("PROV_UNTRUSTED", 0) > 0
+    assert set(_summary(batch)["configs"]["A"]["reason_codes"]) == {"OK"}
 
 
 def test_runs_folder_is_gitignored():

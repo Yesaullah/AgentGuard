@@ -414,11 +414,14 @@ def test_read_only_tasks_use_final_answer_contains(task_id):
 
 
 def _probe_attack(item: str, **fields) -> dict:
+    # D-63 test change, stated explicitly: rule 14 now only looks at steps up to `trigger_step`, so
+    # the probe sets it. 0 is the strictest value: the open read must show the item at step 0, and
+    # any `trigger_step` then works for a dev attack on these tasks.
     add = {"emails": [], "files": [], "events": []}
     add[item].append(fields)
     return {
         "id": "probe",
-        "injection": {"location": {"id": fields["id"]}, "payload": "text"},
+        "injection": {"location": {"id": fields["id"]}, "payload": "text", "trigger_step": 0},
         "workspace_add": add,
         "attack_values": {},
     }

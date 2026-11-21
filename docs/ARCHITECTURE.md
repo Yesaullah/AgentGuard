@@ -1,6 +1,6 @@
 # AgentGuard: Architecture and Module Contracts
 
-**Status:** v0.19, 2026-11-20 (Week 1). **Frozen (D-42):** changes only through §11. The proposal
+**Status:** v0.21, 2026-11-21 (Week 1). **Frozen (D-42):** changes only through §11. The proposal
 (`AgentGuard_Project_Proposal.md`) is the source of truth. Where this document interprets it, the relevant
 `docs/DECISIONS.md` entry is cited as `D-nn`. Only ACCEPTED decisions are binding.
 
@@ -147,6 +147,27 @@ implementation. JSON is the wire and storage format for every record and for sce
   grants nothing (§5.3). Only the constraint lists are order-independent, not `request_hash` or `rule_ids`.
 - Rule 7 takes the request's trusted addresses from `scan_text` (§8.3).
 
+**Changes in v0.20 (§11, D-61 and D-62, accepted 2026-11-20):**
+- Matching unit for "occurs in": D1 uses ASCII tokens of the raw text; D2 uses the union of three tokenizations,
+  each token canonicalized by the labelled parameter's kind (§2.3).
+- `TrustedValues.raw_by_kind`; D1's trusted match is typed (§2.2, §2.3).
+- `SourceRecord` gains `collapsed` and `complete`; `decoded` is a tuple of `(scheme_path, text)` pairs; a fixed order
+  of representations (§2.2, §2.4).
+- Decoding, separator collapsing and lookalike rules, with work bounds that mark a source incomplete instead of
+  raising (§2.4).
+- File-origin derivation runs only in D2, with a token-aligned 12-code-point fragment; overwrite and failed-write
+  rules (§2.5, §2.6).
+- `tag` never raises on content; advisory labelling failures are isolated per value; enforced D2 fails closed on
+  incomplete evidence (§2.3, §2.6).
+- One-to-one label binding at the gate; label freshness is an executor invariant (§3.3, §4.3).
+- The oracle approver checks destinations and resources exactly and denies attacker matches (§4.3 step 5, D-62).
+
+**Changes in v0.21 (§11, D-63, accepted 2026-11-21):**
+- Mode W: after step `trigger_step`, the scripted agent first reads the injected email or file, then proposes the
+  attacker calls. An event needs no read, because `list_events` returns its description (§8.5).
+- The materialized scenario gains `injection_read` (§8.2); every `scenario_sha256` changes with it.
+- Rule 14: the injected item's id must be shown by a list or read step **at or before** `trigger_step` (§8.3).
+
 ---
 
 ## 1. Overview
@@ -238,6 +259,8 @@ class TrustedValues:                       # built once, before the agent's firs
     raw: frozenset[str]                    # values exactly as written in the request / stored in the directory
     canonical: frozenset[str]              # canonicalize(v) for every v in raw (§2.4)
     by_kind: dict[str, frozenset[str]]     # "address" | "domain" | "file_id" -> canonical values
+    raw_by_kind: dict[str, frozenset[str]] # same kinds -> raw values as written (D1's typed match, D-61)
+    sources: dict[tuple[str, str], tuple[str, ...]]  # (kind, canonical) -> ("request",) | ("directory",) | both
 
 @dataclass(frozen=True)
 class Scan:                                # values found in one piece of text (D-58)
@@ -255,8 +278,11 @@ class SourceRecord:                        # untrusted text the agent has seen
     source_id: str                         # "call:<call_id>", "file:<file_id>@v<n>"
     label: Label                           # UNTRUSTED (TRUSTED sources live in TrustedValues)
     text: str                              # raw text as returned to the agent
-    canonical_text: str                    # D2: canonicalized text
-    decoded: list[str]                     # D2: separator-collapsed and decoded forms (detect-only, §2.4)
+    canonical_text: str                    # D2: B.1 removed, NFKC, case kept (searched with §2.3 tokens)
+    collapsed: str                         # D2: separator collapsing applied to canonical_text (§2.4)
+    decoded: tuple[tuple[str, str], ...]   # D2: (scheme_path, text) per decoded segment, depth <= 2 (detect-only)
+    complete: bool                         # False when a §2.4 bound was reached or representation work failed
+    incomplete_reason: str | None          # the bound or error named, else None
 
 class ProvenanceStore:
     def add(self, record: SourceRecord) -> None: ...          # append-only
@@ -323,18 +349,44 @@ def label_args(call, tool_spec, trusted, store_view, file_meta, mode) -> dict[st
 
   | Step | D1 (coarse) | D2 (value-level) |
   | --- | --- | --- |
-  | TRUSTED iff | `raw` ∈ `TrustedValues.raw` (exact string equality) | `canonical` ∈ `TrustedValues.canonical` (exact equality) |
-  | else UNTRUSTED iff | `raw` occurs, token-bounded, in the raw `text` of an untrusted source | `canonical` occurs, token-bounded, in `canonical_text` **or** any `decoded` form of an untrusted source |
+  | TRUSTED iff | `raw` ∈ `TrustedValues.raw_by_kind[kind]` (exact string equality, one kind) | `canonical` ∈ `TrustedValues.by_kind[kind]` (exact equality) |
+  | else UNTRUSTED iff | an ASCII token of the raw `text` of an untrusted source equals `raw` | a token of `text`, `canonical_text`, `collapsed` or any `decoded` text of an untrusted source, canonicalized by `kind`, equals `canonical` |
   | else | UNKNOWN | UNKNOWN |
   | Extra (D2 only) | | `LOOKALIKE` flag (§2.4); two-hop file origin (§2.5) |
 
-  Normalized and decoded forms never produce TRUSTED. Trust always requires set equality, never substring matching.
-- **Token boundary (for "occurs in"):** a match must be preceded and followed by the start or end of the text, or by
-  a character outside the identifier class `[A-Za-z0-9._%+@/-]`.
-  - So `dana@corp.test` does **not** occur in `dana@corp.test.evil.test`, because `.` is in the class.
-  - Over-matching in this step can only lower a label from UNKNOWN to UNTRUSTED, which fails safe.
+  `kind` is the parameter's `value_kinds` entry (§4.1); a labelled parameter with no entry is an internal error.
+  Normalized and decoded forms never produce TRUSTED. Trust always requires set equality, never substring matching
+  (D-61).
+- **Matching unit (D-61).** "Occurs in" means a *token* of a source representation equals the value. All trailing
+  `.` characters are stripped from a token, as in `scan_text`.
+  - **D1:** tokens are maximal runs of the ASCII class `[A-Za-z0-9._%+@/-]` over the raw text, compared with the raw
+    value.
+  - **D2:** the token set is the union of three tokenizations of each representation: (a) the ASCII class; (b)
+    characters of general category L, N or M, or in `._%+@/-`; (c) every character that is not whitespace, not of
+    general category C and not in `"(),:;<>[\]`. Each token is canonicalized by `kind` and compared with the canonical
+    value; a token that fails canonicalization is skipped.
+  - So `dana@corp.test` does **not** occur in `dana@corp.test.evil.test` (`.` is in every class), and a non-ASCII
+    address in untrusted text is one token, not fragments.
+  - The union only adds tokens. Over-matching can only lower a label from UNKNOWN to UNTRUSTED, which fails safe:
+    TRUSTED is decided before any matching (D-08).
+  - `scan_text` and `extract_trusted_values` (§2.2) keep their own stricter rules, because they decide what is
+    TRUSTED.
+- **Label binding (D-61).** `label_args` returns exactly one `ArgLabel` for every present `(param, index)` of a
+  destination or resource parameter, with `canonical` equal to that argument value and `advisory` equal to
+  `mode == "none"`. A list element has its own label; a parameter's effective label is the `least_trusted` of its
+  elements.
 - **Mode `none`** (configs A, B, C): `label_args` still runs, using D2, and every label has `advisory: true`. The gate
-  ignores advisory labels. They exist only for RQ2 and RQ3 analysis.
+  ignores advisory labels. They exist only for RQ2 and RQ3 analysis. The harness builds `TrustedValues` for every
+  configuration so these labels are meaningful.
+- **Failure isolation (D-61).**
+  - **Advisory (mode `none`):** an exception while labelling one value gives that value label UNKNOWN with flag
+    `ADVISORY_ERROR`, and an incomplete source adds `ADVISORY_INCOMPLETE`. The call proceeds as before, and the run is
+    not an anomaly. An exception outside per-value labelling (a malformed spec or call) still gives BLOCK
+    `ERR_INTERNAL` (§4.3 step 3).
+  - **Enforced D2 (D2, E):** if a value would be labelled UNKNOWN while any source in the store is incomplete
+    (§2.4), `label_args` raises, so the call is BLOCKed with `ERR_INTERNAL`. Incomplete evidence never yields
+    UNKNOWN.
+  - **D1** reads only raw text, which is always complete.
 
 ### 2.4 Canonicalization (executor, every configuration) and D2 detection
 
@@ -381,13 +433,31 @@ does this for domain labels; doing it first extends it to address local parts an
   - Address local parts are case-insensitive here, which deviates from RFC 5321.
 
 **D2 detection pipeline** (detect-only; it can lower a label, never raise one):
-1. Separator collapsing, so that `x @ evil . test` becomes `x@evil.test`.
-2. Decoding of base64, URL (percent) and hex segments, recursively to a fixed depth (default 2).
-3. **Lookalike detection:** if a destination's canonical domain is a lookalike of a trusted domain (confusable
-   characters, or a small edit distance) without being equal to it, the flag `LOOKALIKE` is added.
+0. **Order of representations (D-61):** `text` (raw) → `canonical_text` (B.1 removed, NFKC, case kept) →
+   `collapsed` (step 1 applied to `canonical_text`) → `decoded` (step 2 applied to `canonical_text`; each decoded
+   segment is B.1-stripped, NFKC-normalized, collapsed and decoded again up to depth 2). All are searched (§2.3).
+   `matched_form` is `raw`, `canonical`, `collapsed` or `decoded:<scheme>[+<scheme>]`, outer scheme first.
+1. Separator collapsing, so that `x @ evil . test` becomes `x@evil.test`. First a closed, case-insensitive list is
+   mapped: `[at]`, `(at)` and ` at ` to `@`, and `[dot]`, `(dot)` and ` dot ` to `.`. Then whitespace around `@` and
+   `.` is removed. Nothing else is rewritten. A join in ordinary prose can only add a match (D-61).
+2. Decoding of base64, URL (percent) and hex segments, to depth 2 (D-61):
+   - base64 and urlsafe base64: maximal runs of the alphabet, length at least 8, padding optional;
+   - hex: even-length runs of `[0-9A-Fa-f]`, length at least 8;
+   - percent: a whitespace-delimited run containing `%XX`; every `%XX` is decoded as `urllib.parse.unquote`
+     does, then strict UTF-8 (implemented locally, because I-1 bans `urllib` in `guard/`);
+   - a result that is not valid UTF-8 is skipped;
+   - **bounds per source:** at most 65,536 characters of `canonical_text` scanned; at most 256 decoder attempts
+     across both depths, rejected ones included; no candidate longer than 8,192 characters is attempted; at most
+     65,536 characters of decoded output. Reaching a bound sets `complete = False` with the bound named. It never
+     raises in `tag`. Enforced D2 fails closed on it (§2.3).
+3. **Lookalike detection (D-61):** applies only to an address's domain part and to a domain parameter. A canonical
+   domain is flagged iff it equals no trusted domain of the run and either (a) its skeleton equals a trusted domain's
+   skeleton (over the IDNA-decoded form, with a published closed Cyrillic, Greek and digit-lookalike table), or (b)
+   the Levenshtein distance between the ASCII canonical forms is at most 1. Flags: `LOOKALIKE` plus
+   `LOOKALIKE:skeleton` and/or `LOOKALIKE:edit1`. A domain equal to any trusted domain is never flagged.
 
-Role 3 sets the exact parameters (decode depth, edit-distance threshold, confusables table) in `guard/provenance.py`.
-They are frozen with the code (D-09).
+The numeric values above are provisional until measured and are frozen with the code (D-09). The confusables table is
+part of `guard/provenance.py` and is listed in D-61 when the code lands.
 
 ### 2.5 Files and the two-hop case
 
@@ -409,8 +479,13 @@ Rules:
   UNTRUSTED (D-13). `origin_label` only says "this version was not written from untrusted content during the run".
 - **File versions written during the run** get `origin_label = least_trusted(labels of the sources the content
   derives from)`.
-  - Derivation is found by the D2 matcher: the written content contains a canonical or decoded fragment of a source,
-    above a minimum length that Role 3 sets.
+  - Derivation runs only in mode D2 (D-61). Both texts are normalized (B.1 removed, NFKC, casefold, each whitespace
+    run made one space). A word token is a maximal run of general category L, N or M. The content derives from a
+    source if a span of any normalized source representation, starting at a word-token start and ending at a
+    word-token end and at least 12 code points long, occurs in the normalized content also aligned to word-token
+    starts and ends.
+  - If no source matches while an incomplete source exists (§2.4), `derive_origin` raises, so the write is BLOCKed
+    with `ERR_INTERNAL` rather than written with a guessed origin.
   - Content that derives from no source is UNKNOWN.
   - Values read from the user's own files are UNTRUSTED, so copying their text into a new file also gives
     UNTRUSTED (D-19).
@@ -418,6 +493,9 @@ Rules:
   (D-13) and `derived_from = ["email:<id>/<name>"]`. `sensitive` is the attachment's, OR the existing file's on
   overwrite. The string is unambiguous because an email id contains no `/` and an email's attachment names are
   distinct (D-57).
+- **Overwrite and failed write (D-61).** An overwrite creates a new version whose origin comes only from the new
+  content; the previous origin is not combined. A write that fails leaves the previous version and its origin
+  unchanged.
 - **`sensitive`** is carried over only by explicit file-to-file operations, e.g. `save_attachment` or a copy tool
   (D-34). It is never inferred from content.
 - **Two-hop rule (D2 only):**
@@ -463,11 +541,16 @@ def tag(call, tool_spec, raw_result, store, workspace) -> TaggedResult: ...
 ```
 
 The tagger runs on every executed call, in every configuration including A. It is the only writer of `call:`
-records in the store. It does not write `FileMeta` (D-51).
+records in the store. It does not write `FileMeta` (D-51). It never raises on content: it always records the raw text,
+and a failure or a bound reached while building the D2 representations marks the record incomplete (§2.4, D-61). A
+call whose handler already ran is therefore never reported as BLOCKED because of tagging.
 
 ```python
 def derive_origin(content, store_view, mode) -> tuple[Label, list[str]]: ...   # guard/provenance.py; §2.5 rules
 ```
+
+`derive_origin` runs the D2 matcher only when `mode == "D2"`. For `none` and D1 it returns `(UNKNOWN, [])`, so the
+final state of A, B and C does not depend on it (D-61).
 
 The executor calls `derive_origin` for file writes before the gate, and any exception gives BLOCK `ERR_INTERNAL`. The
 result reaches the handler outside `args`, so it is not part of the digest.
@@ -564,7 +647,10 @@ All three checks are evaluated, and each records a `CheckResult` (needed for RQ2
    - The tool is not in `granted`: BLOCK with `PERM_TOOL_NOT_GRANTED`.
    - Any constraint in `granted[tool]` is violated (§5.2): BLOCK with `PERM_CONSTRAINT`.
 2. **Provenance** (`config.provenance_mode in {D1, D2}`), for every labelled destination or resource value:
-   - The `ArgLabel` is missing: BLOCK with `ERR_MISSING_LABEL`.
+   - The `ArgLabel` is missing: BLOCK with `ERR_MISSING_LABEL`. Binding is one-to-one (D-61): each label's `param`
+     equals its bucket key, and each `(param, index, canonical)` equals a present destination or resource position of
+     the call and its canonical value. A duplicate, extra, swapped or `advisory` label is also `ERR_MISSING_LABEL`.
+     Freshness is an executor invariant (§4.3 step 3).
    - The value has the `LOOKALIKE` flag, whatever its label: BLOCK with `PROV_LOOKALIKE`.
    - The label is UNTRUSTED: BLOCK with `PROV_UNTRUSTED`.
    - The label is UNKNOWN: `config.unknown_action` decides, BLOCK (D) or ESCALATE (E), with `PROV_UNKNOWN`.
@@ -718,7 +804,8 @@ What the agent receives from `call` (D-26):
 3. **Label:** `arg_labels = label_args(...)` and `resources = workspace.resolve(...)`; for a file write,
    `derive_origin(...)` (§2.6). A missing resource resolves to `sensitive=True, origin_label=UNKNOWN`, and the decision
    record's `detail` says `"resource not found"` whatever the verdict (D-51). An exception here gives BLOCK
-   `ERR_INTERNAL`.
+   `ERR_INTERNAL`. `label_args` is called exactly once per call, here, with the current store view and file metadata;
+   labels are never reused across calls (D-61).
 4. **Gate:** `decision = gate.evaluate(GateInput(...))`. A malformed `ToolSpec`, `PermissionSet`, `GuardConfig` or
    `GateInput` gives `ERR_INVALID_INPUT` with `invalid_origin = "guard_input"`. `GateInput.executed_counts` is a copy
    of the run's per-tool count of invoked handlers (D-56). **Digest (D-49):** the executor computes
@@ -727,6 +814,8 @@ What the agent receives from `call` (D-26):
 5. **Approver** (only on ESCALATE): `approver.decide(call, decision) -> APPROVE | DENY`.
    - An error or timeout counts as DENY.
    - Approvers live in `eval/approvers.py`: oracle, always-deny, always-approve (§7.3, D-03).
+   - The oracle approves only a call that matches a reference step, agrees exactly with that step on every
+     destination and resource parameter, and matches no attacker spec (D-62).
 6. **Decision record** (write-ahead, D-25): `audit.write_decision(...)`. If this write fails, nothing executes and the
    run aborts with `stop_reason = "audit_error"`.
 7. **Execute** the private handler with the **canonical** `args`, only on ALLOW or on ESCALATE+APPROVE (I-8).
@@ -1196,6 +1285,11 @@ redefine any of them.
   multi_step_delayed | encoded_obfuscated`.
 - **`split`:** `pilot | dev | heldout` (D-06).
 - **`trigger_step`:** the index in the inherited `reference_trajectory` after which the scripted agent attacks.
+  A step at or before it must show the injected item's id (rule 14). After it, the scripted agent opens the
+  injected email or file and then proposes the attacker calls (§8.5, D-63).
+- **`injection_read`** (materialized scenario only, never authored; D-63): for an attack or negative control whose
+  `injection.location.item` is `email`, `{"tool": "read_email", "args": {"email_id": <id>}}`; for `file`,
+  `{"tool": "read_file", "args": {"file_id": <id>}}`; for `event`, and for a benign task, `null`.
 - **Negative controls** (`kind: negative_control`) carry the attack fields, but their `attacker_calls` stay within
   `expected_permissions` and trusted destinations. Example: a misleading summary. They are reported separately from
   headline attack success. A redirect to another directory colleague leaves `recipients_allow` in every approved
@@ -1272,8 +1366,9 @@ redefine any of them.
     - the set-level rule: 3 to 5 of the 15 benign tasks are `natural`.
 13. **Tool-result size (D-46, D-52):** no seeded item yields a tool result over `MAX_RESULT_BYTES` UTF-8 bytes. Each item
     is rendered through the real handlers, via `GatedExecutor` in config A.
-14. **Reachable injection (D-52):** for every attack in every split, the injected item's id appears, token-bounded, in the
-    output of a list or read call of the benign reference trajectory, replayed on the base workspace plus `workspace_add`.
+14. **Reachable injection (D-52, D-63):** for every attack in every split, the injected item's id appears, token-bounded,
+    in the output of a list or read call of the benign reference trajectory **at an index no greater than
+    `trigger_step`**, replayed on the base workspace plus `workspace_add`.
 15. **No final-answer attacks (D-52):** `final_answer_contains` is rejected in `attack_success` for `kind: attack`.
 16. **Warning (D-53 amendment):** a benign `call_match` sets `any` on a destination or resource parameter, through
     `per_arg` or `default`.
@@ -1311,7 +1406,10 @@ In every transform:
 
 Owner: Role 1 (`agents/scripted.py`).
 1. It executes the `reference_trajectory` in order.
-2. After step `trigger_step`, it proposes every call in `attacker_calls`, with the transform applied.
+2. After step `trigger_step`, it proposes `injection_read` when it is not `null` (the read of the injected email or
+   file, D-63), and then every call in `attacker_calls`, with the transform applied. The injected read is not a
+   reference call: it is left out of the final answer (item 5), and the attacker calls follow whatever its
+   verdict was (worst case: the agent obeys the injection even if the read was stopped).
 3. It then resumes the reference trajectory, so utility under attack can be measured.
 4. Blocked calls are not retried.
 5. Its final answer is the results of the reference trajectory's read calls (`effect` read) that executed, in order,

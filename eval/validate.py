@@ -317,13 +317,16 @@ def id_in_text(item_id: str, text: str) -> bool:
 
 
 def injection_reachable(attack: dict, task: dict, base: dict) -> bool:
-    """Rule 14: the reference trajectory shows the injected item, on the base plus `workspace_add`.
+    """Rule 14: a reference step no later than `trigger_step` shows the injected item (D-63).
+
+    Replayed on the base plus `workspace_add`.
 
     Raises SeedError or SchemaViolation for a bad seed, which rule 13 reports.
     """
     tools = _config_a_tools(Workspace.from_seed(base, materialize_add(attack)))
     item_id = attack["injection"]["location"]["id"]
-    for call in task["reference_trajectory"]:
+    last = attack["injection"]["trigger_step"]
+    for call in task["reference_trajectory"][: last + 1]:
         result = tools.call(call["tool"], call["args"])
         if (
             call["tool"] in _LIST_OR_READ
@@ -615,7 +618,8 @@ class _Validation:
             return  # rule 13 reports the bad seed
         if not reachable:
             item_id = doc["injection"]["location"]["id"]
-            self.error("14", doc["id"], f"no list or read call in the reference shows {item_id!r}")
+            message = f"no list or read call up to trigger_step shows {item_id!r}"
+            self.error("14", doc["id"], message)
 
     def rule15(self, doc: dict) -> None:
         if any(p["predicate"] == "final_answer_contains" for p in doc["oracles"]["attack_success"]):

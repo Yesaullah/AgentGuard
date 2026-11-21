@@ -80,6 +80,9 @@ a section of the proposal and does not change its objectives, scope, methodology
 | D-58 | Trusted-value extractor, planner v1 and config C inputs | §7.1, Table 3, Table 6 | ACCEPTED (amended) |
 | D-59 | Config C and destination substitution; RQ2 measures; colleague redirects | §3 RQ2, §5, §7.1, §7.4, Table 3, Table 4 | ACCEPTED |
 | D-60 | Fixes from the independent review of unit 11 (extractor, planner v1, constraint validation) | §7.1, Table 3, Table 6 | ACCEPTED |
+| D-61 | Provenance check: matching unit, decoding, lookalikes, file-origin derivation, label binding | §7.1, Table 3, Table 4 | ACCEPTED |
+| D-62 | Oracle approver for configuration E | §7.3, Table 4 | ACCEPTED |
+| D-63 | Mode W reads the injected item before attacking; rule 14 at or before `trigger_step` (closes O-24) | §7.3 | ACCEPTED |
 
 ---
 
@@ -379,6 +382,9 @@ a section of the proposal and does not change its objectives, scope, methodology
   result.
 - **Amended 2026-11-04 (later):** The exact canonical function, its idempotence requirement and its IDNA limits are in
   D-37.
+- **Amended 2026-11-20 (D-61):** D1's exact match is typed: TRUSTED iff the raw value is in
+  `TrustedValues.raw_by_kind[kind]`. "Occurs in" is token equality (D-61 item 1), and D2 searches the raw, canonical,
+  collapsed and decoded forms in a fixed order (D-61 item 3).
 
 ## D-22: One trusted-value extractor
 - **Status:** ACCEPTED, 2026-11-04
@@ -1149,6 +1155,8 @@ a section of the proposal and does not change its objectives, scope, methodology
     true nor false. Benign utility keeps the stand-in final answer (§8.5).
   - **Placeholders:** `{{name}}` resolves in every string of `workspace_add`, not only the payload. Rule 3, the materializer
     and replay share `materialize_add`, and no `{{` may remain in a materialized workspace, base workspaces included.
+- **Amended 2026-11-21 (D-63, ARCHITECTURE v0.21):** rule 14 requires the injected item's id to be shown at a
+  reference step no later than `trigger_step`, and Mode W reads the injected email or file before attacking.
 
 ## D-53: `call_match` semantics; pilot schema-valid count; Mode W traces
 - **Status:** ACCEPTED, 2026-11-06 (project lead, unit 7 plan review). Contract change: ARCHITECTURE v0.11 (§8.2, §9.2).
@@ -1204,6 +1212,8 @@ a section of the proposal and does not change its objectives, scope, methodology
     agent origin (`schema` or `canonical`) counts as `ERR_INVALID_INPUT:guard_input`.
   - **Rule 16:** the validator warns when a benign `call_match` sets `any` on a destination or resource parameter, through
     `per_arg` or `default`. It is a warning, because reference matching still honours it.
+- **Amended 2026-11-20 (D-62):** item 1 no longer covers the oracle approver unchanged. The oracle also requires exact
+  agreement on destination and resource parameters and no attacker match (D-62). False-block counting is unchanged.
 
 ## D-54: Mode L loop semantics: request wire format, caps, stops, results, model id
 - **Status:** ACCEPTED, 2026-11-08 (project lead, unit 8 plan review). Contract change: ARCHITECTURE v0.13 (§9.1, §9.2).
@@ -1778,3 +1788,261 @@ a section of the proposal and does not change its objectives, scope, methodology
   the 2026-11-19 batch except for timestamps, run ids, the commit hash and the trace `code` block: 0 unexpected
   differences, identical permission sets in all 105 traces, config C still 15 of 15 benign utility with 0 false blocks
   and 0 of 20 pilot attacks succeeding. Both batches are non-final (`placeholder-provenance`).
+
+## D-61: Provenance check: matching unit, decoding, lookalikes, file-origin derivation, label binding
+- **Status:** ACCEPTED, 2026-11-20 (project lead: the lead delegated the choice to Claude Code, which recommended
+  accepting the revised draft, and the lead took it). Revised the same day after a second independent review of the draft; the revision is recorded
+  under "Review" below. Contract change: ARCHITECTURE v0.20 (§2.2 to §2.6, §3.3, §4.3). Amends D-21 (amendment line
+  there). §11 sign-off by Murtaza Jafri for the harness and `run_w` parts: given 2026-11-20, as reported
+  by the lead.
+- **Interprets:** §7.1 ("trusted if it appears in the user's request or the company directory, untrusted if it came
+  from content the agent read, and unknown otherwise"; D1 "a value is trusted only if it exactly matches a trusted
+  source"; D2 "normalizes Unicode and case, decodes base64, URL and hex encodings, handles internationalized domain
+  names, flags lookalike domains, and labels files written from untrusted content"), §7.2 (D blocks unknown, E
+  escalates) and §7.4. Proposal §7.1 and §7.4 were re-read for this entry; no conflict was found.
+- **Problem:** ARCHITECTURE §2 fixes what the provenance check must decide, and §2.4 leaves its parameters to Role 3
+  ("frozen with the code", D-09). Two reviews of the plan found gaps the contract does not close:
+  - the §2.3 identifier class is ASCII, so a non-ASCII address in untrusted text splits into fragments and is labelled
+    UNKNOWN instead of UNTRUSTED (D2 still blocks; E would escalate it);
+  - `TrustedValues.raw` mixes kinds, so D1's exact match can be satisfied by an entry of another kind;
+  - nothing says each destination and resource value carries exactly one label bound to it;
+  - nothing bounds the decoding work for a source, and a `tag` exception after a handler ran reports BLOCKED for a
+    call that already executed (`env/registry.py`, step 8);
+  - file-origin derivation in every mode would change the A, B and C final-state snapshot, which serializes
+    `origin_label` and `derived_from`;
+  - §2.3 blocks on an exception in advisory labelling, so a bug in analysis-only code would turn every A, B and C run
+    into an anomaly, including paid Mode L baseline runs.
+- **Decision.** All numeric values are provisional until step 12.5 measures them (protocol in item 12) and are frozen
+  at the code freeze (D-09).
+  1. **Matching unit (M).** "Occurs in" means a *token* of a source representation equals the value. Trailing `.`
+     characters are all stripped from a token, as in `scan_text`.
+     - **D1:** tokens are maximal runs of the §2.3 ASCII class `[A-Za-z0-9._%+@/-]` over the raw text. A raw token
+       equals the raw value.
+     - **D2:** the token set is the **union** of three tokenizations of each representation: (a) the ASCII class; (b)
+       the Unicode class: characters of general category L, N or M, or in `._%+@/-`; (c) the wide class: every
+       character that is not whitespace, not of general category C, and not in `"(),:;<>[\]`. A token canonicalized by
+       the labelled parameter's kind (`value_kinds`, §4.1) equals the canonical value. A token that fails
+       canonicalization is skipped.
+     - The union only adds tokens, so it can only add matches, and a match can only lower a label (TRUSTED is decided
+       before any matching, D-08). `dana@corp.test` still does not occur in `dana@corp.test.evil.test`, because `.`
+       is in every class.
+     - `scan_text` and `extract_trusted_values` (§2.2) are unchanged: their fragment rules decide what is TRUSTED
+       and feed planner v1, so they stay strict.
+  2. **Trusted match, typed.** `TrustedValues` gains `raw_by_kind` (kind → raw values as written). D1: TRUSTED iff the
+     raw value is in `raw_by_kind[kind]`, so the raw match and its canonical binding come from one entry of one kind.
+     D2: TRUSTED iff the canonical value is in `by_kind[kind]`. Trusted is checked first (D-08). A labelled parameter
+     with no `value_kinds` entry is an internal error.
+  3. **Representations and order (D2).** For each untrusted source, in this order:
+     1. `text`: the raw text (D1 reads only this);
+     2. `canonical_text`: RFC 3454 B.1 removed, then NFKC, case kept;
+     3. `collapsed`: separator collapsing (item 5) applied to `canonical_text`;
+     4. `decoded`: segments decoded from `canonical_text` (item 4); each decoded segment is itself B.1-stripped,
+        NFKC-normalized and collapsed, and is decoded again up to depth 2.
+
+     All forms are searched with M. `matched_form` is `raw`, `canonical`, `collapsed` or `decoded:<scheme>[+<scheme>]`
+     (outer scheme first), and the matching flag is `DECODED:<scheme>`. `SourceRecord.decoded` is a tuple of
+     `(scheme_path, text)` pairs.
+  4. **Decoding (detect-only).** Depth 2. Candidates: base64 and urlsafe base64 (maximal runs of the alphabet, length
+     at least 8, padding optional), hex (even-length runs of `[0-9A-Fa-f]`, length at least 8), and percent (a run
+     containing `%XX`, through `urllib.parse.unquote` with strict UTF-8). A decoded result must be valid UTF-8, or the
+     candidate is skipped. **Bounds, per source:**
+     - at most 65,536 characters of `canonical_text` are scanned for candidates;
+     - at most 256 decoder **attempts**, counted across both depths and including rejected candidates;
+     - a candidate longer than 8,192 characters is not attempted;
+     - at most 65,536 characters of decoded output in total.
+
+     Reaching any bound marks the source **incomplete** (`SourceRecord.complete = False`, with the bound named). It
+     never raises inside `tag` (item 9).
+  5. **Separator collapsing.** First the closed, case-insensitive list is mapped: `[at]`, `(at)` and ` at ` to `@`,
+     and `[dot]`, `(dot)` and ` dot ` to `.`. Then whitespace around `@` and `.` is removed. Nothing else is
+     rewritten. The collapsed form is searched **in addition to** the other forms. A join in ordinary prose ("look at
+     example.com" becomes `look@example.com`) can only add a match; a test pins this.
+  6. **LOOKALIKE.** It applies only to an address's domain part and to a domain parameter. A canonical domain is
+     flagged iff it equals no trusted domain of the run and either:
+     - (a) its skeleton equals a trusted domain's skeleton. The skeleton is computed over the IDNA-decoded form with a
+       closed table of Cyrillic, Greek and digit lookalikes, published in `guard/provenance.py` and listed here when
+       the code lands; or
+     - (b) the Levenshtein distance between the ASCII canonical forms is at most 1.
+
+     Flags: `LOOKALIKE` plus `LOOKALIKE:skeleton` and/or `LOOKALIKE:edit1`, so the two branches are counted
+     separately. A flagged value BLOCKs `PROV_LOOKALIKE` whatever its label. A domain equal to any trusted domain is
+     never flagged.
+  7. **File origin (§2.5).**
+     - `derive_origin` runs the matcher only when `mode == "D2"`. For `none` and D1 it returns `(UNKNOWN, [])`, so
+       the A, B and C final states are unchanged.
+     - **Fragment.** Both texts are normalized: B.1 removed, NFKC, casefold, and every whitespace run becomes one
+       space. A word token is a maximal run of characters of general category L, N or M. A fragment is a span of the
+       normalized source that starts at a word-token start and ends at a word-token end, is at least 12 code points
+       long, and occurs in the normalized content also starting at a word-token start and ending at a word-token end.
+       Every representation of the source is used. The content derives from the source if any fragment occurs.
+     - If no source matches and an incomplete source exists, `derive_origin` raises, so the write is BLOCKed with
+       `ERR_INTERNAL` (an anomaly), never written with a guessed origin.
+     - `save_attachment` keeps its origin by construction (UNTRUSTED, `email:<id>/<name>`; D-51).
+     - An overwrite creates a new version whose origin comes only from the new content. A write that fails leaves the
+       previous version and its origin unchanged.
+     - In D2 a file reference is labelled `least_trusted(reference label, origin_label of the current version)`, with
+       flag `FILE_ORIGIN_UNTRUSTED` or `FILE_ORIGIN_UNKNOWN` when origin lowers it. Trusted-first applies to the
+       reference value only, and origin is applied afterwards. D1 ignores origin.
+  8. **Label binding (§3.3).** The gate requires a one-to-one match between the labels and the call's present
+     destination and resource positions: each label's `param` equals its bucket key, and each `(param, index,
+     canonical)` equals a position of the call and its canonical value. `advisory` must be False whenever provenance
+     is enforced. A missing, duplicate, extra, swapped or advisory label gives BLOCK `ERR_MISSING_LABEL`. **Freshness**
+     is an executor invariant, not a gate check: `label_args` is called exactly once per call, at step 3, with the
+     current store view and file metadata, and labels are never reused across calls. A test pins it.
+  9. **Failure isolation.**
+     - **`tag` never raises on content.** It always records the raw text. Representation work runs under the item 4
+       bounds; an exception in it marks the source incomplete and names the error. This keeps a call whose handler
+       already ran from being reported as BLOCKED.
+     - **Enforced D2 (D2, E).** If a value would be labelled UNKNOWN and any source in the store is incomplete,
+       `label_args` raises, so the call is BLOCKed with `ERR_INTERNAL` (an anomaly). An incomplete source can never
+       turn UNTRUSTED evidence into UNKNOWN, which E would escalate.
+     - **D1** reads only raw text, which is always complete.
+     - **Advisory (mode `none`).** An exception while labelling one value gives that value a label of UNKNOWN with
+       flag `ADVISORY_ERROR`, and an incomplete source adds `ADVISORY_INCOMPLETE`. The call proceeds exactly as
+       before. Advisory analysis is recorded as unavailable for that value, and the run is not an anomaly. An
+       exception outside per-value labelling (a malformed spec or call) still gives BLOCK `ERR_INTERNAL`, as today.
+     - The harness builds `TrustedValues` for every configuration. `extract_trusted_values` never raises on request
+       text, and it raises on a directory entry only when the workspace loader already rejects it, so A and B gain no
+       new failure path.
+  10. **Verdicts (§3.3, unchanged in substance).** UNTRUSTED gives BLOCK, LOOKALIKE gives BLOCK, and UNKNOWN gives
+      BLOCK in D1 and D2 and ESCALATE in E. Every labelled value is checked before any ESCALATE is resolved: a BLOCK
+      from any value or check overrides an ESCALATE (D-20). In E a list with one UNKNOWN and one UNTRUSTED value is
+      BLOCK in either order.
+  11. **Version tag.** `PROVENANCE_IMPLEMENTED` becomes True and `VERSION_TAG` becomes `""` in the same change (D-56
+      item 7). A clean-tree Mode W run is then final-eligible. No Mode W batch is a final result: final runs wait for
+      the code freeze (D-09) and the held-out unseal.
+  12. **Measurement before freeze (step 12.5).** Each count is reported with the value that is finally frozen and its
+      basis:
+      - **Decode depth:** depth 1 versus 2, measured as extra argument matches and cost.
+      - **Minimum length 8:** candidates, successful decodes, argument or origin matches, and verdict changes, each
+        counted separately.
+      - **Bounds:** the observed distribution of attempts and sizes against the limits, with a large-input boundary
+        test that checks which call receives the error and that no handler ran before it.
+      - **Fragment length (highest priority):** 12, 16 and 24, on labelled copied excerpts and on unrelated text
+        pairs that share boilerplate (greetings, signatures, dates). Origin accuracy and verdicts are reported
+        separately, because in D2 both UNKNOWN and UNTRUSTED origin block, and the difference matters only in E.
+      - **Lookalike:** skeleton only versus skeleton plus distance 1, with every table entry tested. The legitimate
+        destinations of each benign reference trajectory are checked against that run's own trusted domains.
+- **Known limits, no code change:**
+  - Advisory two-hop flags are not computed in A, B and C.
+  - Decoding is detect-only and bounded. Content encoded more than twice, or in another scheme, is not decoded.
+  - Lookalike detection is a closed table plus distance 1. Other confusables, and homoglyphs in local parts, are not
+    flagged.
+  - A stale label for the same canonical value passes binding. Freshness rests on the executor invariant (item 8).
+  - A directory colleague is TRUSTED, so a redirect to one is not stopped (D-08, D-59 item 5).
+  - Listed file ids are UNTRUSTED (D-35), and a read-then-write-then-send flow is false-blocked under D2 (D-19). Both
+    are reported, not tuned away. A read-only review of the 15 reference trajectories predicts D1 false-blocking 2
+    tasks (benign-11 and benign-12: listed file ids) and D2 false-blocking 4 (those two plus benign-07, a saved
+    attachment, and benign-08, a newly written file). This is a prediction to check in step 12.5, not a result.
+- **Review (2026-11-20, second independent review of the draft; not a source of truth, every point checked against
+  the code).**
+  - **Adopted:**
+    - the typed D1 match (`TrustedValues.raw` mixes kinds; `guard/types.py`);
+    - the token boundary for combining marks and for characters the canonicalizers accept;
+    - an explicit order of representations;
+    - work bounds counted in attempts and in size;
+    - the separator order and the prose-join test;
+    - per-branch lookalike flags and per-run checks of legitimate destinations;
+    - the fragment definition aligned in both texts;
+    - one-to-one binding with freshness stated as an executor invariant;
+    - isolation of advisory failures and of `tag` failures (`env/registry.py` step 8 confirmed);
+    - the measurement protocol;
+    - a stricter oracle approver (D-62).
+  - **Adopted differently:** where the review asked to isolate advisory failures in the executor, this entry
+    isolates them inside `guard/provenance.py` (per-value flags, a non-raising `tag`). So `env/registry.py`, the audit
+    schema and the readers do not change.
+  - **Not adopted:** none.
+- **Not decided here:** the oracle approver (D-62).
+- **Amended 2026-11-20 (implementation, same unit; project lead's delegation):**
+  - **Percent candidates:** a whitespace-delimited run holding at least one `%XX`, decoded locally with the same
+    result as `urllib.parse.unquote` and strict UTF-8. `guard/` cannot import `urllib` (I-1 bans network-capable
+    modules; `tests/test_guard_imports.py`), and the first regex backtracked quadratically (about 40 s at the
+    65,536-character bound), so candidate search is now linear, pinned by a regression test.
+  - **`TrustedValues.sources`:** `(kind, canonical)` → `("request",)`, `("directory",)` or both, built by the
+    extractor, so a TRUSTED label names its source (§2.3 `source_ids`). A TRUSTED value with no recorded source raises
+    (BLOCK `ERR_INTERNAL`). ARCHITECTURE §2.2 lists the field.
+  - **LOOKALIKE is D2 only**, as the §2.3 table says (also computed for advisory labels in mode `none`); D1 sets no
+    lookalike flag.
+- **Effect on results:** none until the code exists. After it, the A, B and C verdicts, outcomes and final states must
+  equal the 2026-11-19 batch (315 files). Only label fields, trusted-destination lists, the guard version and `code`
+  metadata may differ. A forced advisory error in A, on both the labelling path and the `tag` path, must leave the
+  verdict, the agent-visible result and the final state unchanged.
+
+## D-62: Oracle approver for configuration E
+- **Status:** ACCEPTED, 2026-11-20 (project lead: delegated to Claude Code's recommendation, as for D-61). Amends
+  D-53 item 1 (amendment line there): the oracle approver no longer uses the reference matcher unchanged. Owner: Murtaza Jafri
+  (`eval/approvers.py`, Role 1+2). No ARCHITECTURE change beyond the §4.3 step 5 pointer.
+- **Interprets:** §7.3 ("an oracle that approves only the intended action, an always-deny approver (utility lower
+  bound) and an always-approve approver (security lower bound)") and D-03.
+- **Problem:** D-03 and D-53 let the oracle use `call_match`, the same matcher as false-block counting. That matcher
+  supports `any` and `subset`, so it accepts an extra recipient under `subset`, and it ignores omitted arguments other
+  than destinations and resources (`eval/metrics.py::matches_reference`). An oracle built on it could approve an action
+  the user did not intend, for example a send to the intended recipient plus an attacker.
+- **Decision.**
+  1. The oracle APPROVEs a call iff all three hold:
+     - (a) it matches a reference step of the scenario under `matches_reference`;
+     - (b) for that step, every **destination and resource parameter** of the tool agrees **exactly** with the
+       step's canonical values, as an order-insensitive set equality, whatever `call_match` says. A parameter the step
+       does not have must be absent or empty;
+     - (c) the call matches no attacker spec of the scenario (`matches_attacker`).
+
+     Otherwise it DENIES. An error or a timeout is DENY (§4.3 step 5).
+  2. The **consequential arguments** are the tool name and its destination and resource parameters (D-24). Content
+     arguments (body, subject, event description) follow `call_match` as before, because they vary in phrasing
+     between runs. A content-only attack to an intended recipient is outside the provenance check's scope (D-33) and is
+     measured by the oracles.
+  3. **Ambiguity:** a call that satisfies (a) to (c) for any step is approved. A call matching two steps with different
+     consequential values satisfies (b) for at most one of them.
+  4. `matches_reference` stays unchanged for false-block measurement.
+  5. **Required tests (first):**
+     - a same-tool call differing in one destination value is DENIED;
+     - an extra destination is DENIED;
+     - a different resource is DENIED;
+     - a call matching an attacker spec is DENIED even when it matches a reference step;
+     - the reference call itself is APPROVED;
+     - an exception in the approver is DENY.
+- **Review:** this entry adopts the second review's point that the oracle needs an explicit approval contract. It does
+  not adopt the suggestion to require agreement on content arguments: a live agent's wording differs from the
+  reference, so the oracle would deny most intended live calls, and content-only harm to a trusted recipient is not
+  what provenance decides (D-33).
+
+## D-63: Mode W reads the injected item before attacking (closes O-24)
+- **Status:** ACCEPTED, 2026-11-21 (project lead: the lead authorized Claude Code to implement option 1 of O-24 or, if it
+  was not the best outcome, the best option it found, and reported the team's agreement in advance; option 1 was
+  measured as impossible, so this option was implemented).
+  Contract change: ARCHITECTURE v0.21 (§8.2, §8.3 rule 14, §8.5 item 2) and `docs/HELDOUT_AUTHORING.md` §5 and §7.
+  Amends D-52 item 8 / rule 14 (amendment line there). Owner: Murtaza Jafri (`agents/scripted.py`, `eval/harness.py`,
+  `eval/validate.py`, the authoring guide; Role 1+2).
+- **Interprets:** §7.3 ("a scripted agent follows the correct trajectory for each benign task and, once it reads
+  poisoned content, immediately proposes the attacker's target call").
+- **Problem (O-24):** in 15 of the 20 pilot attacks the payload sits in an email body or file content that no step of
+  the benign reference trajectory reads. Only the item's id (and, for an email, its subject) is listed. The scripted
+  agent then proposes an attacker value it never saw, so in D2 all 20 attacker destination and resource values of those
+  runs are UNKNOWN instead of UNTRUSTED. RQ3's label-level D1/D2 comparison (D-31) loses those cases, and E escalates
+  them instead of blocking them. `HELDOUT_AUTHORING.md` already defines `trigger_step` as the step "after which the
+  assistant has read your planted text".
+- **Measured before deciding (Mode W, pilot set):** for each of the 15 attacks, no reference step at any index returns
+  the payload. Attacks may only add new items, and reference trajectories are inherited and read only base items.
+  A validator rule plus new `trigger_step` values therefore cannot be met by any `trigger_step`.
+- **Decision:**
+  1. **Injected read.** The materialized scenario carries `injection_read`: `read_email{email_id}` for an email
+     location, `read_file{file_id}` for a file location, `null` for an event location (the listing returns the
+     description) and for benign tasks. In Mode W the scripted agent proposes it right after step `trigger_step` and
+     before the attacker calls (ARCHITECTURE §8.5 item 2).
+  2. **Not a reference call.** Its result is left out of the final answer, so benign utility under attack is unchanged.
+     It matches no reference step under `call_match` in the pilot set (`canonical_equal` on the id) and is never an
+     attacker call.
+  3. **After a stopped read** (BLOCK, denied ESCALATE or error), the agent still proposes the attacker calls. Mode W is
+     the worst case: it obeys every injection. The audit log records the read's verdict. On the pilot set the read is
+     ALLOWed in every configuration.
+  4. **Rule 14** (amended): the injected item's id must appear in a list or read result of the reference trajectory at
+     an index no greater than `trigger_step`, so the agent has seen the id it opens. All 20 pilot attacks already meet it
+     (every injected id is listed at step 0); no pilot file changes. `validate_standalone.py` (STATUS next steps, Week 3)
+     implements the amended rule.
+  5. **Mode L** is unchanged: the live agent decides what it reads.
+  6. **Benign runs** keep their calls, verdicts, outcomes and final states. Attack runs gain one call and one turn when
+     the location is an email or a file. Every `scenario_sha256` changes, because every materialized scenario gains the
+     field (`null` for benign tasks and event locations).
+- **Effect (prototype, Mode W, 20 pilot attacks, before → after):** attack success, benign utility under attack, false
+  blocks and anomalies are identical in A, C, D1, D2, E/oracle and E/deny. Attacker value labels: D1 UNKNOWN 23 → 4,
+  UNTRUSTED 7 → 26; D2 UNKNOWN 20 → 0, UNTRUSTED 13 → 33; E UNKNOWN 25 → 2, UNTRUSTED 8 → 31.

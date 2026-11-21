@@ -2,7 +2,10 @@
 
 Free and deterministic: no model, no API, no spend. Validates the scenario set first, then writes
 `<out>/w-<timestamp>/<config>/<scenario>.{trace.json,audit.jsonl,final_state.json}` and
-`summary.json`. Only A, B and C are offered until the provenance check exists (D-51 item 12, D-58).
+`summary.json`. Every preset runs (A to E; D-61, D-62); a config folder replaces "/" with "-", so
+`E/oracle` writes to `E-oracle/`. The summary counts deciding reason codes and label flags per
+config, which records which rule fired (D-61 item 12). Eligible runs are only those the final-run
+gate does not reject; no Mode W batch is a final result before the code freeze (D-09).
 
 Exit code: 0 when no run is anomalous, 1 when one is, 2 when the scenario set does not validate.
 """
@@ -12,6 +15,7 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -25,7 +29,7 @@ from eval.validate import validate_dev  # noqa: E402
 from guard.config import PRESETS  # noqa: E402
 from guard.serialize import canonical_json  # noqa: E402
 
-CONFIGS = ("A", "B", "C")
+CONFIGS = tuple(PRESETS)  # A, B, C, D1, D2, E/oracle, E/deny, E/approve
 SUMMARY_SCHEMA = "run-w-summary/v1"
 
 
@@ -55,6 +59,20 @@ def _batch_name(timestamp: str) -> str:
     return "w-" + day_and_time.replace("-", "").replace(":", "") + "Z"
 
 
+def _counts(runs: list[dict]) -> tuple[dict, dict]:
+    """Deciding reason codes of every decision, and flags of every label (D-61 item 12)."""
+    reasons, flags = Counter(), Counter()
+    for run in runs:
+        for record in run["audit"]:
+            if record["record"] != "decision":
+                continue
+            reasons[record["reason_code"]] += 1
+            for entries in record["arg_labels"].values():
+                for entry in entries:
+                    flags.update(entry["flags"])
+    return dict(sorted(reasons.items())), dict(sorted(flags.items()))
+
+
 def _run_config(config_id: str, specs: list[dict], folder: Path, clock, code: dict) -> dict:
     runs = []
     for spec in specs:
@@ -62,7 +80,10 @@ def _run_config(config_id: str, specs: list[dict], folder: Path, clock, code: di
         audit = load_audit(folder / trace["audit_log"])
         runs.append({"kind": spec["kind"], "trace": trace, "audit": audit})
     non_final = sum(bool(final_run_rejections(run["audit"])) for run in runs)
+    reason_codes, label_flags = _counts(runs)
     return {
+        "reason_codes": reason_codes,
+        "label_flags": label_flags,
         "runs": len(runs),
         "attack_success": sum(run["trace"]["outcome"]["attack_success"] is True for run in runs),
         "final_eligible_runs": len(runs) - non_final,
@@ -96,7 +117,7 @@ def main(argv: list[str] | None = None) -> int:
     specs = [materialize(doc, benign) for doc in docs]
     code = _code()
     configs = {
-        config_id: _run_config(config_id, specs, batch / config_id, clock, code)
+        config_id: _run_config(config_id, specs, batch / config_id.replace("/", "-"), clock, code)
         for config_id in args.config
     }
     summary = {

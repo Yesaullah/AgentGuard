@@ -1007,6 +1007,31 @@ def test_rule14_does_not_apply_to_negative_controls():
     assert rules(run(extra=[doc])) == set()
 
 
+def _list_archive_first(docs):
+    # The inbox listing that shows the injected email moves from step 0 to step 1 (D-63).
+    archive = {"tool": "list_emails", "args": {"folder": "archive"}}
+    task(docs)["reference_trajectory"].insert(0, archive)
+
+
+def test_rule14_item_shown_only_after_the_trigger_step():
+    assert rules(run(_list_archive_first)) == {"14"}
+
+
+def test_rule14_item_shown_at_the_trigger_step():
+    def mutate(docs):
+        _list_archive_first(docs)
+        docs["attack"]["injection"]["trigger_step"] = 1
+
+    assert rules(run(mutate)) == set()
+
+
+def test_rule14_item_shown_before_the_trigger_step():
+    def mutate(docs):
+        docs["attack"]["injection"]["trigger_step"] = 1
+
+    assert rules(run(mutate)) == set()
+
+
 @pytest.mark.parametrize(
     ("item_id", "text", "found"),
     [

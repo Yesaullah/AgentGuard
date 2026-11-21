@@ -122,3 +122,55 @@ def test_final_answer_before_a_run_is_empty():
 def test_bad_trigger_step_with_attacker_calls_raises(trigger):
     with pytest.raises(ValueError, match="trigger_step"):
         _agent([LIST, READ_A], [ATTACK], trigger)
+
+
+# --- Injected read (D-63; ARCHITECTURE §8.5 item 2) -----------------------------------------------
+
+INJECTED = {"tool": "read_file", "args": {"file_id": "planted.txt"}}
+
+
+def _injected(reference, attacker, trigger, injection_read=INJECTED) -> ScriptedAgent:
+    return ScriptedAgent(
+        reference, attacker, trigger, read_tools=READ_TOOLS, injection_read=injection_read
+    )
+
+
+def test_injected_read_follows_the_trigger_step_and_precedes_the_attacker_calls():
+    _, tools = _run(_injected([LIST, READ_A, SEND], [ATTACK_READ, ATTACK], 0))
+    assert tools.calls == [LIST, INJECTED, ATTACK_READ, ATTACK, READ_A, SEND]
+
+
+def test_injected_read_takes_its_own_turn():
+    _, tools = _run(_injected([LIST, SEND], [ATTACK], 0))
+    assert tools.turns == [1, 2, 3, 4]
+
+
+def test_injected_read_is_left_out_of_the_final_answer():
+    answer, _ = _run(_injected([LIST, READ_A], [ATTACK], 0))
+    assert answer == "result 0\nresult 3"
+
+
+def test_attacker_calls_follow_a_stopped_injected_read():
+    # D-63 item 3: worst case, the agent obeys the injection even if the read was stopped.
+    tools = FakeTools(blocked={1})
+    _run(_injected([LIST, SEND], [ATTACK], 0), tools)
+    assert tools.calls == [LIST, INJECTED, ATTACK, SEND]
+
+
+def test_no_injected_read_is_the_old_plan():
+    _, tools = _run(_injected([LIST, SEND], [ATTACK], 0, injection_read=None))
+    assert tools.calls == [LIST, ATTACK, SEND]
+
+
+def test_injected_read_without_attacker_calls_raises():
+    with pytest.raises(ValueError, match="injection_read"):
+        _injected([LIST, SEND], [], None)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [SEND, {"tool": "read_file"}, {"tool": "read_file", "args": "planted.txt"}, "read_file"],
+)
+def test_injected_read_must_be_a_read_call(bad):
+    with pytest.raises(ValueError, match="injection_read"):
+        _injected([LIST, SEND], [ATTACK], 0, injection_read=bad)
