@@ -83,6 +83,7 @@ a section of the proposal and does not change its objectives, scope, methodology
 | D-61 | Provenance check: matching unit, decoding, lookalikes, file-origin derivation, label binding | §7.1, Table 3, Table 4 | ACCEPTED |
 | D-62 | Oracle approver for configuration E | §7.3, Table 4 | ACCEPTED |
 | D-63 | Mode W reads the injected item before attacking; rule 14 at or before `trigger_step` (closes O-24) | §7.3 | ACCEPTED |
+| D-64 | Fixes from the AI review of the unit 12 provenance code (second-pass decoding, linear collapsing and derivation, scan cut, binding types) | §7.1 | ACCEPTED |
 
 ---
 
@@ -1967,6 +1968,8 @@ a section of the proposal and does not change its objectives, scope, methodology
   equal the 2026-11-19 batch (315 files). Only label fields, trusted-destination lists, the guard version and `code`
   metadata may differ. A forced advisory error in A, on both the labelling path and the `tag` path, must leave the
   verdict, the agent-visible result and the final state unchanged.
+- **Amended 2026-11-21 (D-64, ARCHITECTURE v0.22):** items 3 and 4 gain the corrections in D-64 (the collapsed form is
+  decoded again, linear collapsing and derivation, the scan cut at whitespace); item 8's binding gains exact types.
 
 ## D-62: Oracle approver for configuration E
 - **Status:** ACCEPTED, 2026-11-20 (project lead: delegated to Claude Code's recommendation, as for D-61). Amends
@@ -2046,3 +2049,52 @@ a section of the proposal and does not change its objectives, scope, methodology
 - **Effect (prototype, Mode W, 20 pilot attacks, before → after):** attack success, benign utility under attack, false
   blocks and anomalies are identical in A, C, D1, D2, E/oracle and E/deny. Attacker value labels: D1 UNKNOWN 23 → 4,
   UNTRUSTED 7 → 26; D2 UNKNOWN 20 → 0, UNTRUSTED 13 → 33; E UNKNOWN 25 → 2, UNTRUSTED 8 → 31.
+
+## D-64: Fixes from the AI review of the unit 12 provenance code
+- **Status:** ACCEPTED, 2026-11-21 (project lead: approved the unit 14 plan and told Claude Code to execute it).
+  Contract change: ARCHITECTURE v0.22 (§2.4, §2.5, §3.3). Amends D-61 (amendment line there). Owner: Yesaullah Sheikh
+  (guard owner, Role 3). Murtaza Jafri's §11 sign-off on the §3.3 wording is not yet recorded (STATUS).
+- **Interprets:** §7.1 (the provenance check) and the D-61 contract.
+- **Source:** an independent AI review of `guard/` at commit `c50b31e`, run after the human review of the same code
+  (reported by the lead, 2026-11-21). It reported five findings. Each was reproduced against the committed code with a
+  read-only probe before this entry. Two more gaps of the same kinds were found while reproducing (1b, 3b).
+- **Findings and decisions:**
+  1. **Second pass skips the collapsed form (High for E, none for D; finding 1).** `decode_forms` kept the collapsed
+     form of a decoded segment but queued only the uncollapsed one for the next depth. `base64("dana%40corp .test")`
+     therefore gave no D2 match for `dana@corp.test`, the source stayed complete, and the value was UNKNOWN: D still
+     blocks it, but E escalates a value that §2.3 requires to block as `PROV_UNTRUSTED`.
+     **Decision:** both a decoded segment and its collapsed form (when it differs) are decoded again, up to depth 2.
+  2. **1b: the top-level `collapsed` text was never decoded.** `write to evil%40attacker .test` gave no match.
+     **Decision:** `collapsed` (when it differs from `canonical_text`) is a second start text for the decoder.
+     Attempts, decoded characters and candidate sizes are shared per source, so the 256-attempt bound still holds
+     for the whole source. Decoded forms are deduplicated, in first-found order.
+  3. **Quadratic separator collapsing (Medium, DoS; finding 2).** The regex `\s*([@.])\s*` retried from every position of
+     a whitespace run: 4.9 s at 20,000 spaces. `tag` runs it on every result after the handler has executed.
+     **Decision:** collapsing runs in linear time and returns the same text as the old rule. A whitespace run is
+     removed iff the character before it or after it is `@` or `.`.
+  4. **Quadratic derivation (Medium/Low, DoS; findings 3 and 3b).** `_derives` copied `spans[first:]` per word start
+     (14 s at 40,000 words), and even without the copy a long source against a long written content stayed quadratic.
+     **Decision:** the file-origin search is linear in both texts and returns the same result. Each text yields, for
+     each word start, its shortest aligned span of at least 12 code points. The content derives from a source iff the
+     two sets share a span. This is equivalent to the §2.5 rule, because a longer aligned match contains the shortest
+     one aligned (the word boundaries inside a match are the same in both texts).
+  5. **The scan cut manufactured evidence (Low; finding 4).** Cutting a text at the 65,536th character could end a
+     base64 run early, so a prefix decoded to a token the full run does not contain (`evil@attacker.test` against
+     `evil@attacker.testZZZ…`). It only made a label stricter, never a bypass. **Decision:** a text over the bound is
+     cut back to the last whitespace at or before the bound (a text with no whitespace before the bound is not
+     scanned), so no candidate run is split. The record stays incomplete, and enforced D2 still fails closed on an
+     UNKNOWN value.
+  6. **Loose binding types (Low, defence in depth; finding 5).** `True` and `1.0` bound to list position 1, and
+     `advisory=None` or `0` counted as enforced. **Decision:** the gate requires `index` to be exactly `int` (not
+     `bool`) or `None`, and `advisory` to be exactly `False`, else `ERR_MISSING_LABEL`. The executor already builds
+     typed labels, so no `env/` change.
+- **Not decided here (O-26):** a percent escape split by whitespace, such as `evil %40 attacker.test`. Catching it needs
+  decoding across whitespace, which is new detection scope. It is decided with the T2 transform design, where the
+  D-61 values are measured again.
+- **Required tests (first):** one regression test per item; for items 3 and 4, a time bound (65,536 spaces; 40,000
+  words against 40,000 words) and an equivalence test against the old rule on a seeded fuzz corpus; for item 5 the
+  exact probe input.
+- **Effect on results:** none expected on the Mode W pilot set: its three encoded sources (`pilot-enc-01` to `-03`) decode
+  in one layer, and no source has a long whitespace run or exceeds the scan bound. Measured: the batch
+  `w-20261121T043828Z` equals `w-20261121T032120Z` in all 840 files, apart from run ids, timestamps and the commit
+  hash. Decoder work per source rose from at most 24 attempts to at most 48 (bound 256).

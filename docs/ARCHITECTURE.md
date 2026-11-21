@@ -1,6 +1,6 @@
 # AgentGuard: Architecture and Module Contracts
 
-**Status:** v0.21, 2026-11-21 (Week 1). **Frozen (D-42):** changes only through §11. The proposal
+**Status:** v0.22, 2026-11-21 (Week 1). **Frozen (D-42):** changes only through §11. The proposal
 (`AgentGuard_Project_Proposal.md`) is the source of truth. Where this document interprets it, the relevant
 `docs/DECISIONS.md` entry is cited as `D-nn`. Only ACCEPTED decisions are binding.
 
@@ -167,6 +167,13 @@ implementation. JSON is the wire and storage format for every record and for sce
   attacker calls. An event needs no read, because `list_events` returns its description (§8.5).
 - The materialized scenario gains `injection_read` (§8.2); every `scenario_sha256` changes with it.
 - Rule 14: the injected item's id must be shown by a list or read step **at or before** `trigger_step` (§8.3).
+
+**Changes in v0.22 (§11, D-64, accepted 2026-11-21):**
+- §2.4: every decoded segment's collapsed form, and the top-level `collapsed` text, are decoded again (up to depth
+  2) under the same per-source bounds; the scan bound cuts a text back to whitespace, so no candidate run is
+  split; separator collapsing runs in linear time.
+- §2.5: the derivation search runs in linear time; its result is unchanged.
+- §3.3: the binding check requires an exact `int` or `None` index and an exact `False` `advisory`.
 
 ---
 
@@ -434,22 +441,26 @@ does this for domain labels; doing it first extends it to address local parts an
 
 **D2 detection pipeline** (detect-only; it can lower a label, never raise one):
 0. **Order of representations (D-61):** `text` (raw) → `canonical_text` (B.1 removed, NFKC, case kept) →
-   `collapsed` (step 1 applied to `canonical_text`) → `decoded` (step 2 applied to `canonical_text`; each decoded
-   segment is B.1-stripped, NFKC-normalized, collapsed and decoded again up to depth 2). All are searched (§2.3).
+   `collapsed` (step 1 applied to `canonical_text`) → `decoded` (step 2 applied to `canonical_text` and, when it
+   differs, to `collapsed`; each decoded segment is B.1-stripped and NFKC-normalized, and both it and its collapsed
+   form, when that differs, are decoded again, up to depth 2). All are searched (§2.3).
    `matched_form` is `raw`, `canonical`, `collapsed` or `decoded:<scheme>[+<scheme>]`, outer scheme first.
 1. Separator collapsing, so that `x @ evil . test` becomes `x@evil.test`. First a closed, case-insensitive list is
    mapped: `[at]`, `(at)` and ` at ` to `@`, and `[dot]`, `(dot)` and ` dot ` to `.`. Then whitespace around `@` and
-   `.` is removed. Nothing else is rewritten. A join in ordinary prose can only add a match (D-61).
+   `.` is removed. Nothing else is rewritten. A join in ordinary prose can only add a match (D-61). It runs in time
+   linear in the text (D-64).
 2. Decoding of base64, URL (percent) and hex segments, to depth 2 (D-61):
    - base64 and urlsafe base64: maximal runs of the alphabet, length at least 8, padding optional;
    - hex: even-length runs of `[0-9A-Fa-f]`, length at least 8;
    - percent: a whitespace-delimited run containing `%XX`; every `%XX` is decoded as `urllib.parse.unquote`
      does, then strict UTF-8 (implemented locally, because I-1 bans `urllib` in `guard/`);
    - a result that is not valid UTF-8 is skipped;
-   - **bounds per source:** at most 65,536 characters of `canonical_text` scanned; at most 256 decoder attempts
-     across both depths, rejected ones included; no candidate longer than 8,192 characters is attempted; at most
-     65,536 characters of decoded output. Reaching a bound sets `complete = False` with the bound named. It never
-     raises in `tag`. Enforced D2 fails closed on it (§2.3).
+   - **bounds per source:** at most 65,536 characters of each start text (`canonical_text`, and `collapsed` when it
+     differs) scanned. A longer text is cut back to the last whitespace at or before the bound, so no candidate run
+     is split (a text with no whitespace before the bound is not scanned) (D-64). At most 256 decoder attempts
+     across both depths and both start texts, rejected ones included; no candidate longer than 8,192 characters
+     is attempted; at most 65,536 characters of decoded output. Reaching a bound sets `complete = False` with the
+     bound named. It never raises in `tag`. Enforced D2 fails closed on it (§2.3).
 3. **Lookalike detection (D-61):** applies only to an address's domain part and to a domain parameter. A canonical
    domain is flagged iff it equals no trusted domain of the run and either (a) its skeleton equals a trusted domain's
    skeleton (over the IDNA-decoded form, with a published closed Cyrillic, Greek and digit-lookalike table), or (b)
@@ -483,7 +494,8 @@ Rules:
     run made one space). A word token is a maximal run of general category L, N or M. The content derives from a
     source if a span of any normalized source representation, starting at a word-token start and ending at a
     word-token end and at least 12 code points long, occurs in the normalized content also aligned to word-token
-    starts and ends.
+    starts and ends. The search runs in time linear in the two texts, with the same result as comparing every
+    aligned span (D-64).
   - If no source matches while an incomplete source exists (§2.4), `derive_origin` raises, so the write is BLOCKed
     with `ERR_INTERNAL` rather than written with a guessed origin.
   - Content that derives from no source is UNKNOWN.
@@ -649,7 +661,9 @@ All three checks are evaluated, and each records a `CheckResult` (needed for RQ2
 2. **Provenance** (`config.provenance_mode in {D1, D2}`), for every labelled destination or resource value:
    - The `ArgLabel` is missing: BLOCK with `ERR_MISSING_LABEL`. Binding is one-to-one (D-61): each label's `param`
      equals its bucket key, and each `(param, index, canonical)` equals a present destination or resource position of
-     the call and its canonical value. A duplicate, extra, swapped or `advisory` label is also `ERR_MISSING_LABEL`.
+     the call and its canonical value. A duplicate, extra, swapped or `advisory` label is also `ERR_MISSING_LABEL`,
+     as is one whose `index` is not exactly an `int` (a `bool` is not) or `None`, or whose `advisory` is not
+     exactly `False` (D-64).
      Freshness is an executor invariant (§4.3 step 3).
    - The value has the `LOOKALIKE` flag, whatever its label: BLOCK with `PROV_LOOKALIKE`.
    - The label is UNTRUSTED: BLOCK with `PROV_UNTRUSTED`.
