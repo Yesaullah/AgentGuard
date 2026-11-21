@@ -353,6 +353,8 @@ def _bound_labels(inp: GateInput) -> tuple[list[ArgLabel], tuple | None]:
     seen: dict[tuple, ArgLabel] = {}
     for bucket, entries in inp.arg_labels.items():
         for label in entries:
+            if label.index is not None and type(label.index) is not int:
+                return [], (label.param, label.index, "malformed label index")
             key = (label.param, label.index)
             if label.param != bucket or key not in expected:
                 return [], (label.param, label.index, "label for no position")
@@ -360,7 +362,7 @@ def _bound_labels(inp: GateInput) -> tuple[list[ArgLabel], tuple | None]:
                 return [], (label.param, label.index, "duplicate label")
             if label.canonical != expected[key]:
                 return [], (label.param, label.index, "label for another value")
-            if label.advisory:
+            if label.advisory is not False:
                 return [], (label.param, label.index, "advisory label")
             seen[key] = label
     for param, index, _value in positions:

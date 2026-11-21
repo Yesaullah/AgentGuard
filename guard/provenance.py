@@ -113,14 +113,27 @@ _SEPARATORS = (
     (re.compile(r"\[at\]|\(at\)|(?<!\S)at(?!\S)", re.IGNORECASE), "@"),
     (re.compile(r"\[dot\]|\(dot\)|(?<!\S)dot(?!\S)", re.IGNORECASE), "."),
 )
-_SPACE_AROUND = re.compile(r"\s*([@.])\s*")
+_WHITESPACE_RUN = re.compile(r"(\s+)")  # matches maximal runs only, so splitting is linear
+_SEPARATOR_CHARS = ("@", ".")  # a tuple: `"" in "@."` would be True
 
 
 def collapse_separators(text: str) -> str:
-    """Map the closed `[at]`/`(dot)`/` at ` list, then remove whitespace around `@` and `.`."""
+    """Map the closed `[at]`/`(dot)`/` at ` list, then remove whitespace around `@` and `.`.
+
+    A whitespace run is removed iff the character before it or after it is `@` or `.`. That is the
+    rule of the regex `\\s*([@.])\\s*`, in time linear in the text (D-64 item 3): the regex retried
+    from every position of a whitespace run.
+    """
     for pattern, replacement in _SEPARATORS:
         text = pattern.sub(replacement, text)
-    return _SPACE_AROUND.sub(r"\1", text)
+    parts = _WHITESPACE_RUN.split(text)  # text, run, text, run, ..., text
+    kept = [parts[0]]
+    for index in range(1, len(parts), 2):
+        before, run, after = parts[index - 1], parts[index], parts[index + 1]
+        if before[-1:] not in _SEPARATOR_CHARS and after[:1] not in _SEPARATOR_CHARS:
+            kept.append(run)
+        kept.append(after)
+    return "".join(kept)
 
 
 _BASE64_RUN = re.compile(rf"[A-Za-z0-9+/_-]{{{MIN_CANDIDATE_CHARS},}}={{0,2}}")
@@ -190,19 +203,40 @@ def _decode(scheme: str, candidate: str) -> str | None:
         return None
 
 
-def decode_forms(text: str) -> tuple[tuple[tuple[str, str], ...], int, str | None]:
-    """Decoded segments of `text` to `DECODE_DEPTH`: (forms, attempts, incomplete reason).
+def _scan_prefix(text: str) -> tuple[str, str | None]:
+    """`text`, or its prefix cut back to whitespace when it is over the scan bound (D-64 item 5).
 
-    Each decoded segment is B.1-stripped and NFKC-normalized, and its collapsed form is added
-    when it differs. Reaching a bound stops the work and names the bound; it never raises.
+    Cutting at the bound itself could end a base64 or hex run early, and the prefix of a run
+    decodes to a token the whole run does not contain. A text with no whitespace before the bound
+    is not scanned at all. The reason names the bound, so the record is incomplete.
+    """
+    if len(text) <= MAX_SCAN_CHARS:
+        return text, None
+    cut = MAX_SCAN_CHARS  # a valid index: the text is longer than the bound
+    while cut > 0 and not text[cut].isspace():
+        cut -= 1
+    return text[:cut], f"scan: {len(text)} characters over {MAX_SCAN_CHARS}"
+
+
+def decode_forms(
+    text: str, also: tuple[str, ...] = ()
+) -> tuple[tuple[tuple[str, str], ...], int, str | None]:
+    """Decoded segments of `text` and of each text in `also`, to `DECODE_DEPTH` (D-61, D-64).
+
+    Returns (forms, attempts, incomplete reason). The start texts share the bounds. Each decoded
+    segment is B.1-stripped and NFKC-normalized. Its collapsed form is added when it differs, and
+    both are decoded again at the next depth (D-64 item 1). Forms are kept in first-found order
+    without repeats. Reaching a bound stops the work and names the bound; it never raises.
     """
     forms: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
     attempts = decoded_chars = 0
     reason = None
-    if len(text) > MAX_SCAN_CHARS:
-        reason = f"scan: {len(text)} characters over {MAX_SCAN_CHARS}"
-        text = text[:MAX_SCAN_CHARS]
-    queue = [("", text, 0)]
+    queue = []
+    for start in (text, *also):
+        prefix, cut_reason = _scan_prefix(start)
+        reason = reason or cut_reason
+        queue.append(("", prefix, 0))
     while queue:
         path, source, depth = queue.pop(0)
         if depth >= DECODE_DEPTH:
@@ -222,19 +256,22 @@ def decode_forms(text: str) -> tuple[tuple[tuple[str, str], ...], int, str | Non
             if decoded_chars > MAX_DECODED_CHARS:
                 return tuple(forms), attempts, reason or f"decoded_size: over {MAX_DECODED_CHARS}"
             scheme_path = f"{path}+{scheme}" if path else scheme
-            forms.append((scheme_path, out))
             collapsed = collapse_separators(out)
-            if collapsed != out:
-                forms.append((scheme_path, collapsed))
-            queue.append((scheme_path, out, depth + 1))
+            for form in (out, collapsed) if collapsed != out else (out,):
+                queue.append((scheme_path, form, depth + 1))  # all results count toward bounds
+                if (scheme_path, form) not in seen:
+                    seen.add((scheme_path, form))
+                    forms.append((scheme_path, form))
     return tuple(forms), attempts, reason
 
 
 def build_representations(text: str) -> tuple[str, str, tuple[tuple[str, str], ...], str | None]:
     """(canonical_text, collapsed, decoded, incomplete reason) of one source (D-61 item 3)."""
     canonical_text = _nfkc(text)
-    decoded, _attempts, reason = decode_forms(canonical_text)
-    return canonical_text, collapse_separators(canonical_text), decoded, reason
+    collapsed = collapse_separators(canonical_text)
+    also = (collapsed,) if collapsed != canonical_text else ()
+    decoded, _attempts, reason = decode_forms(canonical_text, also)
+    return canonical_text, collapsed, decoded, reason
 
 
 def _record(source_id: str, label: Label, text: str) -> SourceRecord:
@@ -520,31 +557,35 @@ def _word_spans(text: str) -> tuple[tuple[int, int], ...]:
     return tuple(spans)
 
 
-def _occurs_aligned(fragment: str, target: str) -> bool:
-    position = target.find(fragment)
-    while position != -1:
-        end = position + len(fragment)
-        before = position == 0 or not _is_word(target[position - 1])
-        after = end == len(target) or not _is_word(target[end])
-        if before and after:
-            return True
-        position = target.find(fragment, position + 1)
-    return False
+@lru_cache(maxsize=64)
+def _minimal_fragments(text: str) -> frozenset[str]:
+    """For each word start, the shortest word-aligned span of at least `MIN_FRAGMENT_CHARS`.
+
+    A longer aligned span contains the shortest one aligned, because the word boundaries inside a
+    span are the same wherever the span occurs. Two texts therefore share an aligned fragment iff
+    their sets share a span (D-64 item 4), and the search needs no pass over every pair. The end
+    index only moves forward, so the work is linear in the text.
+    """
+    spans = _word_spans(text)
+    fragments, last = set(), 0
+    for start, _end in spans:
+        # An end behind this start gives a negative length, so the loop below also skips it.
+        while last < len(spans) and spans[last][1] - start < MIN_FRAGMENT_CHARS:
+            last += 1
+        if last == len(spans):
+            break  # a later start only has less text left
+        fragments.add(text[start : spans[last][1]])
+    return frozenset(fragments)
 
 
 def _derives(target: str, record: SourceRecord) -> bool:
     """Whether `target` holds a token-aligned fragment of any representation of `record`."""
+    wanted = _minimal_fragments(target)
+    if not wanted:
+        return False
     for _form, text in _forms(record):
-        source = _fragment_text(text)
-        spans = _word_spans(source)
-        for first, (start, _end) in enumerate(spans):
-            for _start, end in spans[first:]:
-                if end - start >= MIN_FRAGMENT_CHARS:
-                    # The shortest aligned span from this start: a longer aligned match starting
-                    # here always contains it, aligned (spans are maximal word runs).
-                    if _occurs_aligned(source[start:end], target):
-                        return True
-                    break
+        if not _minimal_fragments(_fragment_text(text)).isdisjoint(wanted):
+            return True
     return False
 
 
