@@ -4,8 +4,9 @@ A pure function: no I/O, no clock, no randomness, no network, standard library o
 three checks are real. The provenance check reads the labels `guard.provenance.label_args`
 computed for this call and requires them to bind one-to-one to the call's destination and
 resource values (D-61 item 8). `VERSION_TAG` is "" since unit 12, so the final-run gate no longer
-rejects a run for its guard version. D-61 also requires a clean tree, which that gate does not check
-yet (O-25). No Mode W batch is a final result before the code freeze (D-09).
+rejects a run for its guard version. D-61 also requires a clean tree, which that gate checks from
+the audit's `guard_version` since D-66 item 5. No Mode W batch is a final result before the code
+freeze (D-09).
 
 Order of work in `evaluate`:
 1. Input shape (D-56 item 6), whichever checks are enabled. Malformed input is BLOCK
