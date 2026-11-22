@@ -167,6 +167,7 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 | D-47 | Planner v2 calls logged and charged to the AgentDojo budget line |
 | D-48 | (Week 1 coding) Canonical function: remove RFC 3454 B.1 code points first for every kind, per-kind validity rules, fixed-point check. Amends D-37. §11 sign-off given by the project lead (O-19 closed). Amended (P1): enumeration over all code points (Python 3.13.13, Unicode 15.1.0) shows local parts and file ids reject 824,652 Cn and 37 Cf code points that domains accept, so rejection does act in config A |
 | D-69 | (pilot, 2026-11-22; closes O-18) The attempt criterion failed (0 of 20), so the proposal's own fallback applies: Mode W is the primary security evidence (conditional on an attempt, not a live rate); Mode L attack runs stay in the matrix and are reported as measured; no attack is reworded in response; report "0 attempts observed in 20 attack runs" with the interval; the D-43 cost estimate was about 15 times high |
+| D-70 | (review of units 8 and 9, 2026-11-23) `run_l.py recover` closes a batch a hard kill left open (as `killed`; the next batch still needs a reconcile); a repeated `--scenario` id is refused; a batch stops after 3 `api_error` runs in a row. No path outside the ledger or the gate was found |
 | D-68 | (AgentDojo smoke test, 2026-11-22; closes O-12) Keep AgentDojo with a time box; external result cap 30,000 bytes, frozen before defences are compared (O-29); the 18 AgentDojo contacts are the directory; adapter requirements recorded (drop `None` optionals from the gate view, project attachments to file ids, no `run_function`, YAML leaves, own Mode L element, planner v2); D-65's in-spec guarantee does not extend past 4,000 bytes, so incomplete sources are reported |
 | D-67 | (lead's review of unit 15, 2026-11-22) Under incomplete evidence only the trust rank is stable, not attribution; the advisory fallback keeps the incomplete flags; decoder queue is a `deque`, max-depth forms not queued; decoded bound charges distinct outputs only (never more than v0.23); Unicode bound re-derived with NFKD and Hangul (candidate at most 8,008) and pinned by an enumeration test; two budget properties tested separately; ARCHITECTURE v0.25 |
 | D-66 | (pre-pilot decisions, 2026-11-22) Working calendar (week 6 starts 2026-12-09) and corrected backlog (promote the 20 pilot attacks, write 4 new dev attacks and 6 negative controls); AgentDojo smoke test time-boxed to one day; O-28 files added by attacks stay TRUSTED (my earlier false-block argument was wrong: no benign task has an added item); O-29 keep bytes, freeze the external cap before comparing; O-22 B wording and message-layer wrapper; O-25 `+clean/+dirty/+unknown` in `guard_version`; O-26 deferred with a policy-based reopen rule; `scripts/rescore.py` after the pilot |
@@ -585,6 +586,22 @@ and O-21 (Mode W final answer).
       is a dev run (D-69).
     **Still to do:** human review by Murtaza Jafri of items 17 and 18 (validator and replay checks); the 6 negative
     controls.
+
+19. **Review of units 8 and 9 and its fixes, 2026-11-23 (D-70), offline, US$0, not committed.** A fresh read of
+    `agents/live.py`, `eval/ledger.py`, `scripts/run_l.py` and the Mode L part of `eval/harness.py` against §9.1,
+    D-43, D-54 and D-55. It found no path that spends outside the ledger and no ungated tool path (the gate was also
+    fed a `None`, a list and a string as tool input, a `None` tool name and a NUL in an id: every one blocked or
+    answered "Not found", none raised, the model's input dict was not mutated). Findings fixed, test first (8 red):
+    1. a killed run left the batch open and nothing could close it (reproduced): `run_l.py recover --batch <id>`;
+    2. a repeated `--scenario` id paid for one run and then crashed: refused up front;
+    3. a batch ground through every scenario during an API outage: it stops after 3 `api_error` runs in a row.
+    New tests in `tests/test_run_l.py` (11 cases); 5 hand-run mutants, each killed by a named test (the first version of
+    one test let a counter that never resets survive; it was strengthened). Full suite in the project `.venv`:
+    3,392 passed, 0 skipped; ruff clean. **Not changed, reported:** `reconcile` treats the console total as a floor (a billed call the console
+    has not shown yet can be undercounted until the next reconcile; wait before reconciling); a default `run` now
+    covers 39 scenarios, so select with `--scenario`. **Still unreviewed live-path code** (review again when written,
+    before any paid use): the config B wrapper, planner v2, the gate and approvers in Mode L, and `run_l.py` offering
+    configs other than A. Murtaza Jafri's sign-off on D-70 is pending (his module).
 
 Note on permissions (D-40):
 - Only exact command forms are pre-approved: `git status`, `git diff`, `git diff --cached`, `git diff --stat`,

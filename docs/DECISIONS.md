@@ -89,6 +89,7 @@ a section of the proposal and does not change its objectives, scope, methodology
 | D-67 | Fixes from the lead's review of unit 15 (D-65): attribution under a bound, advisory fallback flags, decoder queue, decoded accounting, Unicode bound, budget tests | §7.1, §7.5 | ACCEPTED |
 | D-68 | AgentDojo smoke test outcome: keep AgentDojo, external result cap 30,000 bytes, contact list as directory (closes O-12, decides O-29's number) | §7.4, Table 4, Table 6 | ACCEPTED |
 | D-69 | Pilot outcome: the attempt criterion failed (0 of 20), so the proposal's own fallback applies; how it is read and reported (closes O-18) | §7.5, Table 4, proposal §7.5 | ACCEPTED |
+| D-70 | Review fixes to the live batch runner (units 8 and 9): `recover` for a batch a kill left open, repeated scenario ids refused, a batch stops after 3 API errors in a row | §9, D-55 | ACCEPTED |
 
 ---
 
@@ -2544,3 +2545,29 @@ a section of the proposal and does not change its objectives, scope, methodology
      No change to the task is made now; it is reported as the one failure.
 - **Effect on results:** none to existing Mode W batches. The pilot is archived under `results/pilot/` for the
   rescorer; it never replaces or enters any final result.
+
+## D-70: Review fixes to the live batch runner (units 8 and 9)
+- **Status:** ACCEPTED, 2026-11-23 (project lead: asked for a review of units 8 and 9 before any further paid run,
+  then said "fix findings 1 to 3, test first"). No ARCHITECTURE change: §9 does not list the runner's subcommands or its
+  batch stop rules, which D-55 holds. Owner: Murtaza Jafri (`scripts/run_l.py` is his module); his sign-off is not
+  recorded here.
+- **Amends:** D-55 (items 3 and 4 name when a batch stops; this adds one condition) and D-57 (the `crashed` and
+  `interrupted` closes).
+- **Found by:** a read of `agents/live.py`, `eval/ledger.py`, `scripts/run_l.py` and the Mode L part of
+  `eval/harness.py`. No path was found that spends outside the ledger or reaches a tool outside the gate.
+- **Decisions:**
+  1. **`run_l.py recover --batch <id>`.** A hard kill (power loss, a closed terminal) skips the `finally` that
+     closes the batch, and the pre-run check, `reconcile` and `open_batch` then all refuse; reproduced on a temp ledger.
+     `recover` appends one `batch_close` with `stop: "killed"` and only for the batch that is open. It refuses any other
+     id and refuses when none is open. It needs no live switch, spends nothing and builds no client. The next batch still
+     needs a `reconcile`, because the close follows the last reconcile and the killed run may have been billed.
+  2. **A scenario id given twice is refused** before the pre-run check writes anything. It used to pay for the first
+     run and then fail on that run's existing files.
+  3. **A batch stops after `MAX_CONSECUTIVE_API_ERRORS` = 3 runs in a row that end `api_error`**; the close records
+     `api_error`. A run with any other stop reason resets the count. A timeout books a reserve at its cost bound, so an
+     outage would otherwise book one per remaining scenario.
+- **Not changed (reported, not decided):** a `reconcile` takes the console total as a floor, so a billed call the
+  console has not shown yet can be undercounted until the next reconcile (cents). Wait for the console to catch up
+  before reconciling after a batch. A default `run` covers every scenario in `benchmark/dev/` (39 since the pilot
+  attacks were promoted, 35 in the pilot); use `--scenario` to select runs.
+- **Effect on results:** none. No paid run exists after the pilot.

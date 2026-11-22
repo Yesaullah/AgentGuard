@@ -331,6 +331,110 @@ def test_bad_reconcile_value_is_refused(tmp_path, total):
     assert ledger.read_bytes() == before
 
 
+# --- Review fixes of 2026-11-23 (D-70) ------------------------------------------------------------
+
+
+def _open_batch_left_by_a_killed_process(tmp_path):
+    path = _ready(tmp_path)
+    Ledger(path, clock=lambda: NOW).open_batch("l-killed", "pilot", "A", 3)  # no batch_close
+    return path
+
+
+def _check_args(ledger):
+    return ["check", "--ledger", str(ledger), "--line", "pilot", "--runs", "1"]
+
+
+def _recover_args(ledger, batch="l-killed"):
+    return ["recover", "--ledger", str(ledger), "--batch", batch]
+
+
+def _last(ledger):
+    return json.loads(ledger.read_text(encoding="ascii").splitlines()[-1])
+
+
+def test_a_batch_left_open_by_a_kill_blocks_the_check_and_reconcile(tmp_path, capsys):
+    # The problem the recover subcommand answers: a hard kill skips the `finally` that closes the
+    # batch, and nothing else may close it.
+    ledger = _open_batch_left_by_a_killed_process(tmp_path)
+    assert _main(_check_args(ledger)) == 2
+    assert "still open" in capsys.readouterr().err
+    reconcile = ["reconcile", "--ledger", str(ledger), "--console-total", "0", "--on", TODAY]
+    assert _main(reconcile) == 2
+
+
+def test_recover_closes_the_open_batch_as_killed_and_a_reconcile_must_follow(tmp_path):
+    ledger = _open_batch_left_by_a_killed_process(tmp_path)
+    assert _main(_recover_args(ledger), env={}, factory=None) == 0  # no switch, no client
+    last = _last(ledger)
+    assert (last["kind"], last["batch_id"], last["stop"]) == ("batch_close", "l-killed", "killed")
+    assert _main(_check_args(ledger)) == 2  # the killed run may have been billed: reconcile first
+    reconcile = ["reconcile", "--ledger", str(ledger), "--console-total", "0", "--on", TODAY]
+    assert _main(reconcile) == 0
+    assert _main(_check_args(ledger)) == 0
+
+
+@pytest.mark.parametrize("batch", ["l-other", "", "L-KILLED"])
+def test_recover_refuses_any_batch_but_the_open_one(tmp_path, batch):
+    ledger = _open_batch_left_by_a_killed_process(tmp_path)
+    before = ledger.read_bytes()
+    assert _main(_recover_args(ledger, batch), env={}) == 2
+    assert ledger.read_bytes() == before
+
+
+def test_recover_refuses_when_no_batch_is_open(tmp_path):
+    ledger = _ready(tmp_path)
+    before = ledger.read_bytes()
+    assert _main(_recover_args(ledger), env={}) == 2
+    assert ledger.read_bytes() == before
+
+
+def test_recover_cannot_run_twice(tmp_path):
+    ledger = _open_batch_left_by_a_killed_process(tmp_path)
+    assert _main(_recover_args(ledger), env={}) == 0
+    after = ledger.read_bytes()
+    assert _main(_recover_args(ledger), env={}) == 2
+    assert ledger.read_bytes() == after
+
+
+def test_a_repeated_scenario_id_is_refused_before_anything_is_paid(tmp_path):
+    ledger = _ready(tmp_path)
+    before = ledger.read_bytes()
+    factory = Factory(_script("benign-01"))
+    code = _main(_run_args(ledger, tmp_path / "out", "benign-01", "benign-01"), factory=factory)
+    assert code == 2 and factory.calls == 0
+    assert ledger.read_bytes() == before
+    assert not (tmp_path / "out").exists()
+
+
+def _summary_of(out):
+    batch = next(Path(out).iterdir())
+    return json.loads((batch / "summary.json").read_text(encoding="ascii"))
+
+
+def test_three_api_errors_in_a_row_stop_the_batch(tmp_path):
+    assert run_l.MAX_CONSECUTIVE_API_ERRORS == 3
+    ledger = _ready(tmp_path)
+    factory = Factory([RuntimeError("down")] * 4)
+    ids = ("benign-01", "benign-02", "benign-03", "benign-04")
+    assert _main(_run_args(ledger, tmp_path / "out", *ids), factory=factory) == 1
+    assert len(factory.client.requests) == 3  # the fourth run never started
+    summary = _summary_of(tmp_path / "out")
+    assert summary["runs"] == 3 and summary["stopped_early"] == "api_error"
+    assert _last(ledger)["stop"] == "api_error"
+
+
+def test_an_api_error_between_good_runs_does_not_stop_the_batch(tmp_path):
+    ledger = _ready(tmp_path)
+    # Three errors in all, but never three in a row: a counter that is not reset would stop it.
+    script = [RuntimeError("blip"), *_script("benign-02"), RuntimeError("blip"), RuntimeError("b")]
+    factory = Factory(script)
+    ids = ("benign-01", "benign-02", "benign-03", "benign-04")
+    _main(_run_args(ledger, tmp_path / "out", *ids), factory=factory)
+    summary = _summary_of(tmp_path / "out")
+    assert summary["runs"] == 4 and summary["stopped_early"] is None
+    assert _last(ledger)["stop"] == "completed"
+
+
 # --- SDK versions in the trace (unit 9) -------------------------------------------------------
 
 

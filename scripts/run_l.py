@@ -7,6 +7,8 @@ session (CLAUDE.md, Cost). Subcommands:
 - `reconcile`: record the API console total before a batch (D-30).
 - `check`: the pre-run check alone. Writes nothing.
 - `run`: the pre-run check, then one batch. `anthropic` is imported only after the check passes.
+- `recover`: close a batch that a hard kill left open, as `killed` (D-70). Spends nothing and builds
+  no client. The next batch still needs a reconcile, because the killed run may have been billed.
 
 Only config A is offered: the pilot runs config A only (§7.5). Adding C, D2 and E for the main
 matrix is a later change; B and D1 are refused in Mode L (D-54 item 11, O-22). Exit code: 0 done,
@@ -51,6 +53,7 @@ SUMMARY_SCHEMA = "run-l-summary/v1"
 CLIENT_TIMEOUT_S = 120.0
 VERSION_ABSENT = "absent: not exposed by the installed SDK"
 _STOPS_BATCH = frozenset({"budget_stop"})
+MAX_CONSECUTIVE_API_ERRORS = 3  # D-70: an outage or a bad key stops the batch
 
 ClientFactory = Callable[[], tuple[object, dict, Callable[[BaseException], bool]]]
 
@@ -163,6 +166,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     check.add_argument("--line", required=True)
     check.add_argument("--runs", type=int, required=True)
 
+    recover = command("recover", "close a batch a hard kill left open (writes one ledger entry)")
+    recover.add_argument("--batch", required=True, help="the id of the open batch")
+
     run = command("run", "PAID: check, then run one batch")
     run.add_argument("--line", required=True, choices=LINES)
     run.add_argument("--config", required=True, choices=CONFIGS)
@@ -185,6 +191,9 @@ def _specs(chosen: list[str] | None) -> tuple[list[dict], list[str]]:
     unknown = [key for key in ids if key not in by_id]
     if unknown:
         return [], [f"unknown scenario {key!r}" for key in unknown]
+    repeated = sorted({key for key in ids if ids.count(key) > 1})
+    if repeated:  # a second run of one id would fail on its existing files after the first is paid
+        return [], [f"scenario {key!r} is given more than once" for key in repeated]
     return [materialize(by_id[key], benign) for key in ids], []
 
 
@@ -229,7 +238,7 @@ def _run_batch(
     folder.mkdir(parents=True)  # refuses an existing batch
     code = {"git_commit": _git_commit(), "dirty": not git_clean}
     config = PRESETS[args.config]
-    traces, stopped_early = [], None
+    traces, stopped_early, api_errors_in_a_row = [], None, 0
     closing = "crashed"  # replaced below; an interrupt or a bug must not read as "completed" (D-57)
     ledger.open_batch(batch_id, args.line, config.config_id, len(specs))
     try:
@@ -248,8 +257,13 @@ def _run_batch(
                 sdk=sdk,
             )
             traces.append(trace)
-            if trace["outcome"]["stop_reason"] in _STOPS_BATCH:
-                stopped_early = trace["outcome"]["stop_reason"]
+            reason = trace["outcome"]["stop_reason"]
+            if reason in _STOPS_BATCH:
+                stopped_early = reason
+                break
+            api_errors_in_a_row = api_errors_in_a_row + 1 if reason == "api_error" else 0
+            if api_errors_in_a_row >= MAX_CONSECUTIVE_API_ERRORS:
+                stopped_early = "api_error"
                 break
         closing = stopped_early or "completed"
     except KeyboardInterrupt:
@@ -330,6 +344,18 @@ def main(
             return 0
         if args.command == "reconcile":
             Ledger(args.ledger, clock=clock).reconcile(args.console_total, on=args.on)
+            return 0
+        if args.command == "recover":
+            ledger = Ledger(args.ledger, clock=clock)
+            if ledger.open_batch_id is None:
+                return _refuse(["no batch is open, so there is nothing to recover"])
+            if args.batch != ledger.open_batch_id:
+                return _refuse([f"the open batch is {ledger.open_batch_id!r}, not {args.batch!r}"])
+            ledger.close_batch("killed")
+            print(
+                f"closed batch {args.batch} as killed. Commit the ledger, then reconcile with the "
+                "API console before the next batch: the killed run may have been billed (D-30)."
+            )
             return 0
         if args.command == "check":
             problems = preflight(
