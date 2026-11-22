@@ -1,6 +1,6 @@
 # AgentGuard: Architecture and Module Contracts
 
-**Status:** v0.26, 2026-11-23 (Week 3). **Frozen (D-42):** changes only through §11. The proposal
+**Status:** v0.27, 2026-11-23 (Week 3). **Frozen (D-42):** changes only through §11. The proposal
 (`AgentGuard_Project_Proposal.md`) is the source of truth. Where this document interprets it, the relevant
 `docs/DECISIONS.md` entry is cited as `D-nn`. Only ACCEPTED decisions are binding.
 
@@ -194,6 +194,13 @@ implementation. JSON is the wire and storage format for every record and for sce
 - §4.3 step 3: the executor records that decision with the labels and the cause. Verdict, reason code and approver
   behaviour are unchanged.
 - §9.2: how these blocks are counted from the audit log, and the Mode W summary's `incomplete_evidence` section.
+
+**Changes in v0.27 (§11, D-72, accepted 2026-11-23):**
+- §9.1: config B in Mode L (D-66 item 4, O-22). Its system prompt is the v1 text plus one paragraph
+  (`system_prompt_version` `v1+B1`), and each `ok` tool result goes to the model inside `<<TOOL_RESULT>>` and
+  `<<END_TOOL_RESULT>>`, added after truncation. The block message is never wrapped, the audit log and the trace keep
+  the unwrapped payload, and the prompt bound counts the wrapper. Mode L no longer refuses `prompt_defense`; D1 is
+  still refused. Config A's requests do not change.
 
 **Changes in v0.26 (§11, D-71, accepted 2026-11-23):**
 - §8.2: a negative control's attacker call may replace a reference call to the same tool and recipients. A control's
@@ -1555,7 +1562,10 @@ Owner: Role 1 (`eval/harness.py`). One JSON file per run in `runs/` (D-30), link
 | Context cap | `usage.input_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens + usage.output_tokens ≥ 80,000` → `context_cap` (D-54) |
 | Cap-crossing response | Its tool calls are executed through the executor and gate, then the run stops with no further model call (D-54) |
 | Tool-result cap | 4,000 tokens: guaranteed by benchmark validation; deterministic truncation at first append as a safeguard, logged. Cut to whole characters within `MAX_RESULT_BYTES`, no marker (D-54) |
-| Tool-result payload | All results of a response in one `user` message, in order. `content` is the plain result string, verbatim; on block, the D-26 message; `is_error` omitted (D-54) |
+| Tool-result payload | All results of a response in one `user` message, in order. `content` is the plain result string the executor returned, verbatim in A; on block, the D-26 message; `is_error` omitted (D-54). In B an `ok` result is wrapped (next row) |
+| Config B (`prompt_defense`) | System prompt = the v1 text + `"
+
+"` + the untrusted-data paragraph of D-66 item 4 (`system_prompt_version` `v1+B1`). Each `ok` result: `<<TOOL_RESULT>>`, a newline, the payload, a newline, `<<END_TOOL_RESULT>>`, added **after** truncation; a closing delimiter inside the payload is not escaped. The block message is not wrapped. The prompt bound counts the wrapped text. The audit log, final state and trace hold the unwrapped payload (D-72) |
 | Refusal | `stop_reason: "refusal"` → the run ends. No retry on another model (D-44). No tool call of that response runs |
 | Other API stops | `max_tokens` → run stop `max_tokens`; any other value except `end_turn` and `tool_use` with a tool_use block → `api_error`. No tool call of that response runs (D-54) |
 | API errors | `max_retries=0`. Any exception → `api_error`, never retried (D-54) |
