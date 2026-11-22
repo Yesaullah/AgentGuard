@@ -2222,7 +2222,19 @@ a section of the proposal and does not change its objectives, scope, methodology
   and the differential test compares labels, with `source_ids` allowed to be a subset.
 - **Amended 2026-11-22:** Murtaza Jafri reviewed ARCHITECTURE v0.24 and the three amendments above (D1 exempt from
   the flag, additive `incomplete_evidence` summary key, executor recording the cause), as reported by the lead
-  ("review done by murtaza"); no change was requested. His §11 sign-off covers the changed scope.
+  ("review done by murtaza"). The lead gave no detail on the outcome, so none is recorded here.
+- **Amended 2026-11-22 (implementation, unit 15.2):** measured with the code in place. At the scan ceiling
+  (65,536 characters, two start texts) four dense shapes (valid base64 and percent with a differing collapsed text,
+  hex words, base64 of base64, base64 with separators) end complete in 0.09 to 0.21 s per source with 2,600 to
+  14,600 attempts, so the per-source cost at the ceiling is below the 0.64 s stated above for one start text. The
+  decoded bound is still tested and not proved: the 3,931-byte probe of the 2026-11-22 amendment now ends complete.
+  Hand mutants of the unit (25, `guard/`, executor and summary parts) are all killed, except one that is
+  equivalent in practice: counting the attempt budget from the start texts alone also suffices on every
+  construction found, because only start texts and their direct decodings are scanned and decoding expands text
+  only into non-candidate characters (the ASCII-yielding expansion is at most 4/3 per byte, and candidates are at
+  most 0.47 per character). Growing the budget with each scanned text is kept because its sufficiency has a
+  one-line proof. The Mode W batch equals the baseline of 2026-11-22 apart from run ids, timestamps, the commit and
+  tree state, `guard_version`, eligibility counts of a dirty tree, and the new all-zero `incomplete_evidence` key.
 
 ## D-66: Pre-pilot decisions (calendar and backlog, O-28, O-29, O-22, O-25, O-26, rescorer)
 - **Status:** ACCEPTED, 2026-11-22 (project lead: approved the recommendations, after an external review of them; each
