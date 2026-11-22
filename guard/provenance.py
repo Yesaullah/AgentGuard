@@ -25,6 +25,7 @@ import binascii
 import re
 import stringprep
 import unicodedata
+from collections import deque
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -246,21 +247,23 @@ def decode_forms(
     The attempt budget grows by `ATTEMPTS_PER_CHAR` times the length of every text taken up for
     scanning, and each decoder attempt (rejected ones included) spends one. A text of length L holds
     fewer than L candidates, so with the value 2 the budget cannot be reached; it stays as a guard.
-    Decoded output counts once per distinct `(scheme_path, text)`, and a form already found is not
-    queued again: decoding it again could only reproduce forms already found (D-65).
+    The decoded bound charges each distinct decoded output once; its collapsed twin is queued and
+    searched but not charged, so the charge never exceeds v0.23's for the same input (D-67). A
+    form already found is not queued again: decoding it again could only reproduce forms already
+    found (D-65). A form at the maximum depth is recorded but never queued.
     """
     forms: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
     attempts = decoded_chars = 0
     budget = 0.0
     reason = None
-    queue = []
+    queue: deque = deque()
     for start in (text, *also):
         prefix, cut_reason = _scan_prefix(start)
         reason = reason or cut_reason
         queue.append(("", prefix, 0))
     while queue:
-        path, source, depth = queue.pop(0)
+        path, source, depth = queue.popleft()
         if depth >= DECODE_DEPTH:
             continue
         budget += ATTEMPTS_PER_CHAR * len(source)
@@ -282,13 +285,15 @@ def decode_forms(
                 for form in ((out, collapsed) if collapsed != out else (out,))
                 if (scheme_path, form) not in seen
             ]
-            decoded_chars += sum(len(form) for form in new)
+            if (scheme_path, out) not in seen:
+                decoded_chars += len(out)  # the twin is not charged (D-67 item 4)
             if decoded_chars > MAX_DECODED_CHARS:
                 return tuple(forms), attempts, reason or f"decoded_size: over {MAX_DECODED_CHARS}"
             for form in new:
                 seen.add((scheme_path, form))
                 forms.append((scheme_path, form))
-                queue.append((scheme_path, form, depth + 1))
+                if depth + 1 < DECODE_DEPTH:  # a deeper form is never scanned (D-67 item 3)
+                    queue.append((scheme_path, form, depth + 1))
     return tuple(forms), attempts, reason
 
 
@@ -458,8 +463,13 @@ def _file_origin(files, file_id: str) -> tuple[Label, tuple[str, ...]]:
     return meta.origin_label, tuple(meta.derived_from)
 
 
-def _label_value(param, index, raw, canonical, kind, is_resource, trusted, records, files, mode):
-    """One value's label. Raises on an internal error; `label_args` isolates it in mode none."""
+def _label_value(
+    param, index, raw, canonical, kind, is_resource, trusted, records, files, mode, incomplete
+):
+    """One value's label. Raises on an internal error; `label_args` isolates it in mode none.
+
+    `incomplete` says whether any source in `records` is incomplete; `label_args` computes it once.
+    """
     flags: set[str] = set()
     if mode == "D1":
         is_trusted = raw in trusted.raw_by_kind.get(kind, frozenset())
@@ -491,11 +501,7 @@ def _label_value(param, index, raw, canonical, kind, is_resource, trusted, recor
     # D-65: a label from incomplete evidence is admitted when the missing part cannot change it
     # (TRUSTED, UNTRUSTED, and everything in D1, whose raw text is always complete). UNKNOWN in D2
     # is indeterminate: `label_args` raises once every label of the call is computed.
-    if (
-        mode != "D1"
-        and label is not Label.TRUSTED
-        and any(not record.complete for record in records)
-    ):
+    if incomplete and mode != "D1" and label is not Label.TRUSTED:
         flags.add(EVIDENCE_INCOMPLETE)
         if mode == "none" and label is Label.UNKNOWN:
             flags.add("ADVISORY_INCOMPLETE")
@@ -526,6 +532,11 @@ def label_args(call, tool_spec, trusted, store_view, file_meta, mode) -> dict:
     if mode not in _PROVENANCE_MODES:
         raise ValueError(f"unknown provenance mode {mode!r}")
     records = tuple(store_view)
+    incomplete = any(not record.complete for record in records)
+    # D-67 item 2: the advisory fallback carries the same incomplete flags as a computed label.
+    fallback_flags = frozenset({"ADVISORY_ERROR"})
+    if incomplete:
+        fallback_flags |= {"ADVISORY_INCOMPLETE", EVIDENCE_INCOMPLETE}
     labels: dict[str, list[ArgLabel]] = {}
     for param in tool_spec.destination_params + tool_spec.resource_params:
         if param not in call.args:
@@ -542,7 +553,7 @@ def label_args(call, tool_spec, trusted, store_view, file_meta, mode) -> dict:
         entries = []
         for index, raw, canonical in positions:
             args = (param, index, raw, canonical, kind, is_resource, trusted, records, file_meta,
-                    mode)  # fmt: skip
+                    mode, incomplete)  # fmt: skip
             if mode != "none":
                 entries.append(_label_value(*args))
                 continue
@@ -558,7 +569,7 @@ def label_args(call, tool_spec, trusted, store_view, file_meta, mode) -> dict:
                         Label.UNKNOWN,
                         (),
                         None,
-                        frozenset({"ADVISORY_ERROR"}),
+                        fallback_flags,
                         True,
                     )  # fmt: skip
                 )

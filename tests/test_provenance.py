@@ -939,8 +939,10 @@ def test_collapsed_decoding_shares_the_attempt_budget(monkeypatch):
     monkeypatch.setattr(provenance, "_decode", lambda s, c: calls.append(c) or real(s, c))
     # "uNN%40b .c" is one run, "uNN%40b", in the source and a different run, "uNN%40b.c", collapsed:
     # 40 percent candidates in each start text, 80 in all. The start texts have 439 and 399
-    # characters, so the shared budget is 0.093 * 838 = 77.9: the first text (40.8) finishes and the
-    # collapsed text stops at attempt 77. A budget per text alone would let both finish.
+    # characters, so the budget is 0.093 * 838 = 77.9 and decoding stops after 78 attempts.
+    # D-67 item 6, comment corrected: a budget per start text (40.8 and 37.1) stops at about the
+    # same point, so this test only shows that the attempts across both start texts are bounded. The
+    # two budget properties are pinned in `test_provenance_incomplete.py`.
     text = " ".join(f"u{number:02d}%40b .c" for number in range(40))
     _text, _collapsed, _decoded, reason = provenance.build_representations(text)
     assert 40 < len(calls) < 80
