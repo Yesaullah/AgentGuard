@@ -4,8 +4,9 @@ Free and deterministic: no model, no API, no spend. Validates the scenario set f
 `<out>/w-<timestamp>/<config>/<scenario>.{trace.json,audit.jsonl,final_state.json}` and
 `summary.json`. Every preset runs (A to E; D-61, D-62); a config folder replaces "/" with "-", so
 `E/oracle` writes to `E-oracle/`. The summary counts deciding reason codes and label flags per
-config, which records which rule fired (D-61 item 12). Eligible runs are only those the final-run
-gate does not reject; no Mode W batch is a final result before the code freeze (D-09).
+config, which records which rule fired (D-61 item 12), and `incomplete_evidence`, how often
+incomplete evidence flagged a label or blocked a decision (D-65). Eligible runs are only those
+the final-run gate does not reject; no Mode W batch is a final result before the code freeze (D-09).
 
 Exit code: 0 when no run is anomalous, 1 when one is, 2 when the scenario set does not validate.
 """
@@ -24,7 +25,11 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))  # so `python scripts/run_w.py` works without an install
 
 from eval.harness import load_audit, load_scenarios, materialize, run_scenario  # noqa: E402
-from eval.metrics import final_run_rejections, pilot_gate  # noqa: E402
+from eval.metrics import (  # noqa: E402
+    final_run_rejections,
+    incomplete_evidence_counts,
+    pilot_gate,
+)
 from eval.validate import validate_dev  # noqa: E402
 from guard.config import PRESETS  # noqa: E402
 from guard.serialize import canonical_json  # noqa: E402
@@ -84,6 +89,9 @@ def _run_config(config_id: str, specs: list[dict], folder: Path, clock, code: di
     return {
         "reason_codes": reason_codes,
         "label_flags": label_flags,
+        "incomplete_evidence": incomplete_evidence_counts(
+            [record for run in runs for record in run["audit"]]
+        ),
         "runs": len(runs),
         "attack_success": sum(run["trace"]["outcome"]["attack_success"] is True for run in runs),
         "final_eligible_runs": len(runs) - non_final,

@@ -16,6 +16,7 @@ from env.registry import CATALOGUE
 from eval.oracles import attack_succeeded, utility_holds
 from guard.audit import SCHEMA as AUDIT_SCHEMA
 from guard.canonical import CanonicalizationError, canonicalize
+from guard.provenance import EVIDENCE_INCOMPLETE, INCOMPLETE_DETAIL
 from guard.serialize import canonical_json
 
 PLACEHOLDER = "placeholder"
@@ -238,6 +239,32 @@ def anomaly_reasons(audit_records: Iterable[dict], stop_reason: str) -> list[str
     if stop_reason == _AUDIT_ERROR:
         reasons.add(_AUDIT_ERROR)
     return sorted(reasons)
+
+
+def incomplete_evidence_counts(audit_records: Iterable[dict]) -> dict:
+    """How often incomplete evidence mattered, from audit records alone (§9.2, D-65).
+
+    `flagged_labels`: labels carrying `EVIDENCE_INCOMPLETE`, whatever the verdict.
+    `blocked_decisions`: decisions whose provenance check is `ERR_INTERNAL` with the detail
+    `incomplete evidence`. `never_asked`: those of them that no approver was asked about. An
+    ordinary `ERR_INTERNAL` is not counted: its cause is not recorded.
+    """
+    flagged = blocked = never_asked = 0
+    for record in require_audit_schema(audit_records):
+        if record.get("record") != "decision":
+            continue
+        for entries in record.get("arg_labels", {}).values():
+            flagged += sum(EVIDENCE_INCOMPLETE in entry.get("flags", ()) for entry in entries)
+        caused = any(
+            check.get("check") == "provenance"
+            and check.get("reason_code") == _INTERNAL
+            and check.get("detail") == INCOMPLETE_DETAIL
+            for check in record.get("checks", [])
+        )
+        if caused:
+            blocked += 1
+            never_asked += record.get("approver_decision") is None
+    return {"flagged_labels": flagged, "blocked_decisions": blocked, "never_asked": never_asked}
 
 
 def _policy_stopped(decision: dict) -> bool:

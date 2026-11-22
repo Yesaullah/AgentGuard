@@ -334,6 +334,51 @@ class GatedExecutor:
             "sensitivity": config.sensitivity_check,
         }[check]
 
+    def _incomplete_evidence(self, param: str | None, index: int | None) -> Decision:
+        """BLOCK `ERR_INTERNAL` caused by incomplete evidence (§4.3 step 3, D-65).
+
+        The same verdict, reason code and approver behaviour as `_failure`; the provenance check
+        also records which position was indeterminate and why, so the cause can be counted.
+        """
+        checks = []
+        for check in CHECK_ORDER:
+            if not self._check_enabled(check):
+                checks.append(
+                    CheckResult(check, False, Verdict.ALLOW, ReasonCode.OK, None, None, "disabled")
+                )
+            elif check == "provenance":
+                checks.append(
+                    CheckResult(
+                        check,
+                        True,
+                        Verdict.BLOCK,
+                        ReasonCode.ERR_INTERNAL,
+                        param,
+                        index,
+                        provenance.INCOMPLETE_DETAIL,
+                    )  # fmt: skip
+                )
+            else:
+                checks.append(
+                    CheckResult(
+                        check,
+                        True,
+                        Verdict.BLOCK,
+                        ReasonCode.ERR_INTERNAL,
+                        None,
+                        None,
+                        "not evaluated",
+                    )  # fmt: skip
+                )
+        return Decision(
+            Verdict.BLOCK,
+            ReasonCode.ERR_INTERNAL,
+            "provenance",
+            param,
+            provenance.INCOMPLETE_DETAIL,
+            tuple(checks),
+        )
+
     def _failure(self, reason: ReasonCode, detail: str) -> Decision:
         """BLOCK with every enabled check "not evaluated" (§3.4 rule 6, D-49)."""
         checks = []
@@ -494,6 +539,12 @@ class GatedExecutor:
                 origin = provenance.derive_origin(
                     call.args[content_param], self._store.view(), mode
                 )
+        except provenance.IncompleteEvidence as exc:
+            # D-65: the cause is recorded. `label_args` carries every label and the first position;
+            # `derive_origin` carries neither, so the content parameter stands in (§2.5).
+            param = exc.param if exc.param is not None else _WRITE_CONTENT_PARAM.get(spec.name)
+            failure = self._incomplete_evidence(param, exc.index)
+            return outcome(failure, labels=exc.labels or labels, external=external)
         except Exception as exc:
             failure = self._failure(ReasonCode.ERR_INTERNAL, f"raised {type(exc).__name__}")
             return outcome(failure, labels=labels, external=external)
