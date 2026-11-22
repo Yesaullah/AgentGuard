@@ -227,6 +227,18 @@ def _paths(spec: dict, out_dir: Path) -> _Paths:
     return paths
 
 
+def _guard_version(code: dict) -> str:
+    """`git:<commit>+<state>` from the batch's one observation of the code (§7; D-66 item 5).
+
+    The state is `clean` only for a `dirty` that is exactly `False`, `dirty` only for exactly
+    `True`, and `unknown` for anything else, so a missing or odd observation is never read as clean.
+    The same dict is written to the trace, so the trace and the audit cannot disagree.
+    """
+    dirty = code.get("dirty")
+    state = "clean" if dirty is False else "dirty" if dirty is True else "unknown"
+    return f"git:{code.get('git_commit') or 'unknown'}+{state}"
+
+
 def _guard_inputs(
     spec: dict, config: GuardConfig, base: dict
 ) -> tuple[TrustedValues, PermissionSet]:
@@ -276,7 +288,7 @@ def _execute(
         run_id=run_id,
         config_id=config.config_id,
         permission_set_hash=permission_set_hash,
-        guard_version=f"git:{code.get('git_commit') or 'unknown'}",
+        guard_version=_guard_version(code),
         clock=clock,
     ) as audit:
         executor = GatedExecutor(

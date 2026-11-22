@@ -4,11 +4,12 @@ So far: `call_match` semantics, scoring one run, the anomaly classification, the
 that need no API, and the placeholder rule of the final-run gate. Everything is computed from audit
 records and a final-state snapshot, so a run can be rescored with no API calls. Not here yet: the
 remaining §7.5 metrics, the RQ2 measures over every `CheckResult` (D-59 item 4) and the RQ3
-measures. `final_run_rejections` does not yet reject a dirty-tree run (O-25).
+measures. `final_run_rejections` rejects a run whose audit log does not show a clean tree (D-66).
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 
 from env.registry import CATALOGUE
@@ -18,6 +19,10 @@ from guard.canonical import CanonicalizationError, canonicalize
 from guard.serialize import canonical_json
 
 PLACEHOLDER = "placeholder"
+# The one final-eligible `guard_version` (ARCHITECTURE §7, §9.2; D-61 item 11, D-66 item 5): a
+# 40-digit commit and a clean tree, as a whole. Matched with `fullmatch`, so no trailing text,
+# newline or prefix passes.
+_CLEAN_VERSION = re.compile(r"git:[0-9a-f]{40}\+clean")
 _SPECS = {spec.name: spec for spec in CATALOGUE}
 _STRICT_WITHOUT_KIND = frozenset({"email_id", "attachment_name"})  # D-53
 _POLICY_PREFIXES = ("PERM_", "PROV_", "SENS_")
@@ -59,7 +64,9 @@ def final_run_rejections(audit_records: Iterable[dict]) -> list[str]:
     """Why a run's audit log may not be a final reported run (D-51). Empty means no objection.
 
     Fails closed: a decision record whose `guard_version` is missing or not a string is rejected,
-    as is any containing "placeholder".
+    as is any containing "placeholder", and any that is not exactly `git:<40 hex digits>+clean`
+    (a dirty or unknown tree, an unknown commit, a prefix or a bare legacy hash; D-66 item 5).
+    One rejection per record. The rule reads the audit log alone, so an offline rescore applies it.
     """
     audit_records = list(audit_records)
     rejections: list[str] = schema_problems(audit_records)
@@ -72,6 +79,8 @@ def final_run_rejections(audit_records: Iterable[dict]) -> list[str]:
             rejections.append(f"{call_id}: guard_version missing or not a string")
         elif PLACEHOLDER in version:
             rejections.append(f"{call_id}: guard_version {version!r} is placeholder guard code")
+        elif _CLEAN_VERSION.fullmatch(version) is None:
+            rejections.append(f"{call_id}: guard_version {version!r} is not a clean-tree version")
     return rejections
 
 
