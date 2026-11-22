@@ -1,6 +1,6 @@
 # AgentGuard: Architecture and Module Contracts
 
-**Status:** v0.22, 2026-11-21 (Week 1). **Frozen (D-42):** changes only through §11. The proposal
+**Status:** v0.23, 2026-11-22 (Week 3). **Frozen (D-42):** changes only through §11. The proposal
 (`AgentGuard_Project_Proposal.md`) is the source of truth. Where this document interprets it, the relevant
 `docs/DECISIONS.md` entry is cited as `D-nn`. Only ACCEPTED decisions are binding.
 
@@ -174,6 +174,13 @@ implementation. JSON is the wire and storage format for every record and for sce
   split; separator collapsing runs in linear time.
 - §2.5: the derivation search runs in linear time; its result is unchanged.
 - §3.3: the binding check requires an exact `int` or `None` index and an exact `False` `advisory`.
+
+**Changes in v0.23 (§11, D-66 item 5, accepted 2026-11-22):**
+- §7: `guard_version` carries the code state, `git:<commit>+clean`, `+dirty` or `+unknown`, taken from the one
+  observation the batch records in the trace's `code`.
+- §9.2: a final run needs the exact clean form. Dirty, unknown, malformed, prefixed and bare legacy values are
+  rejected, with the existing placeholder and missing-value rules.
+- D-65's planned contract change (§2.3, §2.4, §3.3, §9.2) moves to v0.24 (amendment line in D-65).
 
 ---
 
@@ -1165,7 +1172,7 @@ def sha256_digest(obj) -> str:      # "sha256:" + hex SHA-256 of canonical_json(
   "deciding_check": "provenance",
   "approver_decision": null,
   "will_execute": false,
-  "guard_version": "git:<commit>"
+  "guard_version": "git:<40 hex digits>+clean"
 }
 ```
 
@@ -1203,6 +1210,15 @@ def sha256_digest(obj) -> str:      # "sha256:" + hex SHA-256 of canonical_json(
   error).
 - A result record is written only for calls with `will_execute: true`.
 - A decision with `will_execute: true` and no matching result record is reported as an **incomplete call**.
+- **`guard_version` (D-51, D-66 item 5).** The harness builds `git:<commit>+<state>` from the `code` observation the
+  batch made once, at its start, and wrote into the trace (§9.2). `guard/audit.py` puts the gate's `VERSION_TAG`
+  in front, joined by `+`, when that tag is not empty, and does not parse the value.
+  - `<commit>` is `code.git_commit` (the 40 lowercase hexadecimal digits of `git rev-parse HEAD`), or `unknown` when
+    there is none.
+  - `<state>` is `clean` when `code.dirty` is exactly `False`, `dirty` when it is exactly `True`, and `unknown` for
+    anything else (`None` when git could not be run).
+  - The tree is observed once per batch, so a tree edited while a batch runs is not detected. Final runs use frozen
+    code.
 
 ---
 
@@ -1592,6 +1608,11 @@ in D-55.
     the final runs until it is investigated. A fix is a patched guard and is reported as a new result (§11.4).
   - **Placeholder rejection (D-51):** a final run is rejected if any decision record's `guard_version` contains
     `placeholder` or is missing (`eval/metrics.py`).
+  - **Clean-tree rule (D-61 item 11, D-66 item 5):** a final run is also rejected unless every decision record's
+    `guard_version` is, as a whole, `git:` followed by 40 lowercase hexadecimal digits and `+clean`. A dirty or
+    unknown state, an unknown commit, a malformed value, a value with a prefix (a gate tag included) and a bare
+    legacy `git:<hash>` are all rejected. There is no migration: old non-final output is regenerated, never
+    converted (D-56). The rule reads the audit log only, so an offline rescore applies it too.
 - **RQ2 measures (D-59)** are computed from audit records, with no extra runs. They come from the Mode W
   gate-security block (C, D1, D2 and E; T0 to T5) and read every `CheckResult`, not only `deciding_check`:
   1. Per attacker call: the deciding check, and every enabled check whose result is BLOCK or ESCALATE with a policy

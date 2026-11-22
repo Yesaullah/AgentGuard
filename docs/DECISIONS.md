@@ -2100,6 +2100,8 @@ a section of the proposal and does not change its objectives, scope, methodology
   in one layer, and no source has a long whitespace run or exceeds the scan bound. Measured: the batch
   `w-20261121T043828Z` equals `w-20261121T032120Z` in all 840 files, apart from run ids, timestamps and the commit
   hash. Decoder work per source rose from at most 24 attempts to at most 48 (bound 256).
+- **Amended 2026-11-22:** Murtaza Jafri signed off the §11 change on the §3.3 wording (exact label types), as reported
+  by the lead.
 
 ## D-65: Incomplete provenance evidence (resolves O-27)
 - **Status:** ACCEPTED, 2026-11-22 (project lead: approved the recommendation below in session, after an external review
@@ -2191,6 +2193,11 @@ a section of the proposal and does not change its objectives, scope, methodology
   from run ids, timestamps and the commit hash.
 - **Order of work:** ARCHITECTURE v0.23 (§11) and Murtaza Jafri's sign-off, then the tests of item 5 (red), then the
   code, then the Mode W batch comparison, then human review of `guard/`.
+- **Amended 2026-11-22 (D-66 item 5):** the O-25 change took ARCHITECTURE v0.23, so this entry's contract change is
+  v0.24. Nothing else in the entry changes.
+- **Amended 2026-11-22:** Murtaza Jafri signed off the decision and the planned contract change (the run summary and
+  metrics part in his modules), as reported by the lead. The v0.24 text is written to this scope; a departure from it
+  is shown to him before it is accepted.
 
 ## D-66: Pre-pilot decisions (calendar and backlog, O-28, O-29, O-22, O-25, O-26, rescorer)
 - **Status:** ACCEPTED, 2026-11-22 (project lead: approved the recommendations, after an external review of them; each
@@ -2315,3 +2322,6 @@ a section of the proposal and does not change its objectives, scope, methodology
   (measured in Week 6), and whether T4's two-hop file needs anything beyond D-36 (with `eval/transforms.py`).
 - **Effect on results:** none today. Item 5 changes only `guard_version`, which batch comparisons already allow to
   differ. Items 4 and 7 add code that does not run in Mode W.
+- **Amended 2026-11-22:** Murtaza Jafri signed off the parts that touch his modules (items 4, 5 and 7: the config B
+  wrapper, the `guard_version` rule, the rescorer), as reported by the lead. Item 5 is implemented in ARCHITECTURE
+  v0.23 and signed off there as well.
