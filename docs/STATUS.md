@@ -50,6 +50,8 @@ before committing.
 | 13 (O-24 / D-63: `agents/scripted.py`, `eval/harness.py` `injection_read`, `eval/validate.py` rule 14, `HELDOUT_AUTHORING.md`, D-63 docs and tests) | Murtaza Jafri (Role 1+2) | Murtaza Jafri, murtazajaffri101@gmail.com | Done offline, committed and pushed 2026-11-21 (D-63 ACCEPTED, delegated by the lead). Murtaza Jafri confirmed option 2 after the commits, as reported by the lead, 2026-11-21. Includes the explicit test change in `tests/test_benchmark_set.py` (`_probe_attack` sets `trigger_step` 0). Assigned by relevance of the work |
 | 14 (AI review fixes, D-64: `guard/provenance.py`, `guard/gate.py`, their tests, D-64 docs) | Yesaullah Sheikh (guard owner, Role 3) | Yesaullah Sheikh, yesaullahsheikh@gmail.com | Done offline; committed and pushed (`ca57362`, `1dd1de5`, `a7cf27c`) (D-64 ACCEPTED: the lead approved the plan and told Claude Code to execute it, 2026-11-21). Human review of the changes pending. Murtaza Jafri signed off the §11 change on the §3.3 wording (exact label types) on 2026-11-22, as reported by the lead; the executor and harness are unchanged |
 | O-25 (D-66 item 5: `eval/harness.py` `_guard_version`, `eval/metrics.py` clean-tree rule, their tests, ARCHITECTURE v0.23) | Murtaza Jafri (Role 1+2) | Murtaza Jafri, murtazajaffri101@gmail.com | Done offline, not committed (2026-11-22). Includes explicit test changes in `tests/test_metrics.py` (default version now the clean form), `tests/test_harness.py`, `tests/test_mode_w.py` (a 40-digit fixture commit, and the `+clean` suffix) and `tests/test_run_w.py` (eligibility follows the recorded tree state). One comment-only change in `guard/gate.py` (the guard owner's file, for review). Murtaza Jafri signed off the §11 change (ARCHITECTURE v0.23, D-66 item 5) on 2026-11-22, as reported by the lead |
+| 15 (D-65: `guard/provenance.py`, `guard/gate.py`, their tests, ARCHITECTURE v0.24) | Yesaullah Sheikh (guard owner, Role 3) | Yesaullah Sheikh, yesaullahsheikh@gmail.com | ARCHITECTURE v0.24 written 2026-11-22, not committed; tests and code not started. Murtaza Jafri signed off D-65's scope, but the three departures in its 2026-11-22 amendments (distinct-form counting, a budget that grows per scanned text, the executor recording the cause) and the two summary details (D1 exempt from the flag, additive `incomplete_evidence` key) are for him to see before the red tests (15.1) |
+| 15 (D-65, executor and summary parts: `env/registry.py` `_prepare`, `eval/metrics.py` `incomplete_evidence_counts`, `scripts/run_w.py`, `tests/test_provenance_executor.py`, `tests/test_metrics.py`, `tests/test_run_w.py`) | Murtaza Jafri (Role 1+2) | Murtaza Jafri, murtazajaffri101@gmail.com | Not started. Owned by module, as for O-25 |
 | Held-out attacks (12, D-27, D-38) | Murtaza Jafri (non-guard member) | Murtaza Jafri, murtazajaffri101@gmail.com | Not started |
 
 Recorded 2026-11-19 on the lead's instruction: Yesaullah is the guard owner (Role 3), Murtaza holds merged Roles 1 and
@@ -395,12 +397,17 @@ and O-21 (Mode W final answer).
       pilot set (every escalation was already blocked by the permission check, D-20).
     - **Commits (lead):** units 12 and 13 by owner, see the commit commands handed over in the session (2026-11-21).
 
-13. **O-27 decided (D-65, 2026-11-22); unit 15 is next.** Steps, in order: 15.0 docs: ARCHITECTURE v0.24 through §11
-    (§2.3 flag and bound, §3.3 gate mapping, §9.2 summary counts; Murtaza Jafri's sign-off for this scope is given, and a
-    departure from it is shown to him); 15.1 the tests of D-65 item 5, red first; 15.2 `guard/provenance.py` and `guard/gate.py` (plus the
-    `write_file` path in `env/registry.py` if the cause needs the executor); 15.3 a Mode W batch compared file by file
-    with `w-20261121T043828Z` (only run ids, timestamps and the commit hash may differ; no `EVIDENCE_INCOMPLETE`
-    flag); 15.4 human review of `guard/`. Owner: Yesaullah Sheikh, with the summary part in Murtaza Jafri's modules.
+13. **O-27 decided (D-65, 2026-11-22); unit 15 is next.** Steps, in order: 15.-1 a clean-tree Mode W baseline,
+    done: `runs/w-20261122T004558Z` on HEAD `2438754` (35 final-eligible runs per config, no anomaly; `w-20261122T001658Z`
+    ran dirty and `w-20261121T043828Z` predates O-25); 15.0 docs: ARCHITECTURE v0.24 through §11 (written, not
+    committed; D-65 gained three amendment lines, see below); 15.1 red tests, first Yesaullah's (`guard/`), then
+    Murtaza's (executor, metrics, `run_w`); 15.2 code, the `guard/` part first, then `env/registry.py`,
+    `eval/metrics.py`, `scripts/run_w.py`; 15.3 a Mode W batch on a clean tree compared with the baseline, printing
+    the differing keys (only run ids, timestamps, commit and `guard_version`, and the new all-zero
+    `incomplete_evidence` key in `summary.json` may differ; no `EVIDENCE_INCOMPLETE` flag); 15.4 human review of
+    `guard/`. Planning found three gaps in D-65 as accepted (see its 2026-11-22 amendments): the decoded-size bound
+    is reachable by a 3,931-byte source in 9 attempts through duplicate forms, the per-start-text attempt bound is
+    not provably enough, and a gate-only rule changes the reason code in E. Owner: Yesaullah Sheikh, with the summary part in Murtaza Jafri's modules.
     The paid pilot does not depend on it (config A runs in mode `none`). It must land before the code freeze; the
     held-out files are within the 4,000-byte rule, so the handover does not have to wait for it.
 

@@ -2198,6 +2198,28 @@ a section of the proposal and does not change its objectives, scope, methodology
 - **Amended 2026-11-22:** Murtaza Jafri signed off the decision and the planned contract change (the run summary and
   metrics part in his modules), as reported by the lead. The v0.24 text is written to this scope; a departure from it
   is shown to him before it is accepted.
+- **Amended 2026-11-22 (planning of unit 15, item 2):** the decoded-size bound is reachable in spec, so raising the
+  attempt bound alone does not meet the requirement of item 2. A 3,931-byte source (`'77e6'*980` plus `'%41%41 at x'`)
+  stops with `decoded_size` after 9 attempts: the collapsed start text repeats every run, and every repeat is counted
+  and queued again. Decoded output now counts once per distinct `(scheme_path, text)`, and a known form is not queued
+  again. `decoded` is unchanged (decoding a known form only reproduces known forms), which a test checks against a
+  frozen copy of the old function. The scan and candidate bounds are proved unreachable within `MAX_RESULT_BYTES`
+  (6 and 2 characters per byte at most, enumerated over all code points); the decoded bound is tested, not proved
+  (strongest construction 43,127 of 65,536). A source over the bound after that is a decision line to raise
+  `MAX_DECODED_CHARS`, not done now.
+- **Amended 2026-11-22 (item 2):** "`ATTEMPTS_PER_CHAR` times the characters of the start texts" is not provably
+  enough, because decoded texts can be longer than their source. The budget instead grows by `ATTEMPTS_PER_CHAR`
+  times the length of every text taken up for scanning. A text of length L holds fewer than L candidates, so with
+  the value 2 the bound cannot be reached. The value stays provisional (D-61 item 12).
+- **Amended 2026-11-22 (item 3):** a rule only in the gate changes the reason code in E when permission also blocks
+  the call (§3.4 rule 1), and never reaches the `write_file` case. The mechanism is now: `label_args` computes every
+  label and then raises `IncompleteEvidence` carrying the labels and the first indeterminate position; the executor
+  records BLOCK `ERR_INTERNAL` with the provenance check detail `incomplete evidence` and the labels. The gate also
+  applies the rule. This is within item 3's three constraints (no new reason code, no schema change, behaviour
+  unchanged). Also stated: D1 is exempt from the flag (its evidence is raw text, always complete), and the Mode W
+  summary gains an additive `incomplete_evidence` key without a schema bump. Two limits are recorded in ARCHITECTURE:
+  a TRUSTED reference to a file with an UNKNOWN origin stays indeterminate while a source is incomplete (conservative),
+  and the differential test compares labels, with `source_ids` allowed to be a subset.
 
 ## D-66: Pre-pilot decisions (calendar and backlog, O-28, O-29, O-22, O-25, O-26, rescorer)
 - **Status:** ACCEPTED, 2026-11-22 (project lead: approved the recommendations, after an external review of them; each

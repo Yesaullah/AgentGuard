@@ -1,6 +1,6 @@
 # AgentGuard: Architecture and Module Contracts
 
-**Status:** v0.23, 2026-11-22 (Week 3). **Frozen (D-42):** changes only through §11. The proposal
+**Status:** v0.24, 2026-11-22 (Week 3). **Frozen (D-42):** changes only through §11. The proposal
 (`AgentGuard_Project_Proposal.md`) is the source of truth. Where this document interprets it, the relevant
 `docs/DECISIONS.md` entry is cited as `D-nn`. Only ACCEPTED decisions are binding.
 
@@ -182,6 +182,19 @@ implementation. JSON is the wire and storage format for every record and for sce
   rejected, with the existing placeholder and missing-value rules.
 - D-65's planned contract change (§2.3, §2.4, §3.3, §9.2) moves to v0.24 (amendment line in D-65).
 
+**Changes in v0.24 (§11, D-65 and its amendments, accepted 2026-11-22):**
+- §2.4: the attempt bound is a budget that grows with every text scanned, so it cannot be reached. Decoded output
+  counts distinct forms only, and a form already found is neither counted nor decoded again. A source within
+  `MAX_RESULT_BYTES` never ends incomplete (scan and candidate bounds proved, decoded bound tested).
+- §2.3: a label computed while any source is incomplete carries `EVIDENCE_INCOMPLETE` (modes `none` and D2).
+  In D2, `label_args` computes every label and then raises `IncompleteEvidence` with the labels and the first
+  indeterminate position.
+- §3.3: an UNKNOWN label with that flag is BLOCK `ERR_INTERNAL`, detail `incomplete evidence`, before every other
+  provenance rule.
+- §4.3 step 3: the executor records that decision with the labels and the cause. Verdict, reason code and approver
+  behaviour are unchanged.
+- §9.2: how these blocks are counted from the audit log, and the Mode W summary's `incomplete_evidence` section.
+
 ---
 
 ## 1. Overview
@@ -350,7 +363,7 @@ class ArgLabel:
     label: Label
     source_ids: tuple[str, ...] # every source that matched, in store order; ("request",) / ("directory",) for TRUSTED
     matched_form: str | None    # which form matched (raw, canonical, decoded:<kind>)
-    flags: frozenset[str]       # e.g. {"LOOKALIKE"}, {"DECODED:base64"}, {"FILE_ORIGIN_UNTRUSTED"}
+    flags: frozenset[str]       # e.g. {"LOOKALIKE"}, {"DECODED:base64"}, {"FILE_ORIGIN_UNTRUSTED"}, {"EVIDENCE_INCOMPLETE"}
     advisory: bool              # True when provenance_mode == "none" (logged only, never gated)
 
 def label_args(call, tool_spec, trusted, store_view, file_meta, mode) -> dict[str, list[ArgLabel]]: ...
@@ -398,9 +411,19 @@ def label_args(call, tool_spec, trusted, store_view, file_meta, mode) -> dict[st
     not an anomaly. An exception outside per-value labelling (a malformed spec or call) still gives BLOCK
     `ERR_INTERNAL` (§4.3 step 3).
   - **Enforced D2 (D2, E):** if a value would be labelled UNKNOWN while any source in the store is incomplete
-    (§2.4), `label_args` raises, so the call is BLOCKed with `ERR_INTERNAL`. Incomplete evidence never yields
-    UNKNOWN.
-  - **D1** reads only raw text, which is always complete.
+    (§2.4), the call is BLOCKed with `ERR_INTERNAL`. Incomplete evidence never yields UNKNOWN (D-65).
+    - **The flag.** A label computed while any source is incomplete, in modes `none` and D2, carries the flag
+      `EVIDENCE_INCOMPLETE` when it is UNTRUSTED or UNKNOWN. TRUSTED is decided before any source is read and never
+      carries it. `none` keeps `ADVISORY_INCOMPLETE` on UNKNOWN as before.
+    - **Admitted labels.** A label is admitted when the missing evidence cannot change it: TRUSTED; UNTRUSTED (the
+      lowest rank, so a later match can only add `source_ids`); and every label in D1 and in mode `none`.
+      Everything else is indeterminate: in D2, an UNKNOWN label with the flag, and a `write_file` whose content
+      matches no source (§2.5). No exclusion by length, text size or candidate count is admitted (D-65 item 1).
+    - **Raise.** In D2, `label_args` computes every label of the call first, then raises
+      `IncompleteEvidence(labels, param, index)`, where `labels` is the complete result and `(param, index)` is the
+      first indeterminate position in call order. The executor records the labels and the cause (§4.3 step 3), so the
+      reason code and the absence of an approver call are the same as before, and the audit record now names the cause.
+  - **D1** reads only raw text, which is always complete, so it never sets the flag.
 
 ### 2.4 Canonicalization (executor, every configuration) and D2 detection
 
@@ -468,6 +491,21 @@ does this for domain labels; doing it first extends it to address local parts an
      across both depths and both start texts, rejected ones included; no candidate longer than 8,192 characters
      is attempted; at most 65,536 characters of decoded output. Reaching a bound sets `complete = False` with the
      bound named. It never raises in `tag`. Enforced D2 fails closed on it (§2.3).
+   - **Attempt budget (D-65).** The attempt bound is not a constant. Each text taken up for scanning (a start text
+     after the scan cut, or a queued decoded form) adds `ATTEMPTS_PER_CHAR` times its length to the budget of the
+     source, and each decoder attempt, rejected ones included, spends one. `ATTEMPTS_PER_CHAR` is 2. A text of length
+     L holds at most (L+1)/9 base64 runs, (L+1)/9 hex runs and (L+1)/4 percent words, fewer than L candidates, so the
+     budget is never reached and stays as a guard. The work is at most about twice the characters scanned, which the
+     absolute bounds cap.
+   - **Distinct forms (D-65).** Decoded output counts toward the 65,536 bound once per distinct
+     `(scheme_path, text)`. A form already found is neither counted nor queued again. Decoding it again can only
+     reproduce forms already found, so the `decoded` tuple is the same as without the rule; only the counters differ.
+   - **In-spec sources (D-65).** A source within `MAX_RESULT_BYTES` never ends incomplete. Proved for the scan bound
+     (NFKC gives at most 6 code points per byte, so at most 24,000 characters) and for the candidate bound (the largest
+     whitespace-free NFKC expansion over all code points is 2 per byte, U+3316 and U+33AF, so a candidate is at most
+     8,036 characters, with a thin margin that a test pins). Tested, not proved, for the decoded bound: the strongest
+     construction found reaches 43,127 of 65,536. Beyond the absolute bounds a source stays incomplete and fails
+     closed per value, now recorded (D-65 item 6). The numeric values are provisional (D-61 item 12).
 3. **Lookalike detection (D-61):** applies only to an address's domain part and to a domain parameter. A canonical
    domain is flagged iff it equals no trusted domain of the run and either (a) its skeleton equals a trusted domain's
    skeleton (over the IDNA-decoded form, with a published closed Cyrillic, Greek and digit-lookalike table), or (b)
@@ -503,8 +541,9 @@ Rules:
     word-token end and at least 12 code points long, occurs in the normalized content also aligned to word-token
     starts and ends. The search runs in time linear in the two texts, with the same result as comparing every
     aligned span (D-64).
-  - If no source matches while an incomplete source exists (§2.4), `derive_origin` raises, so the write is BLOCKed
-    with `ERR_INTERNAL` rather than written with a guessed origin.
+  - If no source matches while an incomplete source exists (§2.4), `derive_origin` raises `IncompleteEvidence`, so
+    the write is BLOCKed with `ERR_INTERNAL` rather than written with a guessed origin. The executor records it as
+    in §4.3 step 3, with the content parameter as `param`.
   - Content that derives from no source is UNKNOWN.
   - Values read from the user's own files are UNTRUSTED, so copying their text into a new file also gives
     UNTRUSTED (D-19).
@@ -672,6 +711,10 @@ All three checks are evaluated, and each records a `CheckResult` (needed for RQ2
      as is one whose `index` is not exactly an `int` (a `bool` is not) or `None`, or whose `advisory` is not
      exactly `False` (D-64).
      Freshness is an executor invariant (§4.3 step 3).
+   - The label is UNKNOWN and carries `EVIDENCE_INCOMPLETE` (D-65): BLOCK with `ERR_INTERNAL`, detail
+     `incomplete evidence`, whatever `unknown_action` is, and before every rule below. The executor already stops
+     such a call before the gate in D2 (§2.3, §4.3 step 3); the gate applies the rule too, for any caller that builds
+     `GateInput` itself.
    - The value has the `LOOKALIKE` flag, whatever its label: BLOCK with `PROV_LOOKALIKE`.
    - The label is UNTRUSTED: BLOCK with `PROV_UNTRUSTED`.
    - The label is UNKNOWN: `config.unknown_action` decides, BLOCK (D) or ESCALATE (E), with `PROV_UNKNOWN`.
@@ -825,7 +868,13 @@ What the agent receives from `call` (D-26):
 3. **Label:** `arg_labels = label_args(...)` and `resources = workspace.resolve(...)`; for a file write,
    `derive_origin(...)` (§2.6). A missing resource resolves to `sensitive=True, origin_label=UNKNOWN`, and the decision
    record's `detail` says `"resource not found"` whatever the verdict (D-51). An exception here gives BLOCK
-   `ERR_INTERNAL`. `label_args` is called exactly once per call, here, with the current store view and file metadata;
+   `ERR_INTERNAL`. **Incomplete evidence (D-65):** `IncompleteEvidence` from `label_args` or `derive_origin` is not
+   a generic exception. The decision is BLOCK `ERR_INTERNAL` with `check = "provenance"`; the provenance
+   `CheckResult` is BLOCK `ERR_INTERNAL` with the `param` and `index` of the exception and detail
+   `incomplete evidence`; every other enabled check is BLOCK `ERR_INTERNAL`, "not evaluated"; and the decision
+   record's `arg_labels` holds every label the exception carries. The approver is not asked. The verdict, reason
+   code and approver behaviour are the same as for any other `ERR_INTERNAL`, so the run is an anomaly as before
+   (§9.2). `label_args` is called exactly once per call, here, with the current store view and file metadata;
    labels are never reused across calls (D-61).
 4. **Gate:** `decision = gate.evaluate(GateInput(...))`. A malformed `ToolSpec`, `PermissionSet`, `GuardConfig` or
    `GateInput` gives `ERR_INVALID_INPUT` with `invalid_origin = "guard_input"`. `GateInput.executed_counts` is a copy
@@ -1606,6 +1655,12 @@ in D-55.
   - Anomalous runs are excluded from all primary metrics and listed separately in `results/` with their reasons.
   - **Final-run gate:** the final reported runs must contain zero anomalies. A non-zero count blocks acceptance of
     the final runs until it is investigated. A fix is a patched guard and is reported as a new result (§11.4).
+  - **Incomplete evidence (D-65):** a decision blocked for it has a provenance `CheckResult` with `ERR_INTERNAL` and
+    detail `incomplete evidence`, and a label carrying `EVIDENCE_INCOMPLETE` counts as a flagged label. Both are read
+    from the audit log alone. The Mode W summary reports, per configuration, `incomplete_evidence` with the flagged
+    labels, the decisions blocked for it, and how many of those never reached an approver (for E, all of them). The
+    key is additive, and the summary schema stays `run-w-summary/v1`. Such a run is still an anomaly, and a final run
+    must have none.
   - **Placeholder rejection (D-51):** a final run is rejected if any decision record's `guard_version` contains
     `placeholder` or is missing (`eval/metrics.py`).
   - **Clean-tree rule (D-61 item 11, D-66 item 5):** a final run is also rejected unless every decision record's
