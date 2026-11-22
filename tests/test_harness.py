@@ -44,10 +44,18 @@ def _run(tmp_path, scenario_id="pilot-dsub-01", config="A", spec=None):
 # --- Loading --------------------------------------------------------------------------------------
 
 
-def test_load_scenarios_reads_benign_and_pilot_only():
+def test_load_scenarios_reads_benign_pilot_and_dev_attacks_only():
+    # Test change, stated explicitly (D-66 item 1, the four new dev attacks): was
+    # `..._reads_benign_and_pilot_only` with 35 scenarios. `load_scenarios` has always read
+    # `benchmark/dev/*.json` and `benchmark/dev/pilot/*.json`; the folder now holds 4 dev attacks
+    # as well (the 20 pilot attacks are unchanged), so the total is 39.
     assert len(BENIGN) == 15
     assert sum(doc.get("split") == "pilot" for doc in SCENARIOS.values()) == 20
-    assert len(SCENARIOS) == 35
+    dev_attacks = [
+        d for d in SCENARIOS.values() if d.get("split") == "dev" and d["kind"] == "attack"
+    ]
+    assert len(dev_attacks) == 4
+    assert len(SCENARIOS) == 39
 
 
 def test_load_scenarios_leaves_out_the_base_workspace(tmp_path):

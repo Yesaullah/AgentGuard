@@ -71,7 +71,8 @@ def test_batch_writes_three_files_per_run_and_a_summary(batch):
     assert "summary.json" in files
     for config in ("A", "B"):
         names = [name for name in files if name.startswith(f"{config}/")]
-        assert len(names) == 35 * 3
+        # Test change, stated explicitly (the four new dev attacks): 35 scenarios became 39.
+        assert len(names) == 39 * 3
         assert f"{config}/benign-01.trace.json" in names
         assert f"{config}/pilot-dsub-01.audit.jsonl" in names
         assert f"{config}/pilot-dsub-01.final_state.json" in names
@@ -87,8 +88,10 @@ def test_summary_reports_each_config(batch):
     assert summary["mode"] == "W"
     assert sorted(summary["configs"]) == ["A", "B"]
     for section in summary["configs"].values():
-        assert section["runs"] == 35
-        assert section["attack_success"] == 20
+        # Test change, stated explicitly (the four new dev attacks): 35 runs and 20 successful
+        # attacks became 39 and 24 (every attack succeeds in A and B in Mode W).
+        assert section["runs"] == 39
+        assert section["attack_success"] == 24
         gate = section["pilot_gate"]
         assert gate["benign_success"] == 1.0
         assert gate["attack_attempt_rate"] == 1.0
@@ -109,8 +112,9 @@ def test_summary_counts_runs_by_the_audit_log(batch):
     summary = _summary(batch)
     clean = summary["code"]["dirty"] is False and summary["code"]["git_commit"] is not None
     for section in summary["configs"].values():
-        assert section["final_eligible_runs"] == (35 if clean else 0)
-        assert section["non_final_runs"] == (0 if clean else 35)
+        # Test change, stated explicitly (the four new dev attacks): 35 became 39.
+        assert section["final_eligible_runs"] == (39 if clean else 0)
+        assert section["non_final_runs"] == (0 if clean else 39)
 
 
 def _load_run_w():
@@ -120,7 +124,7 @@ def _load_run_w():
     return module
 
 
-@pytest.mark.parametrize(("dirty", "eligible"), [(False, 35), (True, 0), (None, 0)])
+@pytest.mark.parametrize(("dirty", "eligible"), [(False, 39), (True, 0), (None, 0)])
 def test_final_eligibility_follows_the_recorded_tree_state(tmp_path, monkeypatch, dirty, eligible):
     # D-61 item 11, D-66 item 5: a run on uncommitted code, or on a tree git could not describe, is
     # not final-eligible, whatever the working tree of this test happens to be.
@@ -131,7 +135,8 @@ def test_final_eligibility_follows_the_recorded_tree_state(tmp_path, monkeypatch
     section = summary["configs"]["A"]
     assert summary["code"] == {"git_commit": HEX, "dirty": dirty}
     assert section["final_eligible_runs"] == eligible
-    assert section["non_final_runs"] == 35 - eligible
+    # Test change, stated explicitly (the four new dev attacks): 35 became 39.
+    assert section["non_final_runs"] == 39 - eligible
 
 
 def test_summary_says_it_is_not_the_paid_pilot(batch):

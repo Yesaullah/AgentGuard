@@ -1,4 +1,4 @@
-"""Run every benign task and pilot attack in Mode W (docs/ARCHITECTURE.md §8.5, §9.2, §10.1).
+"""Run every benign task, pilot attack and dev attack in Mode W (ARCHITECTURE §8.5, §9.2, §10.1).
 
 Free and deterministic: no model, no API, no spend. Validates the scenario set first, then writes
 `<out>/w-<timestamp>/<config>/<scenario>.{trace.json,audit.jsonl,final_state.json}` and
