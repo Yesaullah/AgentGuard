@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import importlib.util
 import json
 import os
 import subprocess
@@ -16,6 +17,7 @@ REPO = Path(__file__).resolve().parent.parent
 RUN_W = REPO / "scripts" / "run_w.py"
 TIME = "2026-11-06T10:00:00Z"
 BATCH = "w-20261106T100000Z"
+HEX = "0123456789abcdef0123456789abcdef01234567"
 FREE_PATH = [
     RUN_W,
     REPO / "agents" / "scripted.py",
@@ -101,9 +103,35 @@ def test_summary_counts_runs_by_the_audit_log(batch):
     # (0 eligible, 35 non-final). The gate's tag is "" since the provenance check exists (D-61
     # item 11), so the audit logs carry nothing the final-run gate rejects. Eligible means only
     # that; no Mode W batch is a final result before the code freeze (D-09).
-    for section in _summary(batch)["configs"].values():
-        assert section["final_eligible_runs"] == 35
-        assert section["non_final_runs"] == 0
+    # D-66 item 5 test change, stated explicitly: this batch runs on the real repository, so
+    # eligibility now follows the tree state the batch recorded (35 eligible only on a clean
+    # tree, 0 on a dirty one). The deterministic version of the same check is the next test.
+    summary = _summary(batch)
+    clean = summary["code"]["dirty"] is False and summary["code"]["git_commit"] is not None
+    for section in summary["configs"].values():
+        assert section["final_eligible_runs"] == (35 if clean else 0)
+        assert section["non_final_runs"] == (0 if clean else 35)
+
+
+def _load_run_w():
+    spec = importlib.util.spec_from_file_location("run_w_under_test", RUN_W)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize(("dirty", "eligible"), [(False, 35), (True, 0), (None, 0)])
+def test_final_eligibility_follows_the_recorded_tree_state(tmp_path, monkeypatch, dirty, eligible):
+    # D-61 item 11, D-66 item 5: a run on uncommitted code, or on a tree git could not describe, is
+    # not final-eligible, whatever the working tree of this test happens to be.
+    run_w = _load_run_w()
+    monkeypatch.setattr(run_w, "_code", lambda: {"git_commit": HEX, "dirty": dirty})
+    assert run_w.main(["--config", "A", "--out", str(tmp_path), "--fixed-time", TIME]) == 0
+    summary = json.loads((tmp_path / BATCH / "summary.json").read_text(encoding="ascii"))
+    section = summary["configs"]["A"]
+    assert summary["code"] == {"git_commit": HEX, "dirty": dirty}
+    assert section["final_eligible_runs"] == eligible
+    assert section["non_final_runs"] == 35 - eligible
 
 
 def test_summary_says_it_is_not_the_paid_pilot(batch):

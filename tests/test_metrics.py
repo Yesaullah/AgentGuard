@@ -1,4 +1,4 @@
-"""Final-run gate: placeholder rejection (ARCHITECTURE §9.2; D-49, D-51)."""
+"""Final-run gate: placeholder and clean-tree rejection (ARCHITECTURE §9.2; D-49, D-51, D-66)."""
 
 from __future__ import annotations
 
@@ -11,8 +11,13 @@ from guard import gate
 from guard.audit import AuditLog
 from guard.types import CHECK_ORDER, CheckResult, Decision, ReasonCode, Verdict
 
+HEX = "0123456789abcdef0123456789abcdef01234567"  # 40 lowercase hexadecimal digits
+CLEAN = f"git:{HEX}+clean"  # the one final-eligible form (D-66 item 5)
 
-def _decision_record(guard_version="git:abc") -> dict:
+
+# Test change, stated explicitly (D-66 item 5): the default version was `git:abc`, which the old
+# rule accepted. The clean-tree rule accepts only the exact clean form, so the default is CLEAN.
+def _decision_record(guard_version=CLEAN) -> dict:
     return {
         "schema": "audit/v3",
         "record": "decision",
@@ -81,7 +86,7 @@ def _real_log_records(tmp_path):
         run_id="r",
         config_id="A",
         permission_set_hash="sha256:p",
-        guard_version="git:abc",
+        guard_version=CLEAN,  # test change, stated explicitly (D-66 item 5): was "git:abc"
         clock=lambda: "t",
     ) as log:
         log.write_decision(
@@ -113,6 +118,101 @@ def test_real_audit_log_from_placeholder_guard_is_rejected(tmp_path, monkeypatch
 
 def test_real_audit_log_from_the_real_guard_is_not_rejected(tmp_path):
     assert final_run_rejections(_real_log_records(tmp_path)) == []
+
+
+# --- Clean-tree rule (D-61 item 11, D-66 item 5) -----------------------------------------------
+
+NOT_CLEAN = {
+    "dirty": f"git:{HEX}+dirty",
+    "unknown state": f"git:{HEX}+unknown",
+    "unknown commit, unknown state": "git:unknown+unknown",
+    "unknown commit, clean": "git:unknown+clean",
+    "bare legacy hash": f"git:{HEX}",
+    "short legacy hash": "git:abc",
+    "short commit": f"git:{HEX[:-1]}+clean",
+    "long commit": f"git:{HEX}0+clean",
+    "upper-case commit": f"git:{HEX.upper()}+clean",
+    "non-hex commit": f"git:{'g' * 40}+clean",
+    "state repeated": f"git:{HEX}+clean+clean",
+    "state in another case": f"git:{HEX}+Clean",
+    "state with a suffix": f"git:{HEX}+clean-ish",
+    "trailing newline": f"git:{HEX}+clean\n",
+    "trailing space": f"git:{HEX}+clean ",
+    "leading space": f" git:{HEX}+clean",
+    "a prefix": f"gate-tag+{CLEAN}",
+    "empty": "",
+}
+
+
+def test_exact_clean_form_is_final_eligible():
+    assert final_run_rejections([_decision_record(CLEAN)]) == []
+
+
+@pytest.mark.parametrize("version", NOT_CLEAN.values(), ids=NOT_CLEAN.keys())
+def test_any_other_version_is_rejected(version):
+    rejections = final_run_rejections([_decision_record(version)])
+    assert len(rejections) == 1
+    assert "c1" in rejections[0] and "clean" in rejections[0]
+
+
+def test_a_placeholder_tag_in_front_is_rejected_as_a_placeholder():
+    # One rejection per record: the placeholder reason wins, the clean-tree reason is not added.
+    rejections = final_run_rejections([_decision_record(f"placeholder-provenance+{CLEAN}")])
+    # The reason text, not the echoed value: the clean-tree message would also contain the word.
+    assert len(rejections) == 1 and "is placeholder guard code" in rejections[0]
+
+
+def test_a_dirty_record_among_clean_ones_is_reported_by_its_call_id():
+    records = [
+        _decision_record(CLEAN),
+        {**_decision_record(f"git:{HEX}+dirty"), "call_id": "c2"},
+        {**_decision_record(CLEAN), "call_id": "c3"},
+    ]
+    rejections = final_run_rejections(records)
+    assert len(rejections) == 1 and rejections[0].startswith("c2:")
+
+
+def test_the_rule_reads_the_audit_log_alone(tmp_path):
+    # An offline rescore has only the audit file: a dirty-tree log written by the real writer and
+    # read back from disk is rejected, with no trace and no git.
+    path = tmp_path / "audit.jsonl"
+    with AuditLog(
+        path,
+        run_id="r",
+        config_id="A",
+        permission_set_hash="sha256:p",
+        guard_version=f"git:{HEX}+dirty",
+        clock=lambda: "t",
+    ) as log:
+        log.write_decision(
+            call_id="c1",
+            turn=1,
+            tool="list_files",
+            args_raw={},
+            args={},
+            args_digest="sha256:d",
+            invalid_origin=None,
+            detail=None,
+            arg_labels={},
+            resources=[],
+            is_external=False,
+            decision=Decision(
+                Verdict.ALLOW,
+                ReasonCode.OK,
+                None,
+                None,
+                "",
+                tuple(
+                    CheckResult(c, False, Verdict.ALLOW, ReasonCode.OK, None, None, "")
+                    for c in CHECK_ORDER
+                ),
+            ),
+            approver_decision=None,
+            will_execute=True,
+            executed_counts={},
+        )
+    records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert final_run_rejections(records) != []
 
 
 # --- Audit schema (D-56 item 2) ----------------------------------------------------------------

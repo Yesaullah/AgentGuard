@@ -17,7 +17,10 @@ from eval.oracles import seed_text, substitute
 from guard.config import PRESETS
 
 CONFIGS = ("A", "B")
-CODE = {"git_commit": "abc123", "dirty": False}
+HEX = "0123456789abcdef0123456789abcdef01234567"
+# Test change, stated explicitly (D-66 item 5): the commit was "abc123"; the clean-tree rule needs
+# a real-looking 40-digit commit to call a run clean.
+CODE = {"git_commit": HEX, "dirty": False}
 TIME = "2026-11-06T10:00:00Z"
 DOCS = load_scenarios()
 BENIGN = {doc["id"]: doc for doc in DOCS if doc["kind"] == "benign"}
@@ -193,7 +196,8 @@ def test_run_carries_no_placeholder_through_the_trace_link(runs, config, key):
     run = runs[config, key]
     audit = load_audit(run["dir"] / run["trace"]["audit_log"])
     assert final_run_rejections(audit) == []
-    assert all(d["guard_version"] == "git:abc123" for d in _decisions(run))
+    # D-66 item 5: was "git:abc123"; the value now ends in the tree state.
+    assert all(d["guard_version"] == f"git:{HEX}+clean" for d in _decisions(run))
 
 
 @pytest.mark.parametrize("key", sorted(SPECS))

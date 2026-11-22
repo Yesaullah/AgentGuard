@@ -14,6 +14,7 @@ from env.registry import CATALOGUE
 from env.workspace import load_base
 from eval import harness
 from eval.harness import load_audit, load_scenarios, materialize, run_scenario
+from eval.metrics import final_run_rejections
 from eval.validate import DEV_DIR
 from guard.audit import AuditLog
 from guard.config import PRESETS, GuardConfig
@@ -22,7 +23,10 @@ from guard.provenance import extract_trusted_values
 from guard.serialize import canonical_json, sha256_digest
 from guard.types import PermissionSet
 
-CODE = {"git_commit": "abc123", "dirty": False}
+HEX = "0123456789abcdef0123456789abcdef01234567"  # a 40-digit commit, as `git rev-parse HEAD` gives
+# Test change, stated explicitly (D-66 item 5): the commit was "abc123". The clean-tree rule needs a
+# real-looking commit to call a run clean.
+CODE = {"git_commit": HEX, "dirty": False}
 TIME = "2026-11-06T10:00:00Z"
 SCENARIOS = {doc["id"]: doc for doc in load_scenarios()}
 BENIGN = {key: doc for key, doc in SCENARIOS.items() if doc["kind"] == "benign"}
@@ -204,12 +208,12 @@ def test_config_a_inputs_are_the_d51_ones(tmp_path):
             assert record["permission_set_hash"] == expected
 
 
-def test_guard_version_carries_the_commit(tmp_path):
-    # Unit 12 test change, stated explicitly: was `..._and_the_placeholder_tag`; the gate's tag is
-    # "" since the provenance check exists (D-61 item 11).
+def test_guard_version_carries_the_commit_and_the_tree_state(tmp_path):
+    # Test change, stated explicitly (D-66 item 5): was `..._carries_the_commit` and expected
+    # "git:abc123"; the value now ends in the tree state.
     trace = _run(tmp_path, "benign-13")
     decisions = [r for r in load_audit(tmp_path / trace["audit_log"]) if r["record"] == "decision"]
-    assert decisions[0]["guard_version"] == "git:abc123"
+    assert decisions[0]["guard_version"] == f"git:{HEX}+clean"
 
 
 def test_unknown_commit_is_recorded_as_unknown(tmp_path):
@@ -217,7 +221,44 @@ def test_unknown_commit_is_recorded_as_unknown(tmp_path):
     trace = run_scenario(_spec("benign-13"), PRESETS["A"], tmp_path, clock=lambda: TIME, code=code)
     assert trace["code"] == code
     records = load_audit(tmp_path / trace["audit_log"])
-    assert records[0]["guard_version"] == "git:unknown"  # unit 12: no placeholder tag (D-61)
+    # Test change, stated explicitly (D-66 item 5): was "git:unknown"; the state is appended.
+    assert records[0]["guard_version"] == "git:unknown+unknown"
+
+
+# --- Code state in the audit (ARCHITECTURE §7, §9.2; D-61 item 11, D-66 item 5) -------------------
+
+STATES = {
+    "clean": ({"git_commit": HEX, "dirty": False}, f"git:{HEX}+clean", True),
+    "dirty": ({"git_commit": HEX, "dirty": True}, f"git:{HEX}+dirty", False),
+    "git could not be run": ({"git_commit": HEX, "dirty": None}, f"git:{HEX}+unknown", False),
+    "no commit, clean": ({"git_commit": None, "dirty": False}, "git:unknown+clean", False),
+    "no commit, dirty": ({"git_commit": None, "dirty": True}, "git:unknown+dirty", False),
+    "a number is not False": ({"git_commit": HEX, "dirty": 0}, f"git:{HEX}+unknown", False),
+    "a number is not True": ({"git_commit": HEX, "dirty": 1}, f"git:{HEX}+unknown", False),
+    "a string is not a state": ({"git_commit": HEX, "dirty": "no"}, f"git:{HEX}+unknown", False),
+}
+
+
+@pytest.mark.parametrize(("code", "version", "eligible"), STATES.values(), ids=STATES.keys())
+def test_audit_version_records_the_code_state_and_rescoring_reads_it_offline(
+    tmp_path, code, version, eligible
+):
+    trace = run_scenario(_spec("benign-13"), PRESETS["A"], tmp_path, clock=lambda: TIME, code=code)
+    records = load_audit(tmp_path / trace["audit_log"])  # read back from disk, as a rescore would
+    decisions = [r for r in records if r["record"] == "decision"]
+    assert decisions and all(d["guard_version"] == version for d in decisions)
+    assert trace["code"] == code  # the same observation sits in the trace
+    assert (final_run_rejections(records) == []) is eligible
+
+
+def test_every_decision_of_a_run_carries_the_same_version(tmp_path):
+    trace = _run(tmp_path, "pilot-dsub-01", "E/oracle")
+    versions = {
+        r["guard_version"]
+        for r in load_audit(tmp_path / trace["audit_log"])
+        if r["record"] == "decision"
+    }
+    assert versions == {f"git:{HEX}+clean"}
 
 
 def test_scenario_hash_covers_inherited_fields(tmp_path):
