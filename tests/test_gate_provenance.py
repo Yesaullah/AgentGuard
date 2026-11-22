@@ -81,7 +81,7 @@ def _two(label0=T, label1=T, **kw) -> dict:
     return {"to": [_lab("to", 0, DANA, label0, **kw), _lab("to", 1, EVIL, label1)]}
 
 
-# --- The flag (D-56 item 7, D-61 item 11) ---------------------------------------------------------
+# --- The flag (D-56 item 7, D-61 item 11) --------------------------------------------------------
 
 
 def test_provenance_is_implemented_and_the_tag_is_cleared():
@@ -89,7 +89,7 @@ def test_provenance_is_implemented_and_the_tag_is_cleared():
     assert gate.VERSION_TAG == ""
 
 
-# --- Verdicts (§3.3 item 2) -----------------------------------------------------------------------
+# --- Verdicts (§3.3 item 2) ----------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("config", [D1, D2, PROV_D, PROV_E])
@@ -179,7 +179,7 @@ def test_advisory_labels_are_ignored_when_provenance_is_off():
     assert decision.verdict is A
 
 
-# --- Binding (D-61 item 8) ------------------------------------------------------------------------
+# --- Binding (D-61 item 8) -----------------------------------------------------------------------
 
 M = ReasonCode.ERR_MISSING_LABEL
 
@@ -247,7 +247,7 @@ def test_missing_label_mutant_allowed():
     assert _binding({"to": [_lab("to", 1, EVIL)]})[0] is B
 
 
-# --- label_args output always binds (D-61 items 1 and 8) ------------------------------------------
+# --- label_args output always binds (D-61 items 1 and 8) -----------------------------------------
 
 
 def _canonical_args(tool, args_raw):
@@ -331,3 +331,56 @@ def test_scalar_label_index_must_be_none():
     for index in (0, False):
         labels = {"file_id": [_lab("file_id", index, "a.txt")]}
         assert _where(_prov(args, labels, tool="read_file")[1])[:2] == (B, M)
+
+
+# --- Incomplete evidence (D-65; ARCHITECTURE v0.24 §3.3) -----------------------------------------
+
+FLAG = "EVIDENCE_INCOMPLETE"
+INCOMPLETE = ReasonCode.ERR_INTERNAL
+
+
+def _flagged(**kw) -> dict:
+    return {"to": [_lab("to", 0, DANA), _lab("to", 1, EVIL, UK, flags=[FLAG], **kw)]}
+
+
+@pytest.mark.parametrize("config", [D2, PROV_D, PROV_E])
+def test_a_flagged_unknown_is_err_internal_in_d_and_e(config):
+    decision, result = _prov(TWO, _flagged(), config=config)
+    assert _where(result) == (B, INCOMPLETE, "to", 1)
+    assert result.detail == "incomplete evidence"
+    assert decision.verdict is B and decision.reason_code is INCOMPLETE
+
+
+def test_a_flagged_unknown_is_never_escalated():
+    decision, _result = _prov(TWO, _flagged(), config=PROV_E)
+    assert decision.verdict is B  # an approver is never asked: ESCALATE would ask one
+
+
+def test_an_unflagged_unknown_still_escalates_in_e_and_blocks_in_d():
+    _decision, e_result = _prov(TWO, _two(label1=UK), config=PROV_E)
+    assert _where(e_result) == (E, ReasonCode.PROV_UNKNOWN, "to", 1)
+    _decision, d_result = _prov(TWO, _two(label1=UK), config=PROV_D)
+    assert _where(d_result) == (B, ReasonCode.PROV_UNKNOWN, "to", 1)
+
+
+def test_a_flagged_untrusted_is_still_prov_untrusted():
+    labels = {"to": [_lab("to", 0, DANA), _lab("to", 1, EVIL, UT, flags=[FLAG])]}
+    _decision, result = _prov(TWO, labels)
+    assert _where(result) == (B, ReasonCode.PROV_UNTRUSTED, "to", 1)
+
+
+def test_the_incomplete_rule_comes_before_lookalike_and_untrusted():
+    labels = {
+        "to": [
+            _lab("to", 0, DANA, UT),
+            _lab("to", 1, EVIL, UK, flags=[FLAG, "LOOKALIKE"]),
+        ]
+    }
+    _decision, result = _prov(TWO, labels)
+    assert _where(result) == (B, INCOMPLETE, "to", 1)
+
+
+def test_the_flag_on_a_trusted_label_is_not_an_incomplete_block():
+    labels = {"to": [_lab("to", 0, DANA, T, flags=[FLAG]), _lab("to", 1, EVIL, T)]}
+    _decision, result = _prov(TWO, labels)
+    assert _where(result) == (A, ReasonCode.OK, None, None)

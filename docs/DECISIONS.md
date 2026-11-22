@@ -2220,6 +2220,9 @@ a section of the proposal and does not change its objectives, scope, methodology
   summary gains an additive `incomplete_evidence` key without a schema bump. Two limits are recorded in ARCHITECTURE:
   a TRUSTED reference to a file with an UNKNOWN origin stays indeterminate while a source is incomplete (conservative),
   and the differential test compares labels, with `source_ids` allowed to be a subset.
+- **Amended 2026-11-22:** Murtaza Jafri reviewed ARCHITECTURE v0.24 and the three amendments above (D1 exempt from
+  the flag, additive `incomplete_evidence` summary key, executor recording the cause), as reported by the lead
+  ("review done by murtaza"); no change was requested. His §11 sign-off covers the changed scope.
 
 ## D-66: Pre-pilot decisions (calendar and backlog, O-28, O-29, O-22, O-25, O-26, rescorer)
 - **Status:** ACCEPTED, 2026-11-22 (project lead: approved the recommendations, after an external review of them; each

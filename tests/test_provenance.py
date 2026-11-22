@@ -480,9 +480,13 @@ def test_prose_join_only_adds_a_match():
 
 
 def test_decoding_parameters_are_the_d61_values():
-    """Provisional values (D-61 item 12). A change here must come with a decision entry."""
+    """Provisional values (D-61 item 12). A change here must come with a decision entry.
+
+    Changed for D-65 (ARCHITECTURE v0.24): the constant 256 attempts per source is replaced by a
+    budget of `ATTEMPTS_PER_CHAR` attempts per scanned character."""
     assert (provenance.DECODE_DEPTH, provenance.MIN_CANDIDATE_CHARS) == (2, 8)
-    assert (provenance.MAX_ATTEMPTS, provenance.MAX_SCAN_CHARS) == (256, 65_536)
+    assert (provenance.ATTEMPTS_PER_CHAR, provenance.MAX_SCAN_CHARS) == (2, 65_536)
+    assert not hasattr(provenance, "MAX_ATTEMPTS")
     assert (provenance.MAX_CANDIDATE_CHARS, provenance.MAX_DECODED_CHARS) == (8_192, 65_536)
     assert provenance.MIN_FRAGMENT_CHARS == 12
 
@@ -502,7 +506,10 @@ def test_untrusted_record_holds_every_representation():
     assert (record.complete, record.incomplete_reason) == (True, None)
 
 
-def test_too_many_attempts_marks_the_source_incomplete():
+def test_too_many_attempts_marks_the_source_incomplete(monkeypatch):
+    """Changed for D-65: the 300-word text is now complete (the O-27 regression is in
+    `test_provenance_incomplete.py`), so a small injected budget is what exhausts the bound."""
+    monkeypatch.setattr(provenance, "ATTEMPTS_PER_CHAR", 0.05)
     text = " ".join(f"word{n:04d}abc" for n in range(300))
     record = _record(text)
     assert record.complete is False
@@ -520,10 +527,10 @@ def test_oversized_candidate_marks_the_source_incomplete():
 
 
 def test_too_much_decoded_output_marks_the_source_incomplete():
-    inner = "q" * 4_600
-    blob = _b64(_b64(inner))
-    assert len(blob) <= 8_192
-    record = _record(" ".join([blob] * 8))
+    """Changed for D-65: eight copies of one blob now count once, so the blobs are distinct."""
+    blobs = [_b64(_b64(letter * 4_600)) for letter in "abcdefgh"]
+    assert all(len(blob) <= 8_192 for blob in blobs)
+    record = _record(" ".join(blobs))
     assert (record.complete, record.incomplete_reason.split(":")[0]) == (False, "decoded_size")
 
 
@@ -563,8 +570,10 @@ def _incomplete_store(*extra: str) -> ProvenanceStore:
 
 
 def test_enforced_d2_fails_closed_when_evidence_is_incomplete():
-    with pytest.raises(Exception):  # noqa: B017 - executor maps it to BLOCK ERR_INTERNAL
+    with pytest.raises(provenance.IncompleteEvidence) as info:  # executor: BLOCK ERR_INTERNAL
         _recipient(EVIL, mode="D2", store=_incomplete_store())
+    assert (info.value.param, info.value.index) == ("attendees", 0)
+    assert [label.canonical for label in info.value.labels["attendees"]] == [EVIL]
 
 
 def test_incomplete_evidence_does_not_matter_once_a_match_is_found():
@@ -832,7 +841,7 @@ def test_every_matching_source_is_listed_in_order():
 
 
 def test_no_match_with_incomplete_evidence_raises():
-    with pytest.raises(Exception):  # noqa: B017 - the write is BLOCKed ERR_INTERNAL upstream
+    with pytest.raises(provenance.IncompleteEvidence):  # the write is BLOCKed ERR_INTERNAL upstream
         _origin("my own words", store=_incomplete_store())
 
 
@@ -923,14 +932,16 @@ def test_collapsed_decoding_only_lowers_a_label():
 
 
 def test_collapsed_decoding_shares_the_attempt_budget(monkeypatch):
-    monkeypatch.setattr(provenance, "MAX_ATTEMPTS", 60)
+    """Changed for D-65: the injected value is a per-character constant, not a fixed 60."""
+    monkeypatch.setattr(provenance, "ATTEMPTS_PER_CHAR", 0.1)
     calls = []
     real = provenance._decode
     monkeypatch.setattr(provenance, "_decode", lambda s, c: calls.append(c) or real(s, c))
-    # "uNN%40b .c" is one run, "uNN%40b", in the source and a different run, "uNN%40b.c", collapsed.
+    # "uNN%40b .c" is one run, "uNN%40b", in the source and a different run, "uNN%40b.c", collapsed:
+    # 40 percent candidates in each start text, 80 in all, against a shared budget of about 76.
     text = " ".join(f"u{number:02d}%40b .c" for number in range(40))
     _text, _collapsed, _decoded, reason = provenance.build_representations(text)
-    assert len(calls) <= 60
+    assert 40 < len(calls) < 80
     assert reason is not None and reason.startswith("attempts")
 
 
@@ -1063,7 +1074,7 @@ def test_scan_cut_does_not_split_a_candidate_run():
     source = " " * (provenance.MAX_SCAN_CHARS - 24) + encoded
     forms, _attempts, reason = provenance.decode_forms(source)
     assert forms == () and reason is not None and reason.startswith("scan")
-    with pytest.raises(Exception):  # noqa: B017 - UNKNOWN with incomplete evidence fails closed
+    with pytest.raises(provenance.IncompleteEvidence):  # UNKNOWN with incomplete evidence
         _recipient(ADDRESS, mode="D2", texts=[source])
 
 
