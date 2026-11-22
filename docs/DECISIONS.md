@@ -86,6 +86,7 @@ a section of the proposal and does not change its objectives, scope, methodology
 | D-64 | Fixes from the AI review of the unit 12 provenance code (second-pass decoding, linear collapsing and derivation, scan cut, binding types) | §7.1 | ACCEPTED |
 | D-65 | Incomplete provenance evidence: decoder bound sized to the text, fail closed per value, cause recorded (resolves O-27) | §7.1, §7.5, Table 3 | ACCEPTED |
 | D-66 | Pre-pilot decisions: working calendar and backlog, added files (O-28), result cap (O-29), config B prompt defence (O-22), dirty-tree runs (O-25), split percent escapes (O-26), rescorer | §6, §7.3, §7.4, §7.5, Table 6 | ACCEPTED |
+| D-67 | Fixes from the lead's review of unit 15 (D-65): attribution under a bound, advisory fallback flags, decoder queue, decoded accounting, Unicode bound, budget tests | §7.1, §7.5 | ACCEPTED |
 
 ---
 
@@ -2362,3 +2363,66 @@ a section of the proposal and does not change its objectives, scope, methodology
 - **Amended 2026-11-22:** Murtaza Jafri signed off the parts that touch his modules (items 4, 5 and 7: the config B
   wrapper, the `guard_version` rule, the rescorer), as reported by the lead. Item 5 is implemented in ARCHITECTURE
   v0.23 and signed off there as well.
+
+## D-67: Fixes from the lead's review of unit 15 (D-65)
+- **Status:** ACCEPTED, 2026-11-22 (project lead: delegated the decisions to Claude Code after a review of unit 15,
+  "using best of your knowledge decide what to do"). Contract change: ARCHITECTURE v0.25 (§2.3, §2.4), written
+  through §11 before any test or code. Owner: Yesaullah Sheikh (guard owner, Role 3); code changes only in
+  `guard/provenance.py`. Item 2 changes which advisory labels carry a flag that Murtaza Jafri's
+  `incomplete_evidence_counts` reads, so it is shown to him; his code does not change.
+- **Interprets:** §7.1 (the provenance check), §7.5 (anomalies and what an audit record can be trusted to say).
+- **Source of the review:** the lead's own review of unit 15, reported 2026-11-22, with the reviewer's caveat that it
+  could be wrong. Every finding was reproduced with a read-only probe before deciding (2026-11-22).
+- **Findings and decisions:**
+  1. **Attribution under a bound (reproduced).** An attachment whose file derives from `call:s1` and whose id
+     appears in a decoded form of `call:s2`: the complete scan gives UNTRUSTED, `source_ids` `(call:s2)`,
+     `DECODED:base64`; with a small decoded-output bound, UNTRUSTED, `(call:s1)`, `FILE_ORIGIN_UNTRUSTED` and
+     `EVIDENCE_INCOMPLETE`. The verdict is the same, but D-65's amendment ("`source_ids` a subset of the complete
+     scan's") is false on the two-hop path, because file-origin evidence is merged only when it lowers the label.
+     **Decision:** the contract promises a stable trust rank, not stable attribution. Under incomplete evidence a
+     label's `source_ids` are a subset of the complete scan's `source_ids` together with the referenced file's
+     `derived_from`, and its `DECODED:*` and `FILE_ORIGIN_*` flags may differ; LOOKALIKE flags do not. Such a label
+     always carries `EVIDENCE_INCOMPLETE`, so analysis can tell it apart. Making attribution stable would need the
+     missing evidence; it is not attempted. The differential test gains the attachment case.
+  2. **Advisory fallback drops the flags (reproduced).** In mode `none`, a per-value labelling error with an
+     incomplete source in the store gave only `ADVISORY_ERROR`, though §2.3 calls for `EVIDENCE_INCOMPLETE` and
+     `ADVISORY_INCOMPLETE` on that UNKNOWN label. **Decision:** `label_args` computes the store's incomplete state
+     once and both paths use it; the fallback label carries all three flags, so `flagged_labels` counts it.
+  3. **Decoder queue.** `queue.pop(0)` shifts the list, and forms at the maximum depth were queued only to be
+     discarded. **Decision:** a `deque` with `popleft`, and a depth check before queueing. Order, budget and forms are
+     unchanged (a text at the maximum depth never added budget). The ceiling timing test also asserts completeness,
+     so an early stop cannot make it pass faster.
+  4. **Decoded accounting (correct, and changed).** v0.24 charged every distinct form, a decoded text and its
+     collapsed twin both, so a source over 4,000 bytes that v0.23 finished could become incomplete (for example
+     36,000 characters of decoded output and 35,994 of collapsed twins cost 71,994). **Decision:** the bound charges
+     each distinct decoded output once; collapsed twins are queued and searched but not charged (they are never
+     longer than their decoded text, and collapsing is idempotent on 400,000 fuzzed strings, so a twin has no twin
+     of its own and stored and scanned text stays within twice the bound; a test pins the idempotence). v0.25 therefore
+     charges no more than v0.23 for any input, so no source v0.23 finished can end incomplete under v0.25. A test
+     builds such an oversize source. The trigger for raising `MAX_DECODED_CHARS` (D-65 amendment) is scoped to an
+     **in-spec** counterexample: an oversize source is a supported fail-closed case. "The `decoded` tuple is
+     unchanged" is qualified: it holds when both traversals finish without reaching a bound.
+  5. **Unicode bound (correct, and the stated proof basis was weaker than claimed).** The claim rested on per-code-
+     point NFKC (2.0 per byte). A run's normalized length is bounded by its NFKD length, and NFKD reaches 2.33 per
+     byte (U+321D). Every composition except Hangul can in principle be blocked by a neighbouring mark; Hangul jamo
+     are starters, so a code point's internal Hangul compositions always happen. With that measure, enumerated over
+     all code points (B.1 removed, Unicode 15.1.0), the whitespace-free maximum is 2.0 per byte and a run gains at most
+     3 + 5 characters at its two boundaries from expansions that contain whitespace: a candidate within
+     `MAX_RESULT_BYTES` is at most 8,008 characters (< 8,192). The whole-text maximum is 6.0 per byte (U+FDFA), so a
+     canonical text is at most 24,000 characters (< 65,536). **Decision:** the proof uses this measure, and a test
+     re-runs the enumeration with `env.workspace.MAX_RESULT_BYTES`, so an interpreter upgrade that moves the maximum
+     fails it.
+  6. **The shared-budget test did not distinguish (reproduced).** With 0.093 per character it makes 78 attempts;
+     a budget per start text would allow 41 and 38, also passing. Its comment (77, "both would finish") was wrong.
+     **Decision:** the comment is corrected, and two tests pin the two properties separately: a decoded form adds
+     credit (a nested encoding of 24 and 16 characters at 0.03 per character needs it; this kills the
+     start-texts-only mutant that survived unit 15), and unused credit carries over to later texts.
+  7. **ARCHITECTURE v0.24 kept "at most 256 decoder attempts" beside the new budget.** Removed in v0.25. The STATUS
+     ownership rows, which still said "not committed", are corrected.
+  8. **Verification record.** The red-tests commit changed three `pytest.raises(Exception)` assertions to
+     `IncompleteEvidence`, not two. The 48 red tests were observed in the session; commit history shows only that the
+     guard tests preceded the guard code, while the executor tests landed with the executor code and the metrics and
+     summary tests after it.
+- **Effect on results:** none expected. Item 2 adds flags only where a labelling error meets an incomplete source;
+  item 4 only lowers a counter; item 3 changes no output. The Mode W batch must equal `w-20261122T021057Z` apart from
+  run ids, timestamps, the commit and `guard_version`.

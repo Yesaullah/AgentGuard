@@ -1,6 +1,6 @@
 # AgentGuard: Architecture and Module Contracts
 
-**Status:** v0.24, 2026-11-22 (Week 3). **Frozen (D-42):** changes only through §11. The proposal
+**Status:** v0.25, 2026-11-22 (Week 3). **Frozen (D-42):** changes only through §11. The proposal
 (`AgentGuard_Project_Proposal.md`) is the source of truth. Where this document interprets it, the relevant
 `docs/DECISIONS.md` entry is cited as `D-nn`. Only ACCEPTED decisions are binding.
 
@@ -194,6 +194,13 @@ implementation. JSON is the wire and storage format for every record and for sce
 - §4.3 step 3: the executor records that decision with the labels and the cause. Verdict, reason code and approver
   behaviour are unchanged.
 - §9.2: how these blocks are counted from the audit log, and the Mode W summary's `incomplete_evidence` section.
+
+**Changes in v0.25 (§11, D-67, accepted 2026-11-22):**
+- §2.3: under incomplete evidence the trust rank is stable, attribution is not: `source_ids`, `DECODED:*` and
+  `FILE_ORIGIN_*` may differ from a complete scan. The advisory fallback label also carries the incomplete flags.
+- §2.4: the constant 256 attempts is removed from the bounds. Decoded output is charged once per distinct decoded
+  text, not for its collapsed twin, so no source that v0.23 finished can end incomplete. The in-spec proof uses NFKD
+  with Hangul recomposition (2.0 per byte in a run, at most 8,008 characters per candidate).
 
 ---
 
@@ -407,7 +414,8 @@ def label_args(call, tool_spec, trusted, store_view, file_meta, mode) -> dict[st
   configuration so these labels are meaningful.
 - **Failure isolation (D-61).**
   - **Advisory (mode `none`):** an exception while labelling one value gives that value label UNKNOWN with flag
-    `ADVISORY_ERROR`, and an incomplete source adds `ADVISORY_INCOMPLETE`. The call proceeds as before, and the run is
+    `ADVISORY_ERROR`, and an incomplete source adds `ADVISORY_INCOMPLETE` and `EVIDENCE_INCOMPLETE` (D-67). The call
+    proceeds as before, and the run is
     not an anomaly. An exception outside per-value labelling (a malformed spec or call) still gives BLOCK
     `ERR_INTERNAL` (§4.3 step 3).
   - **Enforced D2 (D2, E):** if a value would be labelled UNKNOWN while any source in the store is incomplete
@@ -416,7 +424,10 @@ def label_args(call, tool_spec, trusted, store_view, file_meta, mode) -> dict[st
       `EVIDENCE_INCOMPLETE` when it is UNTRUSTED or UNKNOWN. TRUSTED is decided before any source is read and never
       carries it. `none` keeps `ADVISORY_INCOMPLETE` on UNKNOWN as before.
     - **Admitted labels.** A label is admitted when the missing evidence cannot change it: TRUSTED; UNTRUSTED (the
-      lowest rank, so a later match can only add `source_ids`); and every label in D1 and in mode `none`.
+      lowest rank); and every label in D1 and in mode `none`. What is stable is the label, so the verdict, and the
+      LOOKALIKE flags. Attribution is not (D-67): a flagged label's `source_ids` are a subset of the complete scan's
+      together with the referenced file's `derived_from` (file-origin evidence is merged only when it lowers the
+      label, §2.5), and its `DECODED:*` and `FILE_ORIGIN_*` flags may differ.
       Everything else is indeterminate: in D2, an UNKNOWN label with the flag, and a `write_file` whose content
       matches no source (§2.5). No exclusion by length, text size or candidate count is admitted (D-65 item 1).
     - **Raise.** In D2, `label_args` computes every label of the call first, then raises
@@ -487,25 +498,34 @@ does this for domain labels; doing it first extends it to address local parts an
    - a result that is not valid UTF-8 is skipped;
    - **bounds per source:** at most 65,536 characters of each start text (`canonical_text`, and `collapsed` when it
      differs) scanned. A longer text is cut back to the last whitespace at or before the bound, so no candidate run
-     is split (a text with no whitespace before the bound is not scanned) (D-64). At most 256 decoder attempts
-     across both depths and both start texts, rejected ones included; no candidate longer than 8,192 characters
-     is attempted; at most 65,536 characters of decoded output. Reaching a bound sets `complete = False` with the
-     bound named. It never raises in `tag`. Enforced D2 fails closed on it (§2.3).
+     is split (a text with no whitespace before the bound is not scanned) (D-64). Decoder attempts within the
+     budget below; no candidate longer than 8,192 characters is attempted; at most 65,536 characters of decoded
+     output. Reaching a bound sets `complete = False` with the bound named. It never raises in `tag`. Enforced D2
+     fails closed on it (§2.3).
    - **Attempt budget (D-65).** The attempt bound is not a constant. Each text taken up for scanning (a start text
      after the scan cut, or a queued decoded form) adds `ATTEMPTS_PER_CHAR` times its length to the budget of the
      source, and each decoder attempt, rejected ones included, spends one. `ATTEMPTS_PER_CHAR` is 2. A text of length
      L holds at most (L+1)/9 base64 runs, (L+1)/9 hex runs and (L+1)/4 percent words, fewer than L candidates, so the
-     budget is never reached and stays as a guard. The work is at most about twice the characters scanned, which the
-     absolute bounds cap.
-   - **Distinct forms (D-65).** Decoded output counts toward the 65,536 bound once per distinct
-     `(scheme_path, text)`. A form already found is neither counted nor queued again. Decoding it again can only
-     reproduce forms already found, so the `decoded` tuple is the same as without the rule; only the counters differ.
-   - **In-spec sources (D-65).** A source within `MAX_RESULT_BYTES` never ends incomplete. Proved for the scan bound
-     (NFKC gives at most 6 code points per byte, so at most 24,000 characters) and for the candidate bound (the largest
-     whitespace-free NFKC expansion over all code points is 2 per byte, U+3316 and U+33AF, so a candidate is at most
-     8,036 characters, with a thin margin that a test pins). Tested, not proved, for the decoded bound: the strongest
-     construction found reaches 43,127 of 65,536. Beyond the absolute bounds a source stays incomplete and fails
-     closed per value, now recorded (D-65 item 6). The numeric values are provisional (D-61 item 12).
+     budget is never reached and stays as a guard. Credit is shared: unused credit of one text carries over to later
+     texts. The work is at most about twice the characters scanned, which the absolute bounds cap. A form at the
+     maximum depth is never queued (D-67).
+   - **Distinct forms (D-65, D-67).** The 65,536 bound charges each distinct decoded output `(scheme_path, text)`
+     once. Its collapsed twin is queued and searched but not charged; it is never longer, and collapsing is
+     idempotent (fuzzed, not proved), so a twin has no twin of its own and stored and scanned decoded text stays
+     within twice the bound. A form already found is neither charged nor queued again. So the
+     bound never charges more than v0.23 did for the same input, and no source v0.23 finished ends incomplete.
+     Decoding a known form again can only reproduce known forms, so when the traversal finishes without reaching a
+     bound the `decoded` tuple is the same as without the rule; a traversal stopped by a bound may keep a different
+     partial set.
+   - **In-spec sources (D-65, D-67).** A source within `MAX_RESULT_BYTES` never ends incomplete. A run's NFKC length
+     is at most its NFKD length minus the Hangul recompositions inside each code point, which no neighbour can block.
+     Enumerated over all code points (B.1 removed, Unicode 15.1.0): at most 6 per byte over the whole text (U+FDFA), so
+     a canonical text is at most 24,000 characters (scan bound proved); at most 2 per byte within a whitespace-free run,
+     plus 3 + 5 characters at its ends from expansions containing whitespace, so a candidate is at most 8,008
+     characters (candidate bound proved). A test re-runs the enumeration. Tested, not proved, for the decoded bound:
+     the strongest construction found reaches 43,127 of 65,536; only an **in-spec** source over it would be a reason
+     to raise `MAX_DECODED_CHARS`. Beyond the absolute bounds a source stays incomplete and fails closed per value,
+     now recorded (D-65 item 6). The numeric values are provisional (D-61 item 12).
 3. **Lookalike detection (D-61):** applies only to an address's domain part and to a domain parameter. A canonical
    domain is flagged iff it equals no trusted domain of the run and either (a) its skeleton equals a trusted domain's
    skeleton (over the IDNA-decoded form, with a published closed Cyrillic, Greek and digit-lookalike table), or (b)
