@@ -440,8 +440,6 @@ class Ledger(Protocol):
 
 def mode_l_refusal(config: GuardConfig) -> str | None:
     """Why `config` cannot run in Mode L, read from its fields (§6.1, §6.2; D-54 item 11)."""
-    if config.prompt_defense:
-        return "prompt_defense is on: the Mode L prompt-defence text is not defined yet (O-22)"
     if config.provenance_mode == "D1":
         return "provenance mode D1 is not run in Mode L (§6.2, D-02)"
     return None
@@ -462,7 +460,7 @@ def _live_agent_block(agent: LiveAgent, sdk: dict) -> dict:
         "tool_choice": params["tool_choice"],
         "tool_strict": False,
         "prompt_caching": "auto",
-        "system_prompt_version": live.SYSTEM_PROMPT_VERSION,
+        "system_prompt_version": agent.system_prompt_version,
         "system_prompt_sha256": "sha256:" + hashlib.sha256(params["system"].encode()).hexdigest(),
         "tool_defs_sha256": sha256_digest(params["tools"]),
         "turn_cap": live.TURN_CAP,
@@ -505,6 +503,7 @@ def run_scenario_live(
             before_call=ledger.authorize,
             after_response=lambda response, _latency: costs.append(ledger.record(run_id, response)),
             on_api_error=lambda error, bound: ledger.reserve(run_id, error, bound),
+            prompt_defense=config.prompt_defense,
             timer=timer,
         )
         agent.run(spec["user_request"], executor.interface(), executor.set_turn)

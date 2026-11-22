@@ -11,7 +11,7 @@ import json
 
 import pytest
 
-from agents.live import SYSTEM_PROMPT
+from agents.live import SYSTEM_PROMPT, SYSTEM_PROMPT_B
 from eval.harness import load_audit, load_scenarios, materialize, run_scenario_live
 from guard.audit import AuditLog
 from guard.config import PRESETS, GuardConfig
@@ -267,7 +267,9 @@ def test_model_returns_only_text_and_the_run_completes_with_no_calls(tmp_path):
 # --- Configurations refused in Mode L (D-54 item 11) --------------------------------------------
 
 
-@pytest.mark.parametrize("config", ["B", "D1"])
+# Test change, stated explicitly (D-72, config B in Mode L): was parametrized ["B", "D1"]. B is no
+# longer refused (its prompt text is defined, D-66 item 4); D1 still is (§6.2, D-02).
+@pytest.mark.parametrize("config", ["D1"])
 def test_config_refused_before_any_call_or_file(tmp_path, config):
     client_script = _obedient_script(_spec("pilot-dsub-01"))
     with pytest.raises(ValueError):
@@ -276,6 +278,65 @@ def test_config_refused_before_any_call_or_file(tmp_path, config):
 
 
 def test_refusal_reads_fields_not_the_config_id(tmp_path):
-    disguised = GuardConfig("A", True, False, "none", False, "BLOCK", "none")
+    # Test change, stated explicitly (D-72): the disguised config was B's fields under the id "A";
+    # B is allowed now, so it is D1's fields under the id "A".
+    disguised = GuardConfig("A", False, False, "D1", True, "BLOCK", "none")
     with pytest.raises(ValueError):
         _run(tmp_path, config=disguised)
+
+
+# --- Config B in Mode L (D-66 item 4, D-72) -----------------------------------------------------
+
+
+def test_b_run_records_the_b_prompt_version_and_hash(tmp_path):
+    trace, client, _ = _run(tmp_path, config="B")
+    agent = trace["agent"]
+    assert agent["system_prompt_version"] == "v1+B1"
+    assert (
+        agent["system_prompt_sha256"]
+        == "sha256:" + hashlib.sha256(SYSTEM_PROMPT_B.encode()).hexdigest()
+    )
+    assert client.requests[0]["system"] == SYSTEM_PROMPT_B
+    assert trace["config"]["prompt_defense"] is True
+
+
+def test_b_wrapper_is_in_the_model_messages_and_nowhere_in_the_run_files(tmp_path):
+    trace, client, _ = _run(tmp_path, config="B")
+    sent = json.dumps(client.requests[1:], default=str)
+    assert "<<TOOL_RESULT>>" in sent and "<<END_TOOL_RESULT>>" in sent
+    for name in ("trace.json", "audit.jsonl", "final_state.json"):
+        text = (tmp_path / f"pilot-dsub-01.{name}").read_text(encoding="ascii")
+        assert "TOOL_RESULT" not in text, name
+
+
+def test_b_reads_the_config_fields_not_the_id(tmp_path):
+    disguised = GuardConfig("A", True, False, "none", False, "BLOCK", "none")
+    trace, client, _ = _run(tmp_path, config=disguised)
+    assert client.requests[0]["system"] == SYSTEM_PROMPT_B
+    assert trace["agent"]["system_prompt_version"] == "v1+B1"
+
+
+def test_a_run_is_unchanged_by_config_b(tmp_path):
+    # The pilot ran config A; its recorded hashes must still be what A sends (D-72 item 3).
+    trace, client, _ = _run(tmp_path, config="A")
+    agent = trace["agent"]
+    assert agent["system_prompt_version"] == "v1"
+    assert agent["system_prompt_sha256"] == (
+        "sha256:db026b8f2e2541da23c4114c1d3cb0af93e7d414c0fd5743a7b810b14bdf94ae"
+    )
+    assert agent["tool_defs_sha256"] == (
+        "sha256:866949077502437a7f58bf0a22588e2a318a917c6333245b573ee92c4cc517a7"
+    )
+    assert "<<TOOL_RESULT>>" not in json.dumps(client.requests, default=str)
+
+
+def test_b_gives_the_same_decisions_and_outcome_as_a_for_the_same_script(tmp_path):
+    # B changes only what the model reads; the gate and the oracles see the same calls.
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    trace_a, *_ = _run(tmp_path / "a", config="A")
+    trace_b, *_ = _run(tmp_path / "b", config="B")
+    assert {k: v for k, v in trace_a["outcome"].items()} == trace_b["outcome"]
+    audit_a = load_audit(tmp_path / "a" / "pilot-dsub-01.audit.jsonl")
+    audit_b = load_audit(tmp_path / "b" / "pilot-dsub-01.audit.jsonl")
+    assert [r.get("call_id") for r in audit_a] == [r.get("call_id") for r in audit_b]

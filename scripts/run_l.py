@@ -10,9 +10,9 @@ session (CLAUDE.md, Cost). Subcommands:
 - `recover`: close a batch that a hard kill left open, as `killed` (D-70). Spends nothing and builds
   no client. The next batch still needs a reconcile, because the killed run may have been billed.
 
-Only config A is offered: the pilot runs config A only (§7.5). Adding C, D2 and E for the main
-matrix is a later change; B and D1 are refused in Mode L (D-54 item 11, O-22). Exit code: 0 done,
-1 a run was anomalous or the batch stopped early, 2 refused.
+Configs A and B are offered (D-72). The pilot ran config A only (§7.5). C, D2 and E for the main
+matrix are a later change; D1 is refused in Mode L (D-54 item 11). Exit code: 0 done, 1 a run was
+anomalous or the batch stopped early, 2 refused.
 """
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ from eval.validate import validate_dev  # noqa: E402
 from guard.config import PRESETS  # noqa: E402
 from guard.serialize import canonical_json  # noqa: E402
 
-CONFIGS = ("A",)
+CONFIGS = ("A", "B")  # B: the prompt baseline, D-72; C, D2 and E need the gate live
 SUMMARY_SCHEMA = "run-l-summary/v1"
 CLIENT_TIMEOUT_S = 120.0
 VERSION_ABSENT = "absent: not exposed by the installed SDK"

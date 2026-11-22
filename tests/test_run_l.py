@@ -158,8 +158,12 @@ def test_unknown_scenario_is_refused_before_the_client(tmp_path):
     assert code == 2 and factory.calls == 0
 
 
-@pytest.mark.parametrize("config", ["B", "C", "D1", "D2", "E/oracle"])
-def test_only_config_a_is_offered_until_the_real_guard_exists(tmp_path, config):
+# Test change, stated explicitly (D-72, config B in Mode L): was
+# `["B", "C", "D1", "D2", "E/oracle"]` and
+# `test_only_config_a_is_offered_until_the_real_guard_exists`. A and B are offered now; C, D1, D2
+# and E in Mode L need the gate and an approver on the live loop, a separate unit.
+@pytest.mark.parametrize("config", ["C", "D1", "D2", "E/oracle"])
+def test_only_configs_a_and_b_are_offered_in_mode_l(tmp_path, config):
     with pytest.raises(SystemExit):
         _main(["run", "--ledger", str(_ready(tmp_path)), "--line", "pilot", "--config", config])
 
@@ -433,6 +437,21 @@ def test_an_api_error_between_good_runs_does_not_stop_the_batch(tmp_path):
     summary = _summary_of(tmp_path / "out")
     assert summary["runs"] == 4 and summary["stopped_early"] is None
     assert _last(ledger)["stop"] == "completed"
+
+
+def test_config_b_runs_a_gated_batch_with_the_b_prompt(tmp_path):
+    ledger = _ready(tmp_path)
+    factory = Factory(_script("benign-01"))
+    args = _run_args(ledger, tmp_path / "out", "benign-01")
+    args[args.index("A")] = "B"
+    assert _main(args, factory=factory) == 0
+    batch = next((tmp_path / "out").iterdir())
+    trace = json.loads((batch / "B" / "benign-01.trace.json").read_text(encoding="ascii"))
+    assert trace["agent"]["system_prompt_version"] == "v1+B1"
+    assert trace["config"]["config_id"] == "B"
+    assert "<<TOOL_RESULT>>" in json.dumps(factory.client.requests, default=str)
+    summary = json.loads((batch / "summary.json").read_text(encoding="ascii"))
+    assert summary["config"] == "B" and summary["runs"] == 1
 
 
 # --- SDK versions in the trace (unit 9) -------------------------------------------------------
