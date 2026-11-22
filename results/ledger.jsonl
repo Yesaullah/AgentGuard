@@ -1,0 +1,2 @@
+{"at":"2026-11-22T05:52:02.906Z","cache_read":"0.01","cache_write":"0.125","checked_on":"2026-11-22","input":"0.10","kind":"prices","long_input":"0.50","long_output":"2.50","output":"0.50","prev_sha256":"0000000000000000000000000000000000000000000000000000000000000000","seq":1}
+{"at":"2026-11-22T05:52:42.717Z","console_total_usd":"0.00","cumulative_nusd":0,"kind":"reconcile","on":"2026-11-22","prev_sha256":"6f835c77d0ea88978fa5302b181b4e2cdb1b321343e492f84a6e9980e7abb473","seq":2}
