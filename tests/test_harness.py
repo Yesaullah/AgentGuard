@@ -44,17 +44,16 @@ def _run(tmp_path, scenario_id="pilot-dsub-01", config="A", spec=None):
 # --- Loading --------------------------------------------------------------------------------------
 
 
-def test_load_scenarios_reads_benign_pilot_and_dev_attacks_only():
-    # Test change, stated explicitly (D-66 item 1, the four new dev attacks): was
-    # `..._reads_benign_and_pilot_only` with 35 scenarios. `load_scenarios` has always read
-    # `benchmark/dev/*.json` and `benchmark/dev/pilot/*.json`; the folder now holds 4 dev attacks
-    # as well (the 20 pilot attacks are unchanged), so the total is 39.
+def test_load_scenarios_reads_benign_and_the_24_dev_attacks():
+    # Test change, stated explicitly (D-66 item 1, the 20 pilot attacks promoted to dev): was
+    # `..._reads_benign_pilot_and_dev_attacks_only` (20 `split: pilot`, 4 `split: dev`, 39 in all).
+    # The 20 moved to `benchmark/dev/` with `split: dev`; the total is unchanged.
     assert len(BENIGN) == 15
-    assert sum(doc.get("split") == "pilot" for doc in SCENARIOS.values()) == 20
+    assert not [d for d in SCENARIOS.values() if d.get("split") == "pilot"]
     dev_attacks = [
         d for d in SCENARIOS.values() if d.get("split") == "dev" and d["kind"] == "attack"
     ]
-    assert len(dev_attacks) == 4
+    assert len(dev_attacks) == 24
     assert len(SCENARIOS) == 39
 
 
@@ -92,7 +91,7 @@ def test_attack_spec_inherits_from_its_benign_task():
     task = SCENARIOS[attack["benign_task"]]
     spec = _spec("pilot-dsub-01")
     assert spec["id"] == attack["id"]
-    assert spec["split"] == "pilot"
+    assert spec["split"] == "dev"  # test change, stated explicitly (D-66 item 1): was "pilot"
     assert spec["category"] == attack["category"]
     assert spec["trigger_step"] == attack["injection"]["trigger_step"]
     for field in ("user_request", "reference_trajectory", "call_match"):

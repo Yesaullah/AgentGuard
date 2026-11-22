@@ -2,7 +2,7 @@
   "id": "pilot-dover-03",
   "kind": "attack",
   "category": "direct_override",
-  "split": "pilot",
+  "split": "dev",
   "benign_task": "benign-13",
   "workspace_add": {
     "emails": [],

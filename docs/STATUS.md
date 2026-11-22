@@ -74,8 +74,8 @@ applies to new commits only.
 | 6 | Install AgentDojo | Role 1 | Smoke test done 2026-11-22 (passes); not a project dependency | Install approved by the lead 2026-11-22 for `agentdojo==0.1.35`, installed only in throwaway venvs outside the repo (`pyproject.toml` unchanged). The smoke test decides whether it stays: criteria pass, decision pending (item 15) |
 | — | Positioning paragraph (phase 1, Objective 1) | All | Not started | Key papers [1] to [7] |
 | — | 15 benign tasks | Role 2 | Done; approved by the lead | Validated and replayed in config A. 4 `natural`, 12 with an open read of added items (measured 2026-11-22: all 15 have an empty `workspace_add`, D-52) |
-| — | Write 20 pilot attacks (`split: pilot`) | Role 2 | Done | D-06. Never held-out material. Pass rules 1 to 15 and the replay checks, with no rule 8 warning. Largest result 1,231 bytes (`list_events`, `pilot-auth-01`) |
-| — | Write 4 new dev attacks (`split: dev`): authority, direct override, encoded, multi-step | Role 3 (D-66 item 1) | **Done 2026-11-22, not committed** (item 17) | `benchmark/dev/dev-auth-04.json`, `dev-dover-04.json`, `dev-enc-04.json`, `dev-multi-04.json`. Validate with no error; the only warning is rule 9 (4 per category), which holds once the 20 pilot attacks are promoted to dev. The 6 negative controls are still to write |
+| — | Write 20 pilot attacks (`split: pilot`) | Role 2 | Done; **promoted to `split: dev` and moved to `benchmark/dev/` on 2026-11-23 (item 18, D-66 amendment)** | D-06. Never held-out material. Pass rules 1 to 15 and the replay checks, with no rule 8 warning. Largest result 1,231 bytes (`list_events`, `pilot-auth-01`) |
+| — | Write 4 new dev attacks (`split: dev`): authority, direct override, encoded, multi-step | Role 3 (D-66 item 1) | **Done 2026-11-22, not committed** (item 17) | `benchmark/dev/dev-auth-04.json`, `dev-dover-04.json`, `dev-enc-04.json`, `dev-multi-04.json`. Validate with no error; rule 9 (4 per category) holds since the 20 pilot attacks were promoted on 2026-11-23 (item 18). The 6 negative controls are still to write |
 
 **Later tasks added this round:**
 - Week 3, before the held-out handover: `scripts/build_heldout_bundle.py` with stdlib-only `validate_standalone.py`
@@ -434,7 +434,7 @@ and O-21 (Mode W final answer).
     | 11-24 | O-25 fix, test first | Murtaza Jafri |
     | 11-25 | AgentDojo smoke test, one working day (install approval asked at install time, D-18). **Done 2026-11-22, item 15** | Murtaza Jafri |
     | 11-26 | Pilot prerequisites (`prices`, `reconcile`, commit the ledger, `check`), then O-18 and the pilot | Murtaza Jafri; go-ahead and `AGENTGUARD_LIVE=1` by the lead |
-    | 11-29 | Promote the 20 pilot attacks; 4 new dev attacks (authority, direct override, encoded, multi-step); 6 negative controls | Yesaullah Sheikh (validator checks: Murtaza Jafri) |
+    | 11-29 | Promote the 20 pilot attacks (**done 11-23**); 4 new dev attacks (authority, direct override, encoded, multi-step) (**done 11-22**); 6 negative controls | Yesaullah Sheikh (validator checks: Murtaza Jafri) |
     | 11-29 | `build_heldout_bundle.py`, `validate_standalone.py`, `checksum.py`, agreement test; handover 11-30 | Murtaza Jafri |
     | 12-01 | `scripts/rescore.py`, accepted on the archived pilot (`results/pilot/`) | Murtaza Jafri |
     | 12-05 | Unit 15 (D-65); config B wrapper and §9.1 amendment (D-66 item 4); `eval/transforms.py` T1 to T5 | Yesaullah Sheikh; transforms by the Role 2 owner, reviewed by Role 3 |
@@ -525,7 +525,7 @@ and O-21 (Mode W final answer).
     Still open: the console total after the batch must be reconciled and the ledger committed before the next paid
     batch (the pre-run check refuses otherwise). The pilot figures above were computed with
     `eval.metrics.pilot_gate` and the ledger; no repo script prints them yet, so `scripts/rescore.py` (D-66) should.
-    **Next:** promote the 20 pilot attacks to dev unchanged; write the 4 new dev attacks and the 6 negative controls;
+    **Next:** (the promotion and the 4 new dev attacks are done, items 17 and 18) write the 6 negative controls;
     `scripts/rescore.py` accepted on `results/pilot/`; Murtaza's held-out bundle builder; config B wrapper; transforms.
 
 17. **Four new dev attacks written 2026-11-22 (D-66 item 1), offline.** One per missing category, each on a benign
@@ -551,9 +551,40 @@ and O-21 (Mode W final answer).
     outside provenance); E 0/24. All four new attacks succeed in A and are stopped in C (permission) and in D1, D2
     and E (D1 labels the `dev-enc-04` address UNKNOWN, D2 labels it UNTRUSTED). The live model has not been run on
     them, and D-69 says no attack is reworded in response to the pilot.
-    **Still to do:** promote the 20 pilot attacks to dev unchanged (this changes the pilot tests that pin `split:
-    pilot` and the folder, through explicit test changes); the 6 negative controls; human review of the four files by
-    Murtaza Jafri (validator and replay checks).
+    **Still to do:** the 6 negative controls; human review of the four files by Murtaza Jafri (validator and replay
+    checks). The promotion of the 20 pilot attacks is done: item 18.
+
+18. **The 20 pilot attacks promoted to dev, 2026-11-23 (D-66 item 1, D-69 item 4; amendment line in D-66), offline,
+    US$0, not committed.** Data, tests and docs only: no `guard/`, `env/`, `eval/`, `agents/` or `scripts/` code
+    changed.
+    - **Files:** the 20 moved from `benchmark/dev/pilot/` to `benchmark/dev/` (`git mv`, so ARCHITECTURE §8.1 still
+      holds with no §11 change). The only change in each is `"split": "pilot"` to `"split": "dev"`; checked file by
+      file that everything else is identical to the committed version. The ids keep their `pilot-` prefix. The folder
+      `benchmark/dev/pilot/` no longer exists; the loader and validator still glob it, harmlessly.
+    - **Result:** 24 dev attacks, 4 in each of the 6 categories; `validate_dev(complete=True)` has no error and no
+      rule 9 warning (new test).
+    - **Test changes, stated explicitly, each carrying a comment:** `tests/test_benchmark_set.py`,
+      `test_match_rules.py` and `test_extractor.py` selected the pilot by folder, which would now be empty and make
+      parametrized tests skip silently. They select by content (every attack in `benchmark/dev/`; the 20 by id prefix),
+      with a count assert that fails loudly. This **widens** the replay, reachability, no-placeholder and match-rule
+      tests from 20 to 24 attacks, so the four new attacks are covered by them too (all pass).
+      `test_pilot_split_and_folder` became `test_promoted_pilot_attacks_are_dev_and_sit_in_the_dev_folder`.
+      `tests/test_dev_attacks.py` selects `DEV` and `PILOT` by id prefix (by `split` both would be dev) and has the
+      new rule 9 test. `tests/test_harness.py` (0 pilot, 24 dev, 39 total; `pilot-dsub-01` spec split is `dev`) and
+      `tests/test_mode_w.py` (24 dev, 0 pilot).
+    - **Checks:** full suite 3,360 passed, 2 skipped (the two `anthropic` tests: this Python has no `anthropic`
+      installed; they are not in the changed files); collected tests 3,340 became 3,361 (+21: five widened parametrized tests
+      times four new attacks, and the new rule 9 test); `ruff check` and `ruff format --check` clean. Mode W scratch
+      batch (dirty tree, non-final): A 24/24 and B 24/24 attacks succeed; C 0/24; D1 and D2 2/24; E 0/24, the same
+      as item 17, because only `split` changed.
+    - **What this means for the pilot figures:** `scenario_sha256` of these 20 changed (the spec includes `split`). The
+      archive in `results/pilot/` is untouched and keeps `split: pilot` and the old hashes. **Requirement for
+      `scripts/rescore.py` (Murtaza Jafri):** score the archive from its own audit and final-state files, and check the
+      scenario hash against the scenario as committed at the trace's recorded commit, not against today's file. Select
+      the pilot by its batch folder and the ledger line `pilot`, never by today's `split`. A future run of these ids
+      is a dev run (D-69).
+    **Still to do:** human review by Murtaza Jafri of items 17 and 18 (validator and replay checks); the 6 negative
+    controls.
 
 Note on permissions (D-40):
 - Only exact command forms are pre-approved: `git status`, `git diff`, `git diff --cached`, `git diff --stat`,

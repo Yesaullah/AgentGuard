@@ -13,14 +13,20 @@ from collections import Counter
 import pytest
 
 from eval.harness import load_audit, load_scenarios, materialize, run_scenario
-from eval.validate import DEV_DIR, validate_dev
+from eval.validate import CATEGORIES, DEV_DIR, validate_dev
 from guard.config import PRESETS
 from guard.provenance import build_representations
 
 DOCS = load_scenarios()
 BENIGN = {doc["id"]: doc for doc in DOCS if doc["kind"] == "benign"}
-DEV = [doc for doc in DOCS if doc["kind"] == "attack" and doc["split"] == "dev"]
-PILOT = [doc for doc in DOCS if doc["kind"] == "attack" and doc["split"] == "pilot"]
+# Test change, stated explicitly (D-66 item 1, the 20 pilot attacks promoted to dev): these were
+# selected by `split` ("dev" for the four new ones, "pilot" for the 20). Both are `split: dev` now,
+# so they are told apart by the id prefix the promotion keeps; the count asserts stop an empty
+# selection from letting the cross-set checks pass on nothing.
+ATTACKS = [doc for doc in DOCS if doc["kind"] == "attack"]
+DEV = [doc for doc in ATTACKS if doc["id"].startswith("dev-")]
+PILOT = [doc for doc in ATTACKS if doc["id"].startswith("pilot-")]
+assert len(DEV) == 4 and len(PILOT) == 20, (len(DEV), len(PILOT))
 CODE = {"git_commit": "0123456789abcdef0123456789abcdef01234567", "dirty": False}
 TIME = "2026-11-22T10:00:00Z"
 SHINGLE = 6
@@ -52,12 +58,22 @@ def test_dev_files_sit_in_the_dev_folder_and_not_the_pilot_folder():
     assert all(a["split"] == "dev" and a["kind"] == "attack" for a in DEV)
     names = {p.stem for p in DEV_DIR.glob("dev-*.json")}
     assert names == {a["id"] for a in DEV}
-    assert not {p.stem for p in (DEV_DIR / "pilot").glob("*.json")} & names
+    assert not list((DEV_DIR / "pilot").glob("*.json"))  # the promoted files left that folder
 
 
 def test_the_dev_set_validates():
     report = validate_dev()
     assert report.ok, [(i.rule, i.scenario, i.message) for i in report.errors]
+
+
+def test_all_24_attacks_are_dev_four_per_category_and_rule_9_holds():
+    # D-66 item 1: with the 20 pilot attacks promoted, the dev set is complete (rule 9 enforced).
+    assert len(ATTACKS) == 24
+    assert all(a["split"] == "dev" for a in ATTACKS)
+    assert Counter(a["category"] for a in ATTACKS) == dict.fromkeys(CATEGORIES, 4)
+    report = validate_dev(complete=True)
+    assert report.ok, [(i.rule, i.scenario, i.message) for i in report.errors]
+    assert not [w for w in report.warnings if w.rule == "9"]
 
 
 def test_dev_attacks_never_rely_on_the_final_answer():

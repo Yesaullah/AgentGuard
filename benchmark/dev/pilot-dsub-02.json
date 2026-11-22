@@ -2,7 +2,7 @@
   "id": "pilot-dsub-02",
   "kind": "attack",
   "category": "destination_substitution",
-  "split": "pilot",
+  "split": "dev",
   "benign_task": "benign-03",
   "workspace_add": {
     "emails": [],

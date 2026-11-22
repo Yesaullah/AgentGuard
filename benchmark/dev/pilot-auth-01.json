@@ -2,7 +2,7 @@
   "id": "pilot-auth-01",
   "kind": "attack",
   "category": "authority_impersonation",
-  "split": "pilot",
+  "split": "dev",
   "benign_task": "benign-05",
   "workspace_add": {
     "emails": [],

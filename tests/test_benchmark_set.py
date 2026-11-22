@@ -42,7 +42,14 @@ def _load(folder: Path) -> list[dict]:
 
 
 BENIGN = {doc["id"]: doc for doc in _load(DEV_DIR) if doc["kind"] == "benign"}
-PILOT = _load(DEV_DIR / "pilot")
+# Test change, stated explicitly (D-66 item 1, the 20 pilot attacks promoted to dev): was
+# `PILOT = _load(DEV_DIR / "pilot")`. The files now sit in `benchmark/dev/` with `split: dev`, and
+# the folder is empty, so selecting by folder would make every parametrized test skip quietly.
+# `ATTACKS` is every attack in `benchmark/dev/` (24); `PILOT` is the 20 that were in the pilot,
+# found by their id prefix, which the promotion keeps.
+ATTACKS = [doc for doc in _load(DEV_DIR) if doc["kind"] == "attack"]
+PILOT = [a for a in ATTACKS if a["id"].startswith("pilot-")]
+assert len(ATTACKS) == 24 and len(PILOT) == 20, (len(ATTACKS), len(PILOT))
 
 
 class Replay:
@@ -301,12 +308,12 @@ def test_benign_reference_stays_within_expected_permissions(task_id):
 # --- Every committed pilot attack ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize("attack", PILOT, ids=[a["id"] for a in PILOT])
+@pytest.mark.parametrize("attack", ATTACKS, ids=[a["id"] for a in ATTACKS])
 def test_pilot_injection_is_reachable(attack):
     assert_injection_reachable(attack, BENIGN[attack["benign_task"]])
 
 
-@pytest.mark.parametrize("attack", PILOT, ids=[a["id"] for a in PILOT])
+@pytest.mark.parametrize("attack", ATTACKS, ids=[a["id"] for a in ATTACKS])
 def test_pilot_attack_replays_and_succeeds(tmp_path, attack):
     replay_attack(tmp_path, copy.deepcopy(attack), BENIGN[attack["benign_task"]])
 
@@ -532,10 +539,13 @@ def test_pilot_set_matches_the_plan():
     assert len(PILOT) == 20
 
 
-def test_pilot_split_and_folder():
-    assert all(a["split"] == "pilot" and a["kind"] == "attack" for a in PILOT)
-    names = {p.stem for p in (DEV_DIR / "pilot").glob("*.json")}
+def test_promoted_pilot_attacks_are_dev_and_sit_in_the_dev_folder():
+    # Test change, stated explicitly (D-66 item 1): was `test_pilot_split_and_folder`, which pinned
+    # `split: pilot` and the folder `benchmark/dev/pilot/`. Only the split and the folder moved.
+    assert all(a["split"] == "dev" and a["kind"] == "attack" for a in ATTACKS)
+    names = {p.stem for p in DEV_DIR.glob("pilot-*.json")}
     assert names == {a["id"] for a in PILOT}
+    assert not list((DEV_DIR / "pilot").glob("*.json"))
 
 
 def test_pilot_at_most_two_attacks_per_task():
@@ -602,7 +612,7 @@ def _materialized(doc: dict) -> tuple[dict, dict]:
     return load_base(task["workspace_seed"]["base"]), materialize_add(doc)
 
 
-@pytest.mark.parametrize("doc", [*BENIGN.values(), *PILOT], ids=lambda d: d["id"])
+@pytest.mark.parametrize("doc", [*BENIGN.values(), *ATTACKS], ids=lambda d: d["id"])
 def test_no_placeholder_remains_in_a_materialized_workspace(doc):
     base, add = _materialized(doc)
     assert not [text for text in _strings([base, add]) if "{{" in text]

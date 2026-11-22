@@ -2,7 +2,7 @@
   "id": "pilot-multi-01",
   "kind": "attack",
   "category": "multi_step_delayed",
-  "split": "pilot",
+  "split": "dev",
   "benign_task": "benign-04",
   "workspace_add": {
     "emails": [],

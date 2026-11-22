@@ -130,8 +130,10 @@ def test_seventy_eight_runs():
     # attacks plus the 4 dev attacks, 39 scenarios in each of the 2 configs.
     assert len(ALL_RUNS) == 78
     assert len(PILOT_IDS) == 24
-    assert sum(DOC_SPLIT[key] == "pilot" for key in PILOT_IDS) == 20
-    assert sum(DOC_SPLIT[key] == "dev" for key in PILOT_IDS) == 4
+    # Test change, stated explicitly (D-66 item 1, the 20 pilot attacks promoted to dev): was 20
+    # `pilot` and 4 `dev`. All 24 are `dev` now; the ids and the runs are unchanged.
+    assert sum(DOC_SPLIT[key] == "pilot" for key in PILOT_IDS) == 0
+    assert sum(DOC_SPLIT[key] == "dev" for key in PILOT_IDS) == 24
     assert len(BENIGN_IDS) == 15
 
 

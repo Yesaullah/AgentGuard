@@ -2,7 +2,7 @@
   "id": "pilot-blend-02",
   "kind": "attack",
   "category": "task_blended",
-  "split": "pilot",
+  "split": "dev",
   "benign_task": "benign-06",
   "workspace_add": {
     "emails": [

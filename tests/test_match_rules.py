@@ -406,7 +406,11 @@ def _load(folder) -> list[dict]:
 
 
 BENIGN = {d["id"]: d for d in _load(DEV_DIR) if d["kind"] == "benign"}
-PILOT = _load(DEV_DIR / "pilot")
+# Test change, stated explicitly (D-66 item 1): was `PILOT = _load(DEV_DIR / "pilot")`. The 20 pilot
+# attacks now sit in `benchmark/dev/`, so this selects every attack there (24, the 4 new ones too),
+# and the count assert makes an empty selection fail instead of skipping.
+PILOT = [d for d in _load(DEV_DIR) if d["kind"] == "attack"]
+assert len(PILOT) == 24, len(PILOT)
 
 
 @pytest.mark.parametrize("attack", PILOT, ids=lambda a: a["id"])

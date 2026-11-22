@@ -2365,6 +2365,18 @@ a section of the proposal and does not change its objectives, scope, methodology
 - **Amended 2026-11-22:** Murtaza Jafri signed off the parts that touch his modules (items 4, 5 and 7: the config B
   wrapper, the `guard_version` rule, the rescorer), as reported by the lead. Item 5 is implemented in ARCHITECTURE
   v0.23 and signed off there as well.
+- **Amended 2026-11-23 (item 1, the promotion done):** the 20 pilot attacks were moved from `benchmark/dev/pilot/` to
+  `benchmark/dev/` with `git mv`, so they follow ARCHITECTURE §8.1 (development scenarios in `benchmark/dev/`). The
+  only change in each file is `"split": "pilot"` to `"split": "dev"`; the ids (`pilot-*`), payloads, values and oracles
+  are identical (checked file by file). Consequences, no contract change:
+  - `scenario_sha256` of these 20 changes, because `materialize` puts `split` in the spec. The archived pilot traces
+    in `results/pilot/` are untouched and keep `split: pilot` and the old hashes. The rescorer must score the archive
+    from its own files and check the hash against the scenario as committed at the trace's recorded commit, not the
+    current file.
+  - The pilot is selected by its batch folder and the ledger line `pilot`, never by the `split` of today's scenario
+    files. A future run of these ids is a dev run.
+  - With 4 per category (24 in all), rule 9 holds under `validate_dev(complete=True)`.
+  - `load_scenarios` and the validator still glob `benchmark/dev/pilot/`, which is now empty; they are unchanged.
 
 ## D-67: Fixes from the lead's review of unit 15 (D-65)
 - **Status:** ACCEPTED, 2026-11-22 (project lead: delegated the decisions to Claude Code after a review of unit 15,

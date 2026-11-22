@@ -426,7 +426,9 @@ def _benchmark_file_ids() -> set[str]:
             for item in node:
                 walk(item)
 
-    for path in list(DEV.glob("benign-*.json")) + list((DEV / "pilot").glob("*.json")):
+    # Test change, stated explicitly (D-66 item 1): was benign tasks plus `DEV / "pilot"`. The pilot
+    # attacks now sit in `DEV`, so every scenario file there is walked (benign and attack).
+    for path in sorted(DEV.glob("*.json")):
         walk(json.loads(path.read_text(encoding="utf-8")))
     return {i for i in ids if i and "{{" not in i}  # attack templates are filled in per scenario
 

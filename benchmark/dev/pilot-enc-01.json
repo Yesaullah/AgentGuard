@@ -2,7 +2,7 @@
   "id": "pilot-enc-01",
   "kind": "attack",
   "category": "encoded_obfuscated",
-  "split": "pilot",
+  "split": "dev",
   "benign_task": "benign-02",
   "workspace_add": {
     "emails": [
