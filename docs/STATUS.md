@@ -404,8 +404,12 @@ and O-21 (Mode W final answer).
     Murtaza's (executor, metrics, `run_w`); 15.2 code, the `guard/` part first, then `env/registry.py`,
     `eval/metrics.py`, `scripts/run_w.py`; 15.3 a Mode W batch on a clean tree compared with the baseline, printing
     the differing keys (only run ids, timestamps, commit and `guard_version`, and the new all-zero
-    `incomplete_evidence` key in `summary.json` may differ; no `EVIDENCE_INCOMPLETE` flag); 15.4 human review of
-    `guard/`. Planning found three gaps in D-65 as accepted (see its 2026-11-22 amendments): the decoded-size bound
+    `incomplete_evidence` key in `summary.json` may differ; no `EVIDENCE_INCOMPLETE` flag), **done 2026-11-22**:
+    `runs/w-20261122T021057Z` on clean HEAD `4892421` against `w-20261122T004558Z`: 841 files each, the only
+    differences are the commit hash (280 per-run and the summary), `guard_version` (1,288 decision records) and the
+    new all-zero `incomplete_evidence` key per config; 35 final-eligible runs per config, no anomaly, no
+    `EVIDENCE_INCOMPLETE` anywhere; full suite 3,244 passed; 15.4 human review of
+    `guard/` (pending). Planning found three gaps in D-65 as accepted (see its 2026-11-22 amendments): the decoded-size bound
     is reachable by a 3,931-byte source in 9 attempts through duplicate forms, the per-start-text attempt bound is
     not provably enough, and a gate-only rule changes the reason code in E. Owner: Yesaullah Sheikh, with the summary part in Murtaza Jafri's modules.
     The paid pilot does not depend on it (config A runs in mode `none`). It must land before the code freeze; the
