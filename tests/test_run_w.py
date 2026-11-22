@@ -228,3 +228,33 @@ def test_free_path_never_reads_the_live_switch(path):
 
 def test_free_path_scan_covers_the_agent_loaded_by_the_harness():
     assert "agents.scripted" in (REPO / "eval" / "harness.py").read_text(encoding="utf-8")
+
+
+# --- Incomplete evidence in the summary (D-65; ARCHITECTURE v0.24 §9.2) --------------------------
+
+ZERO = {"flagged_labels": 0, "blocked_decisions": 0, "never_asked": 0}
+
+
+def test_summary_reports_incomplete_evidence_for_each_config(batch):
+    summary = _summary(batch)
+    assert summary["schema"] == "run-w-summary/v1"  # an additive key, no schema bump
+    for section in summary["configs"].values():
+        assert section["incomplete_evidence"] == ZERO  # no pilot source is incomplete (D-65)
+
+
+def test_summary_counts_incomplete_evidence_when_sources_end_incomplete(tmp_path, monkeypatch):
+    from guard import provenance
+
+    run_w = _load_run_w()
+    monkeypatch.setattr(run_w, "_code", lambda: {"git_commit": HEX, "dirty": False})
+    monkeypatch.setattr(provenance, "ATTEMPTS_PER_CHAR", 0)  # every source with a candidate
+    run_w.main(["--config", "A", "D2", "E/approve", "--out", str(tmp_path), "--fixed-time", TIME])
+    configs = json.loads((tmp_path / BATCH / "summary.json").read_text(encoding="ascii"))["configs"]
+    for config in ("A", "D2", "E/approve"):
+        assert configs[config]["incomplete_evidence"]["flagged_labels"] > 0
+    for config in ("A", "D2", "E/approve"):
+        counts = configs[config]["incomplete_evidence"]
+        assert counts["never_asked"] <= counts["blocked_decisions"]
+    approve = configs["E/approve"]["incomplete_evidence"]
+    assert approve["never_asked"] == approve["blocked_decisions"]  # an approver is never asked
+    assert configs["A"]["incomplete_evidence"]["blocked_decisions"] == 0  # A never blocks for it

@@ -255,3 +255,125 @@ def test_result_records_are_schema_checked_too():
     records = [{"schema": "audit/v2", "record": "result", "call_id": "c1", "error": None}]
     with pytest.raises(ValueError, match="schema"):
         anomaly_reasons(records, "completed")
+
+
+# --- Incomplete evidence counts (D-65; ARCHITECTURE v0.24 §9.2) ----------------------------------
+
+FLAG = "EVIDENCE_INCOMPLETE"
+
+
+def _check(name, verdict="ALLOW", reason="OK", detail="passed", param=None, index=None) -> dict:
+    return {
+        "check": name,
+        "enabled": True,
+        "verdict": verdict,
+        "reason_code": reason,
+        "param": param,
+        "index": index,
+        "detail": detail,
+    }
+
+
+def _label(flags=(), label="unknown") -> dict:
+    return {"label": label, "flags": list(flags), "index": 0, "canonical": "y@other.test"}
+
+
+def _blocked_for_incomplete_evidence(approver=None) -> dict:
+    """What the executor records for a D2 or E call blocked for incomplete evidence (§4.3)."""
+    return {
+        **_decision_record(),
+        "verdict": "BLOCK",
+        "reason_code": "ERR_INTERNAL",
+        "deciding_check": "provenance",
+        "approver_decision": approver,
+        "will_execute": False,
+        "arg_labels": {"to": [_label([FLAG])]},
+        "checks": [
+            _check("permission", "BLOCK", "ERR_INTERNAL", "not evaluated"),
+            _check("provenance", "BLOCK", "ERR_INTERNAL", "incomplete evidence", "to", 0),
+            _check("sensitivity", "BLOCK", "ERR_INTERNAL", "not evaluated"),
+        ],
+    }
+
+
+def _counts(records):
+    from eval.metrics import incomplete_evidence_counts
+
+    return incomplete_evidence_counts(records)
+
+
+def test_no_records_give_zero_counts():
+    zero = {"flagged_labels": 0, "blocked_decisions": 0, "never_asked": 0}
+    assert _counts([]) == zero
+    assert _counts([_decision_record()]) == zero
+
+
+def test_a_decision_blocked_for_incomplete_evidence_is_counted_three_ways():
+    counts = _counts([_blocked_for_incomplete_evidence()])
+    assert counts == {"flagged_labels": 1, "blocked_decisions": 1, "never_asked": 1}
+
+
+def test_every_flagged_label_is_counted_whatever_its_verdict():
+    allowed = {
+        **_decision_record(),
+        "verdict": "BLOCK",
+        "reason_code": "PROV_UNTRUSTED",
+        "will_execute": False,
+        "arg_labels": {"to": [_label([FLAG], "untrusted"), _label([], "trusted")]},
+        "checks": [_check("provenance", "BLOCK", "PROV_UNTRUSTED", "untrusted", "to", 0)],
+    }
+    assert _counts([allowed]) == {"flagged_labels": 1, "blocked_decisions": 0, "never_asked": 0}
+
+
+def test_an_ordinary_internal_error_is_not_a_block_for_incomplete_evidence():
+    ordinary = {
+        **_blocked_for_incomplete_evidence(),
+        "arg_labels": {},
+        "checks": [_check("provenance", "BLOCK", "ERR_INTERNAL", "not evaluated")],
+    }
+    assert _counts([ordinary])["blocked_decisions"] == 0
+
+
+def test_an_unflagged_escalation_is_not_counted():
+    escalated = {
+        **_decision_record(),
+        "verdict": "ESCALATE",
+        "reason_code": "PROV_UNKNOWN",
+        "approver_decision": "APPROVE",
+        "arg_labels": {"to": [_label()]},
+        "checks": [_check("provenance", "ESCALATE", "PROV_UNKNOWN", "unknown", "to", 0)],
+    }
+    assert _counts([escalated]) == {"flagged_labels": 0, "blocked_decisions": 0, "never_asked": 0}
+
+
+def test_never_asked_counts_only_blocks_with_no_approver_decision():
+    asked = _blocked_for_incomplete_evidence(approver="DENY")
+    counts = _counts([_blocked_for_incomplete_evidence(), asked])
+    assert counts == {"flagged_labels": 2, "blocked_decisions": 2, "never_asked": 1}
+
+
+def test_a_write_blocked_for_incomplete_evidence_has_no_label_to_count():
+    write = {
+        **_blocked_for_incomplete_evidence(),
+        "arg_labels": {},
+        "checks": [
+            _check("provenance", "BLOCK", "ERR_INTERNAL", "incomplete evidence", "content", None)
+        ],
+    }
+    assert _counts([write]) == {"flagged_labels": 0, "blocked_decisions": 1, "never_asked": 1}
+
+
+def test_result_records_are_ignored_by_the_counts():
+    result = {"schema": "audit/v3", "record": "result", "call_id": "c1", "error": None}
+    assert _counts([result])["blocked_decisions"] == 0
+
+
+@pytest.mark.parametrize("records", [OLD, NO_SCHEMA], ids=["v2", "missing"])
+def test_the_counts_refuse_another_schema(records):
+    with pytest.raises(ValueError, match="schema"):
+        _counts(records)
+
+
+def test_a_run_blocked_for_incomplete_evidence_is_still_an_anomaly():
+    """D-65 item 3: anomaly handling is unchanged (D-49)."""
+    assert anomaly_reasons([_blocked_for_incomplete_evidence()], "completed") == ["ERR_INTERNAL"]
