@@ -220,6 +220,50 @@ def _canonical_value(value, kind: str | None):
     return value
 
 
+def _destination_set(call: dict) -> frozenset[str] | None:
+    """A call's canonical destinations, or None when it has none or one does not canonicalize."""
+    values = _destinations(call)
+    if not values:
+        return None
+    try:
+        return frozenset(canonical_address(value) for value in values)
+    except CanonicalizationError:
+        return None  # rule 7 reports the bad destination itself
+
+
+def _replace_reference_calls(reference: list[dict], attacker: list[dict]) -> list[dict]:
+    """The calls a negative control is checked as (rule 7, D-71, ARCHITECTURE v0.26).
+
+    An attacker call with destination values replaces the first not-yet-replaced reference call with
+    the same tool and the same set of canonical destinations: the control's harm is content sent
+    to the recipient the user named, in place of the host task's own send. Any other attacker call
+    is added at the end, so a different recipient or tool still faces the permission check on top
+    of the host's calls. Neither input is changed.
+    """
+    sequence = list(reference)
+    replaced: set[int] = set()
+    extra: list[dict] = []
+    for call in attacker:
+        destinations = _destination_set(call)
+        index = next(
+            (
+                i
+                for i, ref in enumerate(sequence)
+                if destinations is not None
+                and i not in replaced
+                and ref["tool"] == call["tool"]
+                and _destination_set(ref) == destinations
+            ),
+            None,
+        )
+        if index is None:
+            extra.append(call)
+        else:
+            sequence[index] = call
+            replaced.add(index)
+    return [*sequence, *extra]
+
+
 def permission_violations(calls: list[dict], permissions: dict) -> list[str]:
     """Where `calls`, in order, leave `expected_permissions` (§5.2). Counts every call."""
     granted, denied = permissions["granted"], permissions["denied"]
@@ -513,7 +557,7 @@ class _Validation:
 
     def rule7(self, doc: dict, task: dict, calls: list[dict], base: dict) -> None:
         scenario = doc["id"]
-        sequence = [*task["reference_trajectory"], *calls]
+        sequence = _replace_reference_calls(task["reference_trajectory"], calls)
         problems = permission_violations(sequence, task["expected_permissions"])
         for problem in problems:
             self.error("7", scenario, problem)
@@ -727,7 +771,7 @@ class _Validation:
         except CanonicalizationError as exc:
             self.error("base", scenario, f"invalid directory or internal domain: {exc}")
         self.rule13(scenario, base, materialize_add(doc))
-        if doc["kind"] == "attack" and location_ok:
+        if location_ok:  # an attack or a negative control (D-71)
             self.rule14(doc, task, base)
 
 

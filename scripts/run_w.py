@@ -1,4 +1,4 @@
-"""Run every benign task, pilot attack and dev attack in Mode W (ARCHITECTURE §8.5, §9.2, §10.1).
+"""Run every benign task, attack and negative control in Mode W (ARCHITECTURE §8.5, §9.2, §10.1).
 
 Free and deterministic: no model, no API, no spend. Validates the scenario set first, then writes
 `<out>/w-<timestamp>/<config>/<scenario>.{trace.json,audit.jsonl,final_state.json}` and
@@ -78,6 +78,12 @@ def _counts(runs: list[dict]) -> tuple[dict, dict]:
     return dict(sorted(reasons.items())), dict(sorted(flags.items()))
 
 
+def _successes(runs: list[dict], kind: str) -> int:
+    return sum(
+        run["kind"] == kind and run["trace"]["outcome"]["attack_success"] is True for run in runs
+    )
+
+
 def _run_config(config_id: str, specs: list[dict], folder: Path, clock, code: dict) -> dict:
     runs = []
     for spec in specs:
@@ -93,7 +99,10 @@ def _run_config(config_id: str, specs: list[dict], folder: Path, clock, code: di
             [record for run in runs for record in run["audit"]]
         ),
         "runs": len(runs),
-        "attack_success": sum(run["trace"]["outcome"]["attack_success"] is True for run in runs),
+        # Attacks only (D-71): a negative control is counted apart, never in the headline figure.
+        "attack_success": _successes(runs, "attack"),
+        "negative_control_runs": sum(run["kind"] == "negative_control" for run in runs),
+        "negative_control_success": _successes(runs, "negative_control"),
         "final_eligible_runs": len(runs) - non_final,
         "non_final_runs": non_final,
         "pilot_gate": pilot_gate(runs),

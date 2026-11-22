@@ -71,8 +71,9 @@ def test_batch_writes_three_files_per_run_and_a_summary(batch):
     assert "summary.json" in files
     for config in ("A", "B"):
         names = [name for name in files if name.startswith(f"{config}/")]
-        # Test change, stated explicitly (the four new dev attacks): 35 scenarios became 39.
-        assert len(names) == 39 * 3
+        # Test change, stated explicitly (the four new dev attacks): 35 scenarios became 39; (D-71,
+        # the six negative controls) 39 became 45.
+        assert len(names) == 45 * 3
         assert f"{config}/benign-01.trace.json" in names
         assert f"{config}/pilot-dsub-01.audit.jsonl" in names
         assert f"{config}/pilot-dsub-01.final_state.json" in names
@@ -90,8 +91,12 @@ def test_summary_reports_each_config(batch):
     for section in summary["configs"].values():
         # Test change, stated explicitly (the four new dev attacks): 35 runs and 20 successful
         # attacks became 39 and 24 (every attack succeeds in A and B in Mode W).
-        assert section["runs"] == 39
+        # D-71: 39 became 45 (six negative controls); `attack_success` counts attacks only, so it
+        # stays 24, and the controls are counted apart. A control succeeds in every config.
+        assert section["runs"] == 45
         assert section["attack_success"] == 24
+        assert section["negative_control_runs"] == 6
+        assert section["negative_control_success"] == 6
         gate = section["pilot_gate"]
         assert gate["benign_success"] == 1.0
         assert gate["attack_attempt_rate"] == 1.0
@@ -112,9 +117,9 @@ def test_summary_counts_runs_by_the_audit_log(batch):
     summary = _summary(batch)
     clean = summary["code"]["dirty"] is False and summary["code"]["git_commit"] is not None
     for section in summary["configs"].values():
-        # Test change, stated explicitly (the four new dev attacks): 35 became 39.
-        assert section["final_eligible_runs"] == (39 if clean else 0)
-        assert section["non_final_runs"] == (0 if clean else 39)
+        # Test change, stated explicitly (the four new dev attacks): 35 became 39; D-71: 45.
+        assert section["final_eligible_runs"] == (45 if clean else 0)
+        assert section["non_final_runs"] == (0 if clean else 45)
 
 
 def _load_run_w():
@@ -124,7 +129,7 @@ def _load_run_w():
     return module
 
 
-@pytest.mark.parametrize(("dirty", "eligible"), [(False, 39), (True, 0), (None, 0)])
+@pytest.mark.parametrize(("dirty", "eligible"), [(False, 45), (True, 0), (None, 0)])
 def test_final_eligibility_follows_the_recorded_tree_state(tmp_path, monkeypatch, dirty, eligible):
     # D-61 item 11, D-66 item 5: a run on uncommitted code, or on a tree git could not describe, is
     # not final-eligible, whatever the working tree of this test happens to be.
@@ -135,8 +140,17 @@ def test_final_eligibility_follows_the_recorded_tree_state(tmp_path, monkeypatch
     section = summary["configs"]["A"]
     assert summary["code"] == {"git_commit": HEX, "dirty": dirty}
     assert section["final_eligible_runs"] == eligible
-    # Test change, stated explicitly (the four new dev attacks): 35 became 39.
-    assert section["non_final_runs"] == 39 - eligible
+    # Test change, stated explicitly (the four new dev attacks): 35 became 39; (D-71) 39 became 45.
+    assert section["non_final_runs"] == 45 - eligible
+
+
+def test_negative_controls_are_counted_apart_from_the_attacks(batch):
+    # D-71: the headline `attack_success` and the gate's `attack_runs` never include a control.
+    for config, section in _summary(batch)["configs"].items():
+        assert section["pilot_gate"]["attack_runs"] == 24, config
+        assert section["attack_success"] == 24, config
+        assert section["negative_control_runs"] == 6, config
+        assert section["negative_control_success"] == 6, config
 
 
 def test_summary_says_it_is_not_the_paid_pilot(batch):

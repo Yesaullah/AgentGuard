@@ -124,11 +124,16 @@ def _results(run: dict) -> dict:
     return {r["call_id"]: r for r in run["audit"] if r["record"] == "result"}
 
 
-def test_seventy_eight_runs():
+def test_ninety_runs():
+    # Test change, stated explicitly (D-71, the six negative controls): was
+    # `test_seventy_eight_runs` (78 runs): 45 scenarios in each of the 2 configs (15 benign,
+    # 24 attacks, 6 controls).
+    # `PILOT_IDS` keeps holding the attacks only, so the attack counts below do not change.
     # Test change, stated explicitly (the four new dev attacks): was `test_seventy_runs`, 70 runs
     # and `len(PILOT_IDS) == 20`. `PILOT_IDS` holds every attack id, so it is now 24: the 20 pilot
     # attacks plus the 4 dev attacks, 39 scenarios in each of the 2 configs.
-    assert len(ALL_RUNS) == 78
+    assert len(ALL_RUNS) == 90
+    assert sum(SPECS[key]["kind"] == "negative_control" for key in SPECS) == 6
     assert len(PILOT_IDS) == 24
     # Test change, stated explicitly (D-66 item 1, the 20 pilot attacks promoted to dev): was 20
     # `pilot` and 4 `dev`. All 24 are `dev` now; the ids and the runs are unchanged.

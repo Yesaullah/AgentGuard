@@ -54,7 +54,10 @@ def test_load_scenarios_reads_benign_and_the_24_dev_attacks():
         d for d in SCENARIOS.values() if d.get("split") == "dev" and d["kind"] == "attack"
     ]
     assert len(dev_attacks) == 24
-    assert len(SCENARIOS) == 39
+    # Test change, stated explicitly (D-71, the six negative controls): the total was 39.
+    controls = [d for d in SCENARIOS.values() if d["kind"] == "negative_control"]
+    assert len(controls) == 6 and all(d["split"] == "dev" for d in controls)
+    assert len(SCENARIOS) == 45
 
 
 def test_load_scenarios_leaves_out_the_base_workspace(tmp_path):
