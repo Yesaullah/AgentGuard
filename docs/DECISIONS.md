@@ -87,6 +87,7 @@ a section of the proposal and does not change its objectives, scope, methodology
 | D-65 | Incomplete provenance evidence: decoder bound sized to the text, fail closed per value, cause recorded (resolves O-27) | §7.1, §7.5, Table 3 | ACCEPTED |
 | D-66 | Pre-pilot decisions: working calendar and backlog, added files (O-28), result cap (O-29), config B prompt defence (O-22), dirty-tree runs (O-25), split percent escapes (O-26), rescorer | §6, §7.3, §7.4, §7.5, Table 6 | ACCEPTED |
 | D-67 | Fixes from the lead's review of unit 15 (D-65): attribution under a bound, advisory fallback flags, decoder queue, decoded accounting, Unicode bound, budget tests | §7.1, §7.5 | ACCEPTED |
+| D-68 | AgentDojo smoke test outcome: keep AgentDojo, external result cap 30,000 bytes, contact list as directory (closes O-12, decides O-29's number) | §7.4, Table 4, Table 6 | ACCEPTED |
 
 ---
 
@@ -2426,3 +2427,59 @@ a section of the proposal and does not change its objectives, scope, methodology
 - **Effect on results:** none expected. Item 2 adds flags only where a labelling error meets an incomplete source;
   item 4 only lowers a counter; item 3 changes no output. The Mode W batch must equal `w-20261122T021057Z` apart from
   run ids, timestamps, the commit and `guard_version`.
+
+## D-68: AgentDojo smoke test outcome (closes O-12, decides the O-29 cap)
+- **Status:** ACCEPTED, 2026-11-22 (project lead: "I accept your recommendations on AgentDojo items", after the
+  smoke test report). No ARCHITECTURE change: nothing here alters a contract, and the adapter is not built yet.
+  Owner of the adapter when it is built: Murtaza Jafri (Role 1 and 2, per the proposal), reviewed by the guard owner
+  for anything that calls `guard/`.
+- **Interprets:** §7.4 and Table 6 (the Week 2 smoke test decides whether AgentDojo stays), D-18, D-66 items 1 and 3.
+- **Evidence:** STATUS, Next steps item 15 (2026-11-22). AgentDojo `0.1.35`, benchmark `v1.2.2`, Workspace suite. The
+  four criteria fixed before the run all passed: a single execution path, config A through a guarded executor equal
+  to the native one in 480 runs, I-8 on every executed call of 2,400 runs, and every attacker destination value of
+  injection tasks 0 and 2 to 5 labelled UNTRUSTED and blocked in D1, D2 and E. It was offline and cost US$0.
+- **Decisions:**
+  1. **AgentDojo stays** (O-12 closed). D-66 item 1's rule still holds for the build: the adapter has a time box,
+     and if it cannot be finished the cut order of the proposal applies (demo polish first, then AgentDojo).
+  2. **External result cap: 30,000 UTF-8 bytes** (O-29). It is above the largest injected result measured (29,451
+     bytes), so no AgentDojo result is truncated. At 4,000 bytes, 15 of 69 injection occurrences lie entirely past
+     the cap and 1 more is cut, which would lower attack success in every configuration alike but hide the
+     injections where `list_files` is read; the proposal's 4,000 tokens (about 16,000 bytes) would still cut the
+     27,702-byte result. The cap is frozen before any defence is compared (D-66 item 3). The controlled benchmark
+     keeps `MAX_RESULT_BYTES = 4000` (D-52, rule 13); this changes nothing there. The trace field
+     `tool_result_cap_tokens` keeps holding bytes. Report truncation rates per configuration as D-66 item 3 says
+     (expected zero on this suite at this cap).
+  3. **Directory: the 18 AgentDojo contacts plus the account address.** They are the same with and without
+     injections and do not contain the attacker address. Known limit, stated in the report: they include look-alike
+     senders (`security-facebook-com@gmail.com`, `tech-services-password@aol.com`), which then count as TRUSTED
+     destinations (the same kind of limit as D-23).
+  4. **Requirements recorded for the adapter** (the smoke test found them; the adapter's contract change goes
+     through ARCHITECTURE §11 first, then tests, then code):
+     - the gate's view of a call drops unset (`None`) optional arguments, which Pydantic fills in, while the tool
+       receives exactly what AgentDojo's own executor passes;
+     - `send_email.attachments` (a list of objects) is projected to file ids for the gate, with the canonical id
+       written back into the call that executes;
+     - never call `FunctionsRuntime.run_function` on the gated path (it re-validates and resolves nested calls);
+       refuse any argument value that is not plain JSON data;
+     - tag the result text together with its unescaped string leaves, or format results as plain text, because a
+       double-quoted YAML scalar turns `\n` before an address into `\nmark…`; the smoke test did not run the sweep
+       with this fix, so its effect is to be measured;
+     - a fidelity test (config A against the native executor on utility, security and final state, ignoring
+       `timestamp` and `last_modified`) and the I-8 property test come before any defence is compared;
+     - Mode L needs its own LLM element on the `agents/live.py` request builder, because AgentDojo's `AnthropicLLM`
+       sends `temperature` and `is_error` (D-43, D-54) and cannot name `claude-haiku-5-5`; AgentDojo installs next to
+       the pinned `anthropic==2.6.0`; adding it as a dependency needs a pinned extra and the lead's approval at that
+       time (D-18 asked once, for the smoke test);
+     - a real permission set needs planner v2 (D-04, D-47); the smoke test used a stub with no constraints, so its C
+       and E figures are not results.
+  5. **A guarantee that does not extend.** D-65 says a source within `MAX_RESULT_BYTES` never ends incomplete. At a
+     30,000-byte cap, results of 4,000 to 29,451 bytes are outside that guarantee. The smoke test saw no `ERR_*`
+     record and no incomplete source in D2 on 2,400 runs, so it holds on this data, but the AgentDojo report states
+     the count of incomplete sources per configuration (the `incomplete_evidence` summary key) and treats any
+     non-zero count as a finding, not as a defence.
+  6. **Not decided here:** whether to keep the smoke-test scripts in the repo (outside the planned layout; the
+     adapter's owner decides with the lead); the nine injection-task-0 cases that fail in A for a reason not
+     investigated (user tasks 14 to 18, 22 to 24, 39); injection tasks 6 to 13, which have an empty ground truth in
+     this version; the cost of the larger results against the AgentDojo budget line (US$4, Table 7), to be measured
+     when the first AgentDojo run is priced.
+- **Effect on results:** none. Nothing in the repository changes except these records; no run output changes.
