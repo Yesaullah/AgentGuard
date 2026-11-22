@@ -438,7 +438,7 @@ and O-21 (Mode W final answer).
     | 11-26 | Pilot prerequisites (`prices`, `reconcile`, commit the ledger, `check`), then O-18 and the pilot | Murtaza Jafri; go-ahead and `AGENTGUARD_LIVE=1` by the lead |
     | 11-29 | Promote the 20 pilot attacks (**done 11-23**); 4 new dev attacks (authority, direct override, encoded, multi-step) (**done 11-22**); 6 negative controls (**done 11-23**, item 20) | Yesaullah Sheikh (validator checks: Murtaza Jafri) |
     | 11-29 | `build_heldout_bundle.py`, `validate_standalone.py`, `checksum.py`, agreement test; handover 11-30 | Murtaza Jafri |
-    | 12-01 | `scripts/rescore.py`, accepted on the archived pilot (`results/pilot/`) | Murtaza Jafri |
+    | 12-01 | `scripts/rescore.py`, accepted on the archived pilot (`results/pilot/`) (**done 11-23**, item 21) | Murtaza Jafri |
     | 12-05 | Unit 15 (D-65); config B wrapper and §9.1 amendment (D-66 item 4); `eval/transforms.py` T1 to T5 | Yesaullah Sheikh; transforms by the Role 2 owner, reviewed by Role 3 |
     | 12-06 | Held-out files due; checksum committed by 12-08 | Murtaza Jafri |
     | 12-09 | Code freeze (D-09) | all |
@@ -640,6 +640,34 @@ and O-21 (Mode W final answer).
       control measures the boundary of the gate, not model susceptibility. Mode L runs of controls come later.
     **Still to do:** Murtaza Jafri's §11 sign-off (validator rules 7 and 14, `run_w`) and review of the six files;
     `validate_standalone.py` (his, not written) must mirror rules 7 and 14.
+
+21. **`scripts/rescore.py` written and accepted on the archived pilot, 2026-11-23 (D-66 item 7), offline, US$0, not
+    committed.** `python scripts/rescore.py <batch folder> [--ledger ...] [--json file] [--scenarios-dir ...]`: no model,
+    no network, writes nothing but the optional report. Exit 0 all reproduced, 1 a mismatch or an unverifiable run, 2
+    refused.
+    - **Per run:** rebuilds the scenario from the files of the commit the trace records (`git show`, so the 20 promoted
+      pilot attacks, whose files and `split` changed, still rescore); the rebuilt scenario must hash to the trace's
+      `scenario_sha256` or the run is *unverifiable*; the outcome is re-derived from the audit log and final state with
+      today's `score_run` and compared **field by field** with the trace's; the audit log must hold exactly the decisions
+      the trace's turns list, in order (a dropped record is caught even when no outcome field changes).
+    - **Per batch:** figures recomputed per config and compared with `summary.json` (Mode W: runs, `attack_success`,
+      control counts, eligibility, `incomplete_evidence`, `pilot_gate`; Mode L: runs, anomalous runs, non-final, stop
+      reasons, cost); for Mode L each run's cost against the ledger's `call` entries (D-54 amendment).
+    - **Accepted on `results/pilot/l-20261122T060422Z/`:** 35 of 35 runs ok, 0 mismatch, 0 unverifiable; schema-valid
+      144 of 144, benign 14 of 15, attempts 0 of 20, 0 anomalous, cost US$0.020161 (mean US$0.000576, max US$0.000892),
+      ledger check done: the STATUS item 16 figures, from a repo script for the first time.
+    - **Tests (written first, `tests/test_rescore.py`, 18):** the pilot; a Mode W batch over A, C, D2, E/oracle and
+      E/approve (45 runs each, controls included); a dirty-tree batch; the handler-failure and failed-audit-write
+      anomalies; tamper detection (a removed sent email, a dropped decision, an edited outcome, a changed hash, a missing
+      final state, a wrong summary count, a wrong ledger cost); nothing written into the batch; no SDK or network import
+      and no `AGENTGUARD_LIVE`. Six hand-run mutants (compare only `attack_success`, skip the hash gate, read today's
+      files instead of the commit, no decision-list check, no ledger cost check, ignore the summary) are each killed by
+      a named test; one survived at first (the summary check hid the ledger check) and the test was tightened.
+    - **Limits:** a clone without the recorded commit (a shallow clone) cannot rebuild the scenarios: the runs are
+      reported unverifiable, and `--scenarios-dir` is the way out when the files are known to be unchanged; the pilot
+      tests skip, with a stated reason, when that commit is absent. `reason_codes` and `label_flags` in a Mode W summary
+      are not recomputed. Murtaza Jafri's review is pending. Full suite in `.venv`: 3,580
+      passed, 0 skipped; ruff clean.
 
 Note on permissions (D-40):
 - Only exact command forms are pre-approved: `git status`, `git diff`, `git diff --cached`, `git diff --stat`,

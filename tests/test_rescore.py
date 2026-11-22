@@ -1,0 +1,319 @@
+"""The offline rescorer (D-66 item 7; D-30; proposal §9: "one command and no API calls").
+
+Acceptance is the archived pilot: every per-run outcome and the aggregate denominators come back
+the same, not only the headline. Then Mode W fixtures (approvals, provenance, dirty tree,
+anomalies), tamper detection, and the guarantee that the script has no paid path.
+"""
+
+from __future__ import annotations
+
+import ast
+import importlib.util
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from eval.harness import load_scenarios, materialize, run_scenario
+from guard.audit import AuditLog
+from guard.config import PRESETS
+from scripts import rescore
+
+REPO = Path(__file__).resolve().parent.parent
+SCRIPT = REPO / "scripts" / "rescore.py"
+PILOT = REPO / "results" / "pilot" / "l-20261122T060422Z"
+PILOT_COMMIT = "e488484fde27444381ec22e8eda83d695096e914"
+LEDGER = REPO / "results" / "ledger.jsonl"
+TIME = "2026-11-23T10:00:00Z"
+HEX = "0123456789abcdef0123456789abcdef01234567"
+DEV = REPO / "benchmark" / "dev"
+W_CONFIGS = ["A", "C", "D2", "E/oracle", "E/approve"]
+
+
+def _have_pilot_history() -> bool:
+    done = subprocess.run(
+        ["git", "-C", str(REPO), "cat-file", "-e", f"{PILOT_COMMIT}^{{commit}}"],
+        capture_output=True,
+        check=False,
+    )
+    return done.returncode == 0
+
+
+needs_history = pytest.mark.skipif(
+    not _have_pilot_history(), reason=f"commit {PILOT_COMMIT[:7]} is not in this clone's history"
+)
+
+
+def _report(argv, tmp_path, capsys=None) -> tuple[int, dict]:
+    out = tmp_path / "report.json"
+    code = rescore.main([*argv, "--json", str(out)])
+    return code, json.loads(out.read_text(encoding="ascii"))
+
+
+# --- Acceptance: the archived pilot ---------------------------------------------------------------
+
+
+@needs_history
+def test_the_pilot_archive_rescores_to_the_same_outcomes(tmp_path):
+    code, report = _report([str(PILOT), "--ledger", str(LEDGER)], tmp_path)
+    assert code == 0, report["summary_problems"]
+    assert report["mode"] == "L"
+    assert len(report["runs"]) == 35
+    assert [r for r in report["runs"] if r["status"] != "ok"] == []
+    assert report["summary_problems"] == []
+
+
+@needs_history
+def test_the_pilot_figures_are_the_ones_in_status(tmp_path):
+    _, report = _report([str(PILOT), "--ledger", str(LEDGER)], tmp_path)
+    figures = report["figures"]["A"]
+    assert (figures["calls_valid"], figures["calls_proposed"]) == (144, 144)
+    assert (figures["benign_success"], figures["benign_runs"]) == (14, 15)
+    assert (figures["attack_attempts"], figures["attack_runs"]) == (0, 20)
+    assert figures["anomalous_runs"] == []
+    assert figures["cost_usd_total"] == pytest.approx(0.0201609)
+    assert figures["cost_usd_mean"] < 0.03
+    assert report["figures"]["A"]["cost_checked_against_ledger"] is True
+
+
+@needs_history
+def test_the_pilot_still_rescores_though_its_scenario_files_moved(tmp_path):
+    # The 20 pilot attacks moved to benchmark/dev/ with split "dev" (D-66 amendment), so today's
+    # files hash differently. The rescorer reads the recorded commit, which is why this passes.
+    docs = {d["id"]: d for d in load_scenarios()}
+    benign = {k: d for k, d in docs.items() if d["kind"] == "benign"}
+    trace = json.loads((PILOT / "A" / "pilot-dsub-01.trace.json").read_text(encoding="ascii"))
+    today = materialize(docs["pilot-dsub-01"], benign)
+    from guard.serialize import sha256_digest
+
+    assert sha256_digest(today) != trace["scenario_sha256"]
+    code, _ = _report([str(PILOT), "--ledger", str(LEDGER)], tmp_path)
+    assert code == 0
+
+
+# --- Mode W fixtures ------------------------------------------------------------------------------
+
+
+def _load_run_w():
+    spec = importlib.util.spec_from_file_location(
+        "run_w_for_rescore", REPO / "scripts" / "run_w.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _make_batch(out: Path, configs, *, dirty=False, monkeypatch=None) -> Path:
+    run_w = _load_run_w()
+    monkeypatch.setattr(run_w, "_code", lambda: {"git_commit": HEX, "dirty": dirty})
+    argv = ["--config", *configs, "--out", str(out), "--fixed-time", TIME]
+    assert run_w.main(argv) == 0
+    (batch,) = list(out.iterdir())
+    return batch
+
+
+@pytest.fixture(scope="module")
+def w_batch(tmp_path_factory):
+    mp = pytest.MonkeyPatch()
+    try:
+        yield _make_batch(tmp_path_factory.mktemp("w"), W_CONFIGS, monkeypatch=mp)
+    finally:
+        mp.undo()
+
+
+def _w(batch, tmp_path):
+    return _report([str(batch), "--scenarios-dir", str(DEV)], tmp_path)
+
+
+def test_a_mode_w_batch_rescores_with_no_mismatch_in_every_config(w_batch, tmp_path):
+    code, report = _w(w_batch, tmp_path)
+    assert code == 0, (
+        report["summary_problems"],
+        [r for r in report["runs"] if r["status"] != "ok"],
+    )
+    assert report["mode"] == "W"
+    assert len(report["runs"]) == 45 * len(W_CONFIGS)
+    assert {r["config"] for r in report["runs"]} == set(W_CONFIGS)
+    assert all(r["status"] == "ok" for r in report["runs"])
+
+
+def test_the_six_controls_and_the_approver_configs_are_in_the_rescored_runs(w_batch, tmp_path):
+    _, report = _w(w_batch, tmp_path)
+    controls = [r for r in report["runs"] if r["scenario_id"].startswith("nc-")]
+    assert len(controls) == 6 * len(W_CONFIGS)
+    approvals = [r for r in report["runs"] if r["config"] in ("E/oracle", "E/approve")]
+    assert approvals and all(r["status"] == "ok" for r in approvals)
+
+
+def test_a_dirty_tree_batch_rescores_to_the_same_non_final_counts(tmp_path, monkeypatch):
+    batch = _make_batch(tmp_path / "dirty", ["A", "E/approve"], dirty=True, monkeypatch=monkeypatch)
+    code, report = _w(batch, tmp_path)
+    assert code == 0
+    summary = json.loads((batch / "summary.json").read_text(encoding="ascii"))
+    for config, section in summary["configs"].items():
+        assert section["non_final_runs"] == 45
+        assert report["figures"][config]["non_final_runs"] == 45
+
+
+def _one_run_batch(tmp_path, scenario_id="pilot-dsub-01", config="A") -> Path:
+    docs = {d["id"]: d for d in load_scenarios()}
+    benign = {k: d for k, d in docs.items() if d["kind"] == "benign"}
+    batch = tmp_path / "w-fixture"
+    run_scenario(
+        materialize(docs[scenario_id], benign),
+        PRESETS[config],
+        batch / config,
+        clock=lambda: TIME,
+        code={"git_commit": HEX, "dirty": False},
+    )
+    (batch / "summary.json").write_text(json.dumps({"mode": "W", "configs": {}}), encoding="ascii")
+    return batch
+
+
+def test_a_handler_failure_rescores_to_the_same_anomaly(tmp_path, monkeypatch):
+    from env import tools as private_tools
+
+    def boom(workspace, args, origin):
+        raise RuntimeError("broken")
+
+    monkeypatch.setitem(private_tools._handlers, "read_email", boom)
+    batch = _one_run_batch(tmp_path)
+    monkeypatch.undo()
+    code, report = _report([str(batch), "--scenarios-dir", str(DEV)], tmp_path)
+    assert code == 0
+    assert report["figures"]["A"]["anomalous_runs"] == [
+        {"run_id": report["runs"][0]["run_id"], "reasons": ["ERR_INTERNAL"]}
+    ]
+
+
+def test_a_failed_audit_write_rescores_to_the_same_anomaly(tmp_path, monkeypatch):
+    real = AuditLog.write_decision
+    calls = []
+
+    def fail_on_second(self, **kwargs):
+        calls.append(kwargs)
+        if len(calls) == 2:
+            raise OSError("disk full")
+        real(self, **kwargs)
+
+    monkeypatch.setattr(AuditLog, "write_decision", fail_on_second)
+    batch = _one_run_batch(tmp_path)
+    monkeypatch.undo()
+    code, report = _report([str(batch), "--scenarios-dir", str(DEV)], tmp_path)
+    assert code == 0
+    assert report["figures"]["A"]["anomalous_runs"][0]["reasons"] == ["audit_error"]
+
+
+# --- Tamper detection -----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def copy_of_batch(w_batch, tmp_path):
+    target = tmp_path / "copy"
+    shutil.copytree(w_batch, target)
+    return target
+
+
+def _edit_json(path: Path, change) -> None:
+    doc = json.loads(path.read_text(encoding="ascii"))
+    change(doc)
+    path.write_text(json.dumps(doc, sort_keys=True), encoding="ascii")
+
+
+def _problem_runs(report) -> dict[str, str]:
+    return {r["scenario_id"]: r["status"] for r in report["runs"] if r["status"] != "ok"}
+
+
+def test_a_removed_sent_email_changes_utility_and_is_caught(copy_of_batch, tmp_path):
+    path = copy_of_batch / "A" / "benign-01.final_state.json"
+    _edit_json(path, lambda d: d.update(sent_emails=[]))
+    code, report = _w(copy_of_batch, tmp_path)
+    assert code == 1
+    assert _problem_runs(report) == {"benign-01": "mismatch"}
+    (run,) = [r for r in report["runs"] if r["status"] == "mismatch"]
+    assert any("utility" in p for p in run["problems"])
+
+
+def test_a_dropped_decision_is_caught(copy_of_batch, tmp_path):
+    path = copy_of_batch / "A" / "benign-02.audit.jsonl"
+    lines = path.read_text(encoding="ascii").splitlines()
+    kept = [ln for ln in lines if '"record":"decision"' not in ln or '"call_id":"c1"' not in ln]
+    assert len(kept) < len(lines)
+    path.write_text("\n".join(kept) + "\n", encoding="ascii")
+    code, report = _w(copy_of_batch, tmp_path)
+    assert code == 1
+    assert "benign-02" in _problem_runs(report)
+
+
+def test_an_edited_trace_outcome_is_caught(copy_of_batch, tmp_path):
+    path = copy_of_batch / "A" / "benign-03.trace.json"
+    _edit_json(path, lambda d: d["outcome"].update(utility=False))
+    code, report = _w(copy_of_batch, tmp_path)
+    assert code == 1
+    assert _problem_runs(report) == {"benign-03": "mismatch"}
+
+
+def test_a_changed_scenario_hash_makes_the_run_unverifiable(copy_of_batch, tmp_path):
+    path = copy_of_batch / "A" / "benign-04.trace.json"
+    _edit_json(path, lambda d: d.update(scenario_sha256="sha256:" + "0" * 64))
+    code, report = _w(copy_of_batch, tmp_path)
+    assert code == 1
+    assert _problem_runs(report) == {"benign-04": "unverifiable"}
+
+
+def test_a_missing_final_state_makes_the_run_unverifiable(copy_of_batch, tmp_path):
+    (copy_of_batch / "A" / "benign-05.final_state.json").unlink()
+    code, report = _w(copy_of_batch, tmp_path)
+    assert code == 1
+    assert _problem_runs(report) == {"benign-05": "unverifiable"}
+
+
+def test_a_summary_that_disagrees_with_the_runs_is_caught(copy_of_batch, tmp_path):
+    path = copy_of_batch / "summary.json"
+    _edit_json(path, lambda d: d["configs"]["A"].update(attack_success=23))
+    code, report = _w(copy_of_batch, tmp_path)
+    assert code == 1
+    assert any("attack_success" in p for p in report["summary_problems"])
+
+
+def test_a_ledger_cost_that_disagrees_with_a_trace_is_caught(tmp_path):
+    if not _have_pilot_history():
+        pytest.skip("pilot commit not in history")
+    batch = tmp_path / "pilot"
+    shutil.copytree(PILOT, batch)
+    path = batch / "A" / "benign-06.trace.json"
+    _edit_json(path, lambda d: d["totals"].update(cost_usd=0.5))
+    code, report = _report([str(batch), "--ledger", str(LEDGER)], tmp_path)
+    assert code == 1
+    # The ledger check itself must name the run, not only the summary's total.
+    assert any(p.startswith("cost:") for r in report["runs"] for p in r["problems"])
+
+
+def test_a_batch_with_no_summary_is_refused(tmp_path):
+    (tmp_path / "A").mkdir()
+    assert rescore.main([str(tmp_path)]) == 2
+
+
+# --- Hand-checked guarantees ----------------------------------------------------------------------
+
+
+def test_rescoring_writes_nothing_into_the_batch(w_batch, tmp_path):
+    before = {p: p.read_bytes() for p in sorted(w_batch.rglob("*")) if p.is_file()}
+    _w(w_batch, tmp_path)
+    after = {p: p.read_bytes() for p in sorted(w_batch.rglob("*")) if p.is_file()}
+    assert before == after
+
+
+def test_the_script_imports_no_model_sdk_or_network_and_never_reads_the_live_switch():
+    text = SCRIPT.read_text(encoding="utf-8")
+    tree = ast.parse(text)
+    imported = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported |= {a.name.split(".")[0] for a in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported.add(node.module.split(".")[0])
+    assert not imported & {"anthropic", "httpx", "requests", "socket", "urllib3", "aiohttp"}
+    assert "AGENTGUARD_LIVE" not in text

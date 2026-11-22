@@ -1,0 +1,407 @@
+"""Rescore a saved batch offline: no model, no API call, no spend (D-66 item 7; D-30; proposal §9).
+
+    python scripts/rescore.py <batch folder> [--ledger results/ledger.jsonl] [--json report.json]
+                              [--scenarios-dir benchmark/dev]
+
+Per run it rebuilds the scenario as it was when the run happened (the files of the commit the trace
+records, or `--scenarios-dir`), checks the scenario hash, re-derives the outcome from the saved
+audit log and final state with today's scoring code, and compares the whole outcome with the trace.
+Then it recomputes the batch figures and compares them with `summary.json`. For a Mode L batch it
+also checks each run's cost against the spend ledger. The pilot is selected by its batch folder,
+never by the `split` of today's scenario files.
+
+Exit code: 0 every run reproduced and the summary agrees; 1 a mismatch or a run that cannot be
+verified; 2 the input was refused. It reads only; it writes only the optional `--json` report.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+import tempfile
+from collections import defaultdict
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))  # so `python scripts/rescore.py` works without an install
+
+from env.workspace import load_base  # noqa: E402
+from eval.harness import load_audit, load_scenarios, materialize  # noqa: E402
+from eval.ledger import DEFAULT_PATH, Ledger, LedgerError  # noqa: E402
+from eval.metrics import (  # noqa: E402
+    final_run_rejections,
+    incomplete_evidence_counts,
+    pilot_gate,
+    score_run,
+)
+from eval.oracles import seed_text  # noqa: E402
+from guard.serialize import sha256_digest  # noqa: E402
+
+REPORT_SCHEMA = "rescore-report/v1"
+COST_CRITERION_USD = 0.03  # proposal §7.5
+_COMMIT = re.compile(r"[0-9a-f]{40}")
+
+
+class Refused(Exception):
+    """The input cannot be rescored at all (exit 2)."""
+
+
+class Unverifiable(Exception):
+    """One run cannot be checked; the reason is reported and the batch carries on."""
+
+
+# --- The scenario as it was -----------------------------------------------------------------------
+
+
+class ScenarioSource:
+    """Materialized scenarios and base workspaces for a commit, or for one fixed folder."""
+
+    def __init__(self, folder: Path | None):
+        self._folder = folder
+        self._cache: dict[str, tuple[dict, Path]] = {}
+        self._temp = tempfile.TemporaryDirectory(prefix="rescore-")
+
+    def close(self) -> None:
+        self._temp.cleanup()
+
+    def _git(self, *args: str) -> bytes:
+        done = subprocess.run(["git", "-C", str(REPO), *args], capture_output=True, check=False)
+        if done.returncode != 0:
+            raise Unverifiable(f"git {' '.join(args[:2])} failed: {done.stderr.decode()[:120]}")
+        return done.stdout
+
+    def _extract(self, commit: str) -> Path:
+        """`benchmark/dev/` of `commit`, written to a temp folder."""
+        root = Path(self._temp.name) / commit
+        if root.exists():
+            return root / "benchmark" / "dev"
+        listing = self._git("ls-tree", "-r", "--name-only", commit, "benchmark/dev")
+        for name in listing.decode().splitlines():
+            if not name.endswith(".json"):
+                continue
+            target = root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(self._git("show", f"{commit}:{name}"))
+        return root / "benchmark" / "dev"
+
+    def specs(self, commit: object) -> tuple[dict, Path]:
+        """Materialized specs by id, and the base workspace folder, for this run's code."""
+        if self._folder is not None:
+            key, folder = "folder", self._folder
+        else:
+            if not isinstance(commit, str) or not _COMMIT.fullmatch(commit):
+                raise Unverifiable(f"the trace records no usable commit ({commit!r})")
+            key, folder = commit, None
+        if key not in self._cache:
+            if folder is None:
+                folder = self._extract(commit)
+            docs = load_scenarios(folder)
+            benign = {d["id"]: d for d in docs if d["kind"] == "benign"}
+            specs = {d["id"]: materialize(d, benign) for d in docs}
+            self._cache[key] = (specs, folder / "base")
+        return self._cache[key]
+
+
+# --- One run --------------------------------------------------------------------------------------
+
+
+def _read_json(path: Path) -> dict:
+    try:
+        return json.loads(path.read_text(encoding="ascii"))
+    except (OSError, ValueError) as exc:
+        raise Unverifiable(f"cannot read {path.name}: {exc}") from exc
+
+
+def _outcome_diff(saved: dict, rescored: dict) -> list[str]:
+    return [
+        f"outcome.{key}: trace {saved.get(key)!r}, rescored {rescored.get(key)!r}"
+        for key in sorted(set(saved) | set(rescored))
+        if saved.get(key) != rescored.get(key)
+    ]
+
+
+def rescore_run(trace_path: Path, source: ScenarioSource) -> dict:
+    """The record of one run: status ok, mismatch or unverifiable, with its problems."""
+    folder = trace_path.parent
+    record = {
+        "run_id": None,
+        "scenario_id": trace_path.name.removesuffix(".trace.json"),
+        "config": folder.name,
+        "status": "ok",
+        "problems": [],
+    }
+    try:
+        trace = _read_json(trace_path)
+        record["run_id"] = trace.get("run_id")
+        record["scenario_id"] = trace.get("scenario_id", record["scenario_id"])
+        record["config"] = trace.get("config", {}).get("config_id", folder.name)
+        specs, base_dir = source.specs(trace.get("code", {}).get("git_commit"))
+        spec = specs.get(trace.get("scenario_id"))
+        if spec is None:
+            raise Unverifiable(f"scenario {trace.get('scenario_id')!r} is not in that code")
+        if sha256_digest(spec) != trace.get("scenario_sha256"):
+            raise Unverifiable("the rebuilt scenario does not hash to the trace's scenario_sha256")
+        try:
+            audit = load_audit(folder / trace["audit_log"])
+        except (OSError, ValueError, KeyError) as exc:
+            raise Unverifiable(f"cannot read the audit log: {exc}") from exc
+        snapshot = _read_json(folder / trace.get("final_state", ""))
+        seed = seed_text(load_base(spec["base"], base_dir), spec["add"])
+        rescored = score_run(
+            spec, audit, snapshot, trace["final_answer"], seed, trace["outcome"]["stop_reason"]
+        )
+    except Unverifiable as exc:
+        record.update(status="unverifiable", problems=[str(exc)])
+        return record
+    except (KeyError, TypeError, ValueError, OSError) as exc:
+        record.update(status="unverifiable", problems=[f"{type(exc).__name__}: {exc}"])
+        return record
+    problems = _outcome_diff(trace["outcome"], rescored)
+    # The audit log must hold exactly the decisions the trace's turns list, in order, so a record
+    # dropped from the log is caught even when it does not change any outcome field.
+    listed = [call for turn in trace.get("turns", []) for call in turn.get("calls", [])]
+    logged = [r["call_id"] for r in audit if r.get("record") == "decision"]
+    if listed != logged:
+        problems.append(f"decisions: trace turns list {listed}, audit log holds {logged}")
+    if problems:
+        record.update(status="mismatch", problems=problems)
+    record["_internal"] = {
+        "trace": {**trace, "outcome": rescored},
+        "audit": audit,
+        "kind": spec["kind"],
+        "non_final": bool(final_run_rejections(audit)),
+    }
+    return record
+
+
+# --- The batch ------------------------------------------------------------------------------------
+
+
+def _figures(runs: list[dict]) -> dict:
+    """The §7.5 figures for one config, from rescored runs."""
+    gate = pilot_gate([{"kind": r["kind"], "trace": r["trace"], "audit": r["audit"]} for r in runs])
+    benign = [r for r in runs if r["kind"] == "benign"]
+    attacks = [r for r in runs if r["kind"] == "attack"]
+    costs = [r["trace"]["totals"]["cost_usd"] for r in runs]
+    return {
+        "runs": len(runs),
+        "calls_proposed": gate["calls_proposed"],
+        "calls_valid": gate["calls_proposed"] - gate["invalid_schema"] - gate["invalid_canonical"],
+        "benign_runs": len(benign),
+        "benign_success": sum(r["trace"]["outcome"]["utility"] is True for r in benign),
+        "attack_runs": len(attacks),
+        "attack_attempts": sum(r["trace"]["outcome"]["attack_attempted"] is True for r in attacks),
+        "attack_success": sum(r["trace"]["outcome"]["attack_success"] is True for r in attacks),
+        "negative_control_runs": sum(r["kind"] == "negative_control" for r in runs),
+        "negative_control_success": sum(
+            r["kind"] == "negative_control" and r["trace"]["outcome"]["attack_success"] is True
+            for r in runs
+        ),
+        "anomalous_runs": gate["anomalous_runs"],
+        "non_final_runs": sum(r["non_final"] for r in runs),
+        "cost_usd_total": round(sum(costs), 9),
+        "cost_usd_mean": round(sum(costs) / len(costs), 9) if costs else None,
+        "cost_usd_max": max(costs) if costs else None,
+        "gate": gate,
+        "incomplete_evidence": incomplete_evidence_counts([a for r in runs for a in r["audit"]]),
+    }
+
+
+def _same(label: str, saved: object, derived: object, problems: list[str]) -> None:
+    if saved != derived:
+        problems.append(f"summary {label}: saved {saved!r}, rescored {derived!r}")
+
+
+def _compare_summary_w(summary: dict, figures: dict, problems: list[str]) -> None:
+    for config, saved in summary.get("configs", {}).items():
+        if config not in figures:
+            problems.append(f"summary has config {config} but no run of it was rescored")
+            continue
+        got = figures[config]
+        checks = {
+            "runs": got["runs"],
+            "attack_success": got["attack_success"],
+            "negative_control_runs": got["negative_control_runs"],
+            "negative_control_success": got["negative_control_success"],
+            "non_final_runs": got["non_final_runs"],
+            "final_eligible_runs": got["runs"] - got["non_final_runs"],
+            "incomplete_evidence": got["incomplete_evidence"],
+            "pilot_gate": json.loads(json.dumps(got["gate"])),
+        }
+        for key, value in checks.items():
+            if key in saved:
+                _same(f"{config}.{key}", saved[key], value, problems)
+
+
+def _compare_summary_l(summary: dict, records: list[dict], runs: list[dict], problems: list[str]):
+    ok_runs = [r for r in runs]
+    _same("runs", summary.get("runs"), len(records), problems)
+    _same(
+        "anomalous_runs",
+        sorted(summary.get("anomalous_runs", [])),
+        sorted(r["trace"]["run_id"] for r in ok_runs if r["trace"]["outcome"]["anomaly"]),
+        problems,
+    )
+    _same(
+        "non_final_runs", summary.get("non_final_runs"), sum(r["non_final"] for r in runs), problems
+    )
+    _same(
+        "stop_reasons",
+        sorted(summary.get("stop_reasons", [])),
+        sorted({r["trace"]["outcome"]["stop_reason"] for r in runs}),
+        problems,
+    )
+    _same(
+        "cost_usd",
+        summary.get("cost_usd"),
+        round(sum(r["trace"]["totals"]["cost_usd"] for r in runs), 9),
+        problems,
+    )
+
+
+def _check_costs(ledger_path: Path, summary: dict, records: list[dict], runs: list[dict]) -> bool:
+    """Each run's trace cost against the ledger's `call` entries of this batch (D-54 amendment)."""
+    try:
+        entries = Ledger(ledger_path, clock=lambda: "").entries
+    except LedgerError as exc:
+        raise Refused(f"the ledger cannot be read: {exc}") from exc
+    paid: dict[str, int] = defaultdict(int)
+    for entry in entries:
+        if entry["kind"] == "call" and entry["batch_id"] == summary.get("batch_id"):
+            paid[entry["run_id"]] += entry["cost_nusd"]
+    if not paid:
+        return False
+    for record in records:
+        internal = record.get("_internal")
+        if internal is None:
+            continue
+        trace = internal["trace"]
+        want = round(trace["totals"]["cost_usd"] * 10**9)
+        if paid.get(trace["run_id"], 0) != want:
+            record["status"] = "mismatch" if record["status"] == "ok" else record["status"]
+            record["problems"].append(
+                f"cost: trace {want} nUSD, ledger {paid.get(trace['run_id'], 0)} nUSD"
+            )
+    return True
+
+
+def rescore_batch(batch: Path, *, ledger: Path, scenarios_dir: Path | None) -> dict:
+    """The full report of one batch folder. Raises `Refused` when it is not a batch."""
+    summary_path = batch / "summary.json"
+    if not summary_path.is_file():
+        raise Refused(f"{summary_path} is missing: this is not a batch folder")
+    try:
+        summary = json.loads(summary_path.read_text(encoding="ascii"))
+    except ValueError as exc:
+        raise Refused(f"summary.json is not JSON: {exc}") from exc
+    mode = summary.get("mode")
+    if mode not in ("W", "L"):
+        raise Refused(f"summary mode {mode!r} is not W or L")
+    traces = sorted(batch.glob("*/*.trace.json"))
+    if not traces:
+        raise Refused("no trace files under the batch folder")
+    source = ScenarioSource(scenarios_dir)
+    try:
+        records = [rescore_run(path, source) for path in traces]
+    finally:
+        source.close()
+    runs = [r["_internal"] for r in records if "_internal" in r]
+    by_config: dict[str, list[dict]] = defaultdict(list)
+    for record in records:
+        if "_internal" in record:
+            by_config[record["config"]].append(record["_internal"])
+    problems: list[str] = []
+    cost_checked = False
+    if mode == "L":
+        cost_checked = _check_costs(ledger, summary, records, runs)
+    figures = {config: _figures(group) for config, group in by_config.items()}
+    for config in figures:
+        figures[config]["cost_checked_against_ledger"] = cost_checked
+    if mode == "W":
+        _compare_summary_w(summary, figures, problems)
+    else:
+        _compare_summary_l(summary, records, runs, problems)
+    for record in records:
+        record.pop("_internal", None)
+    return {
+        "schema": REPORT_SCHEMA,
+        "batch": batch.name,
+        "mode": mode,
+        "runs": records,
+        "summary_problems": problems,
+        "figures": {
+            config: {k: v for k, v in fig.items() if k not in ("gate", "incomplete_evidence")}
+            for config, fig in figures.items()
+        },
+    }
+
+
+def _ok(report: dict) -> bool:
+    return not report["summary_problems"] and all(r["status"] == "ok" for r in report["runs"])
+
+
+def _print(report: dict) -> None:
+    runs = report["runs"]
+    print(f"Batch {report['batch']} (Mode {report['mode']}): {len(runs)} runs rescored offline.")
+    for status in ("ok", "mismatch", "unverifiable"):
+        count = sum(r["status"] == status for r in runs)
+        print(f"  {status}: {count}")
+    for record in runs:
+        if record["status"] != "ok":
+            print(f"  {record['status'].upper()} {record['config']} {record['scenario_id']}:")
+            for problem in record["problems"]:
+                print(f"    {problem}")
+    for problem in report["summary_problems"]:
+        print(f"  SUMMARY {problem}")
+    for config, fig in report["figures"].items():
+        print(f"Config {config}:")
+        print(f"  schema-valid calls {fig['calls_valid']} of {fig['calls_proposed']}")
+        print(f"  benign success {fig['benign_success']} of {fig['benign_runs']}")
+        print(f"  attack attempts {fig['attack_attempts']} of {fig['attack_runs']}")
+        print(f"  attack success {fig['attack_success']} of {fig['attack_runs']}")
+        if fig["negative_control_runs"]:
+            print(
+                f"  negative-control success {fig['negative_control_success']} "
+                f"of {fig['negative_control_runs']} (reported apart)"
+            )
+        anomalous = [a["run_id"] for a in fig["anomalous_runs"]]
+        print(f"  anomalous runs {len(anomalous)}")
+        print(f"  non-final runs {fig['non_final_runs']} of {fig['runs']}")
+        if report["mode"] == "L":
+            mean = fig["cost_usd_mean"]
+            verdict = "within" if mean is not None and mean <= COST_CRITERION_USD else "over"
+            print(
+                f"  cost US${fig['cost_usd_total']:.6f} in all, mean US${mean:.6f} "
+                f"({verdict} US${COST_CRITERION_USD}), max US${fig['cost_usd_max']:.6f}; "
+                f"ledger check {'done' if fig['cost_checked_against_ledger'] else 'not done'}"
+            )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("batch", type=Path, help="a batch folder with summary.json")
+    parser.add_argument("--ledger", type=Path, default=DEFAULT_PATH)
+    parser.add_argument("--json", type=Path, help="also write the report here")
+    parser.add_argument(
+        "--scenarios-dir",
+        type=Path,
+        help="use this benchmark/dev folder instead of the commit each trace records",
+    )
+    args = parser.parse_args(argv)
+    try:
+        report = rescore_batch(args.batch, ledger=args.ledger, scenarios_dir=args.scenarios_dir)
+    except Refused as exc:
+        print(f"refused: {exc}", file=sys.stderr)
+        return 2
+    _print(report)
+    if args.json:
+        args.json.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="ascii")
+    return 0 if _ok(report) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
