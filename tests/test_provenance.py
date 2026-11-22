@@ -933,12 +933,14 @@ def test_collapsed_decoding_only_lowers_a_label():
 
 def test_collapsed_decoding_shares_the_attempt_budget(monkeypatch):
     """Changed for D-65: the injected value is a per-character constant, not a fixed 60."""
-    monkeypatch.setattr(provenance, "ATTEMPTS_PER_CHAR", 0.1)
+    monkeypatch.setattr(provenance, "ATTEMPTS_PER_CHAR", 0.093)
     calls = []
     real = provenance._decode
     monkeypatch.setattr(provenance, "_decode", lambda s, c: calls.append(c) or real(s, c))
     # "uNN%40b .c" is one run, "uNN%40b", in the source and a different run, "uNN%40b.c", collapsed:
-    # 40 percent candidates in each start text, 80 in all, against a shared budget of about 76.
+    # 40 percent candidates in each start text, 80 in all. The start texts have 439 and 399
+    # characters, so the shared budget is 0.093 * 838 = 77.9: the first text (40.8) finishes and the
+    # collapsed text stops at attempt 77. A budget per text alone would let both finish.
     text = " ".join(f"u{number:02d}%40b .c" for number in range(40))
     _text, _collapsed, _decoded, reason = provenance.build_representations(text)
     assert 40 < len(calls) < 80

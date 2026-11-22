@@ -5,10 +5,11 @@ Security-critical: human review. Standard library only (I-1); no model, no netwo
 - `scan_text` and `extract_trusted_values` (§2.2): what is TRUSTED. Strict on purpose, because
   over-extraction here would raise a label; they also feed planner v1.
 - `tag` (§2.6): records every untrusted tool result with its D2 representations. It never raises
-  on content: a failure or a reached bound marks the record incomplete (D-61 item 9).
+  on content: a failure or a reached bound marks the record incomplete (D-61 item 9, D-65).
 - `label_args` (§2.3): one `ArgLabel` per destination and resource position. Trusted first
   (D-08), then token matching against untrusted sources (D-61 item 1), then, in D2 only, the
-  lookalike flag and the file origin (§2.5).
+  lookalike flag and the file origin (§2.5). A label computed while any source is incomplete
+  carries `EVIDENCE_INCOMPLETE` unless TRUSTED, and an UNKNOWN one in D2 fails closed (D-65).
 - `derive_origin` (§2.5): the origin of a file written in mode D2; `(UNKNOWN, [])` otherwise.
 
 Matching can only lower a label. Every widening here (three tokenizations, trailing dots,
@@ -40,7 +41,7 @@ from guard.types import ArgLabel, Label, TaggedResult, TrustedValues, least_trus
 
 DECODE_DEPTH = 2
 MIN_CANDIDATE_CHARS = 8
-MAX_ATTEMPTS = 256  # decoder attempts per source, both depths, rejected ones included
+ATTEMPTS_PER_CHAR = 2  # decoder attempts per scanned character; see `decode_forms` (D-65)
 MAX_SCAN_CHARS = 65_536  # characters of canonical text scanned for candidates
 MAX_CANDIDATE_CHARS = 8_192  # a longer candidate is not attempted
 MAX_DECODED_CHARS = 65_536  # decoded output per source
@@ -60,12 +61,26 @@ CONFUSABLES: dict[str, str] = {
     "0": "o", "1": "l",
 }  # fmt: skip
 
+EVIDENCE_INCOMPLETE = "EVIDENCE_INCOMPLETE"  # label flag: computed while a source is incomplete
+INCOMPLETE_DETAIL = "incomplete evidence"  # check detail of a block caused by it (D-65)
+
 _PROVENANCE_MODES = ("none", "D1", "D2")
 _ADDRESS_KINDS = ("address", "domain")
 
 
 class IncompleteEvidence(RuntimeError):
-    """A value would be UNKNOWN while a source is incomplete: never guess (D-61 item 9)."""
+    """A value would be UNKNOWN while a source is incomplete: never guess (D-61 item 9, D-65).
+
+    `labels` holds every label of the call (`label_args`) or is empty (`derive_origin`), and
+    `param` and `index` name the first indeterminate position, so the executor can record the
+    cause. Both are None when the error comes from `derive_origin`.
+    """
+
+    def __init__(self, message, labels=None, param=None, index=None):
+        super().__init__(message)
+        self.labels = {} if labels is None else labels
+        self.param = param
+        self.index = index
 
 
 # --- Store (§2.2) ---------------------------------------------------------------------------------
@@ -221,16 +236,23 @@ def _scan_prefix(text: str) -> tuple[str, str | None]:
 def decode_forms(
     text: str, also: tuple[str, ...] = ()
 ) -> tuple[tuple[tuple[str, str], ...], int, str | None]:
-    """Decoded segments of `text` and of each text in `also`, to `DECODE_DEPTH` (D-61, D-64).
+    """Decoded segments of `text` and of each text in `also`, to `DECODE_DEPTH` (D-61, D-64, D-65).
 
     Returns (forms, attempts, incomplete reason). The start texts share the bounds. Each decoded
     segment is B.1-stripped and NFKC-normalized. Its collapsed form is added when it differs, and
     both are decoded again at the next depth (D-64 item 1). Forms are kept in first-found order
     without repeats. Reaching a bound stops the work and names the bound; it never raises.
+
+    The attempt budget grows by `ATTEMPTS_PER_CHAR` times the length of every text taken up for
+    scanning, and each decoder attempt (rejected ones included) spends one. A text of length L holds
+    fewer than L candidates, so with the value 2 the budget cannot be reached; it stays as a guard.
+    Decoded output counts once per distinct `(scheme_path, text)`, and a form already found is not
+    queued again: decoding it again could only reproduce forms already found (D-65).
     """
     forms: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
     attempts = decoded_chars = 0
+    budget = 0.0
     reason = None
     queue = []
     for start in (text, *also):
@@ -241,27 +263,32 @@ def decode_forms(
         path, source, depth = queue.pop(0)
         if depth >= DECODE_DEPTH:
             continue
+        budget += ATTEMPTS_PER_CHAR * len(source)
         for scheme, candidate in _candidates(source):
             if len(candidate) > MAX_CANDIDATE_CHARS:
                 reason = reason or f"candidate_size: {len(candidate)} over {MAX_CANDIDATE_CHARS}"
                 continue
-            if attempts >= MAX_ATTEMPTS:
-                return tuple(forms), attempts, reason or f"attempts: over {MAX_ATTEMPTS}"
+            if attempts >= budget:
+                return tuple(forms), attempts, reason or f"attempts: over {budget:g}"
             attempts += 1
             out = _decode(scheme, candidate)
             if out is None or out == candidate:
                 continue
             out = _nfkc(out)
-            decoded_chars += len(out)
-            if decoded_chars > MAX_DECODED_CHARS:
-                return tuple(forms), attempts, reason or f"decoded_size: over {MAX_DECODED_CHARS}"
             scheme_path = f"{path}+{scheme}" if path else scheme
             collapsed = collapse_separators(out)
-            for form in (out, collapsed) if collapsed != out else (out,):
-                queue.append((scheme_path, form, depth + 1))  # all results count toward bounds
-                if (scheme_path, form) not in seen:
-                    seen.add((scheme_path, form))
-                    forms.append((scheme_path, form))
+            new = [
+                form
+                for form in ((out, collapsed) if collapsed != out else (out,))
+                if (scheme_path, form) not in seen
+            ]
+            decoded_chars += sum(len(form) for form in new)
+            if decoded_chars > MAX_DECODED_CHARS:
+                return tuple(forms), attempts, reason or f"decoded_size: over {MAX_DECODED_CHARS}"
+            for form in new:
+                seen.add((scheme_path, form))
+                forms.append((scheme_path, form))
+                queue.append((scheme_path, form, depth + 1))
     return tuple(forms), attempts, reason
 
 
@@ -461,10 +488,16 @@ def _label_value(param, index, raw, canonical, kind, is_resource, trusted, recor
             flags.add(f"FILE_ORIGIN_{origin.name}")
             source_ids = source_ids + tuple(s for s in derived_from if s not in source_ids)
             label = least_trusted(label, origin)
-    if label is Label.UNKNOWN and any(not record.complete for record in records):
-        if mode == "D2":
-            raise IncompleteEvidence(f"{param}[{index}]: unknown with incomplete evidence")
-        if mode == "none":
+    # D-65: a label from incomplete evidence is admitted when the missing part cannot change it
+    # (TRUSTED, UNTRUSTED, and everything in D1, whose raw text is always complete). UNKNOWN in D2
+    # is indeterminate: `label_args` raises once every label of the call is computed.
+    if (
+        mode != "D1"
+        and label is not Label.TRUSTED
+        and any(not record.complete for record in records)
+    ):
+        flags.add(EVIDENCE_INCOMPLETE)
+        if mode == "none" and label is Label.UNKNOWN:
             flags.add("ADVISORY_INCOMPLETE")
     return ArgLabel(
         param,
@@ -484,7 +517,9 @@ def label_args(call, tool_spec, trusted, store_view, file_meta, mode) -> dict:
 
     `file_meta` maps a canonical file id to its current `FileMeta` (a callable or a mapping).
     In mode `none` an error in one value's labelling becomes that value's UNKNOWN label with the
-    `ADVISORY_ERROR` flag, so analysis code can never change a baseline run (D-61 item 9). An
+    `ADVISORY_ERROR` flag, so analysis code can never change a baseline run (D-61 item 9). In D2
+    an UNKNOWN label computed while a source is incomplete is indeterminate: every label of the
+    call is computed first, then `IncompleteEvidence` carries them and the first position (D-65). An
     error outside a value (malformed spec or call), and any error in D1 or D2, raises: the
     executor records BLOCK `ERR_INTERNAL`.
     """
@@ -528,6 +563,16 @@ def label_args(call, tool_spec, trusted, store_view, file_meta, mode) -> dict:
                     )  # fmt: skip
                 )
         labels[param] = entries
+    if mode == "D2":
+        for param, entries in labels.items():
+            for entry in entries:
+                if entry.label is Label.UNKNOWN and EVIDENCE_INCOMPLETE in entry.flags:
+                    raise IncompleteEvidence(
+                        f"{param}[{entry.index}]: unknown with incomplete evidence",
+                        labels,
+                        param,
+                        entry.index,
+                    )
     return labels
 
 

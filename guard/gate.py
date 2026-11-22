@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from guard.canonical import CanonicalizationError, canonical_address, canonical_file_id
 from guard.config import PROVENANCE_MODES, UNKNOWN_ACTIONS, GuardConfig
+from guard.provenance import EVIDENCE_INCOMPLETE, INCOMPLETE_DETAIL
 from guard.serialize import canonical_json
 from guard.types import (
     CHECK_ORDER,
@@ -374,11 +375,17 @@ def _bound_labels(inp: GateInput) -> tuple[list[ArgLabel], tuple | None]:
 
 
 def _provenance(inp: GateInput) -> CheckResult:
-    """§3.3 item 2: missing, then LOOKALIKE, then UNTRUSTED, then UNKNOWN (D-61 items 8, 10)."""
+    """§3.3 item 2: missing, incomplete evidence, LOOKALIKE, UNTRUSTED, UNKNOWN (D-61, D-65)."""
     name = "provenance"
     labels, failure = _bound_labels(inp)
     if failure is not None:
         return _blocked(name, ReasonCode.ERR_MISSING_LABEL, *failure)
+    for label in labels:
+        # D-65: UNKNOWN from incomplete evidence is indeterminate, never ESCALATE and never a
+        # policy answer. The executor stops such a call before the gate; this is for any caller
+        # that builds a GateInput itself.
+        if label.label is Label.UNKNOWN and EVIDENCE_INCOMPLETE in label.flags:
+            return _blocked(name, _INTERNAL, label.param, label.index, INCOMPLETE_DETAIL)
     for label in labels:
         if "LOOKALIKE" in label.flags:
             return _blocked(name, ReasonCode.PROV_LOOKALIKE, label.param, label.index, "lookalike")

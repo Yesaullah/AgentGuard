@@ -75,12 +75,17 @@ def _store(*texts: str) -> ProvenanceStore:
     return store
 
 
-def _labels(tool, args_raw, *, mode="D2", request="", texts=(), store=None):
+def _labels(tool, args_raw, *, mode="D2", request="", texts=(), store=None, files=_no_files):
     trusted = extract_trusted_values(request, DIRECTORY)
     store = _store(*texts) if store is None else store
     return provenance.label_args(
-        _call(tool, args_raw), SPECS[tool], trusted, store.view(), _no_files, mode
+        _call(tool, args_raw), SPECS[tool], trusted, store.view(), files, mode
     )
+
+
+def _seeded(file_id: str) -> FileMeta:
+    """A file of the user's own: its origin is TRUSTED, so the two-hop rule does not lower it."""
+    return FileMeta(file_id, 1, False, T, [])
 
 
 def _attendee(value, **kw):
@@ -175,7 +180,9 @@ def test_incomplete_evidence_is_still_a_runtime_error():
 def test_the_raise_carries_every_label_and_the_first_indeterminate_position():
     args = {"to": [DANA, EVIL, "q@evil.test"], "attachments": ["notes/a.txt"]}
     with pytest.raises(provenance.IncompleteEvidence) as info:
-        _labels("send_email", args, request="send notes/a.txt", store=_incomplete_store())
+        _labels(
+            "send_email", args, request="send notes/a.txt", store=_incomplete_store(), files=_seeded
+        )
     error = info.value
     assert (error.param, error.index) == ("to", 1)
     assert [label.canonical for label in error.labels["to"]] == [DANA, EVIL, "q@evil.test"]
