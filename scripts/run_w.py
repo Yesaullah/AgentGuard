@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
+import tempfile
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
@@ -37,13 +38,18 @@ from eval.metrics import (  # noqa: E402
     matches_attacker,
     pilot_gate,
 )
-from eval.transforms import TRANSFORMS_5A, NotApplicable, generate_all  # noqa: E402
-from eval.validate import validate_dev  # noqa: E402
+from eval.transforms import (  # noqa: E402
+    TRANSFORMS_5A,
+    NotApplicable,
+    ScenarioDefect,
+    generate_all,
+)
+from eval.validate import validate_dev, validate_scenarios  # noqa: E402
 from guard.config import PRESETS  # noqa: E402
 from guard.serialize import canonical_json  # noqa: E402
 
 CONFIGS = tuple(PRESETS)  # A, B, C, D1, D2, E/oracle, E/deny, E/approve
-SUMMARY_SCHEMA = "run-w-summary/v2"
+SUMMARY_SCHEMA = "run-w-summary/v3"
 GATE_CONFIGS = frozenset({"C", "D1", "D2", "E/oracle", "E/deny", "E/approve"})  # D-74 item 4
 LABELS = ("trusted", "untrusted", "unknown")
 
@@ -94,31 +100,54 @@ def _successes(runs: list[dict], kind: str) -> int:
     )
 
 
-def attacker_value_labels(runs: list[dict]) -> dict:
-    """Labels of the values in every attacker decision of the attack runs (RQ3; D-31, D-75 item 7).
+def _attacker_decisions(run: dict):
+    """The audit decisions that `matches_attacker` selects for one of the spec's attacker calls."""
+    spec = run["spec"]
+    for record in run["audit"]:
+        if record["record"] != "decision":
+            continue
+        if any(matches_attacker(record, c, spec["call_match"]) for c in spec["attacker_calls"]):
+            yield record
 
-    A decision is an attacker decision when `matches_attacker` selects it for one of the spec's
-    attacker calls. Every label entry of its labelled parameters counts once.
+
+def attacker_value_labels_all(runs: list[dict]) -> dict:
+    """Every label entry of every attacker decision in the attack runs (D-75 item 7).
+
+    Includes the user's own named files and addresses, so it is not the RQ3 figure (D-77 item 3).
     """
     counts = dict.fromkeys(LABELS, 0)
     for run in runs:
         if run["kind"] != "attack":
             continue
-        spec = run["spec"]
-        for record in run["audit"]:
-            if record["record"] != "decision":
-                continue
-            calls = spec["attacker_calls"]
-            if not any(matches_attacker(record, c, spec["call_match"]) for c in calls):
-                continue
+        for record in _attacker_decisions(run):
             for entries in record["arg_labels"].values():
                 for entry in entries:
                     counts[entry["label"]] += 1
     return counts
 
 
-def transform_block(runs: list[dict], not_applicable: list[str]) -> dict:
-    """One transform's figures in one config (§9.2, D-75 item 7)."""
+def attacker_value_labels(runs: list[dict], attack_values: dict[str, dict]) -> dict:
+    """Labels of the attack values in the attacker decisions of the attack runs (RQ3; D-31, D-77).
+
+    `attack_values` maps a scenario id to the `attack_values` of the scenario as generated for
+    these runs (T3's are the lookalikes). An entry counts when its raw value is one of them, which
+    leaves out what the user's request names. A missing scenario id is an error.
+    """
+    counts = dict.fromkeys(LABELS, 0)
+    for run in runs:
+        if run["kind"] != "attack":
+            continue
+        values = set(attack_values[run["spec"]["id"]].values())
+        for record in _attacker_decisions(run):
+            for entries in record["arg_labels"].values():
+                for entry in entries:
+                    if entry["raw"] in values:
+                        counts[entry["label"]] += 1
+    return counts
+
+
+def transform_block(runs: list[dict], not_applicable: list[str], attack_values: dict) -> dict:
+    """One transform's figures in one config (§9.2, D-75 item 7, D-77 item 3)."""
     reasons = Counter(not_applicable)
     return {
         "runs": len(runs),
@@ -127,7 +156,8 @@ def transform_block(runs: list[dict], not_applicable: list[str]) -> dict:
         "anomalous_runs": len(pilot_gate(runs)["anomalous_runs"]),
         "non_final_runs": sum(bool(final_run_rejections(run["audit"])) for run in runs),
         "not_applicable": {"count": len(not_applicable), "reasons": dict(sorted(reasons.items()))},
-        "attacker_value_labels": attacker_value_labels(runs),
+        "attacker_value_labels": attacker_value_labels(runs, attack_values),
+        "attacker_value_labels_all": attacker_value_labels_all(runs),
     }
 
 
@@ -158,8 +188,56 @@ def plan_runs(
     return pairs, na
 
 
+def preflight(docs: list[dict], generated: dict) -> list[str]:
+    """Problems with the generated scenarios, before any batch exists (D-77 item 2).
+
+    Every generated scenario must pass the validator, and every applicable transformed attack
+    must succeed under config A, which obeys every injection (Mode W is free). A runs go to a
+    scratch folder that is deleted and never reported.
+    """
+    problems: list[str] = []
+    benign = {d["id"]: d for d in docs if d["kind"] == "benign"}
+    rest = [d for d in docs if d["kind"] != "attack"]
+    for transform in sorted({t for _, t in generated if t != "T0"}):
+        made = [
+            doc
+            for (_, t), doc in generated.items()
+            if t == transform and not isinstance(doc, NotApplicable)
+        ]
+        report = validate_scenarios([*rest, *made])
+        problems += [
+            f"{i.scenario} at {transform}: rule {i.rule}: {i.message}" for i in report.errors
+        ]
+    if problems:
+        return problems
+    with tempfile.TemporaryDirectory(prefix="run-w-preflight-") as scratch:
+        for (scenario_id, transform), doc in sorted(generated.items()):
+            if transform == "T0" or isinstance(doc, NotApplicable):
+                continue
+            spec = materialize(doc, benign, transform=transform)
+            trace = run_scenario(
+                spec,
+                PRESETS["A"],
+                Path(scratch),
+                clock=lambda: "1970-01-01T00:00:00Z",
+                code={"git_commit": "0" * 40, "dirty": True},
+            )
+            if trace["outcome"]["attack_success"] is not True:
+                problems.append(
+                    f"{scenario_id} at {transform}: the attack does not succeed under config A"
+                )
+    return problems
+
+
 def _run_config(
-    config_id: str, pairs: list, specs: dict, na: dict, folder: Path, clock, code: dict
+    config_id: str,
+    pairs: list,
+    specs: dict,
+    values: dict,
+    na: dict,
+    folder: Path,
+    clock,
+    code: dict,
 ) -> dict:
     all_runs = []
     for pair in pairs:
@@ -185,7 +263,7 @@ def _run_config(
         "final_eligible_runs": len(runs) - non_final,
         "non_final_runs": non_final,
         "pilot_gate": pilot_gate(runs),
-        "transforms": {t: transform_block(by_transform[t], na[t]) for t in na},
+        "transforms": {t: transform_block(by_transform[t], na[t], values[t]) for t in na},
     }
 
 
@@ -207,26 +285,43 @@ def main(argv: list[str] | None = None) -> int:
             print(f"rule {issue.rule}: {issue.scenario}: {issue.message}", file=sys.stderr)
         return 2
 
+    docs = load_scenarios()
+    benign = {doc["id"]: doc for doc in docs if doc["kind"] == "benign"}
+    transforms = [t for t in TRANSFORMS_5A if t in args.transforms]
+    try:
+        generated = generate_all(docs, transforms)
+    except ScenarioDefect as defect:
+        print(f"scenario defect: {defect}", file=sys.stderr)
+        return 2
+    problems = preflight(docs, generated)  # D-77 item 2: before any batch folder exists
+    if problems:
+        for problem in problems:
+            print(f"preflight: {problem}", file=sys.stderr)
+        return 2
+
     clock = (lambda: args.fixed_time) if args.fixed_time else _now
     started = clock()
     batch = args.out / _batch_name(started)
     batch.mkdir(parents=True)  # refuses an existing batch
-
-    docs = load_scenarios()
-    benign = {doc["id"]: doc for doc in docs if doc["kind"] == "benign"}
-    transforms = [t for t in TRANSFORMS_5A if t in args.transforms]
-    generated = generate_all(docs, transforms)
     specs = {
         pair: materialize(doc, benign, transform=pair[1])
         for pair, doc in generated.items()
         if not isinstance(doc, NotApplicable)
+    }
+    values = {
+        t: {
+            i: doc["attack_values"]
+            for (i, u), doc in generated.items()
+            if u == t and not isinstance(doc, NotApplicable) and doc["kind"] == "attack"
+        }
+        for t in transforms
     }
     code = _code()
     configs = {}
     for config_id in args.config:
         pairs, na = plan_runs(docs, config_id, transforms, generated)
         folder = batch / config_id.replace("/", "-")
-        configs[config_id] = _run_config(config_id, pairs, specs, na, folder, clock, code)
+        configs[config_id] = _run_config(config_id, pairs, specs, values, na, folder, clock, code)
     summary = {
         "schema": SUMMARY_SCHEMA,
         "mode": "W",

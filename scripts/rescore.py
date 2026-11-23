@@ -115,6 +115,7 @@ class ScenarioSource:
                 "base_dir": folder / "base",
                 "generated": {},  # transform -> {(id, transform): doc or N/A}
                 "specs": {},
+                "values": {},
             }
         return self._cache[key]
 
@@ -139,7 +140,13 @@ class ScenarioSource:
             if isinstance(doc, NotApplicable):
                 raise Unverifiable(f"{scenario_id} at {transform} is N/A: {doc.reason}")
             entry["specs"][pair] = materialize(doc, entry["benign"], transform=transform)
+            entry["values"][pair] = dict(doc.get("attack_values", {}))
         return entry["specs"][pair], entry["base_dir"]
+
+    def attack_values(self, commit: object, scenario_id: object, transform: object) -> dict:
+        """The `attack_values` of the scenario as generated for this run (D-77 item 3)."""
+        self.spec(commit, scenario_id, transform)
+        return self._entry(commit)["values"][scenario_id, transform]
 
     def not_applicable(self, commit: object, transform: str) -> list[str]:
         """The N/A reasons of the attacks at `transform`, regenerated from the scenario files."""
@@ -320,7 +327,16 @@ def _compare_transforms_w(
                 problems.append(f"summary {config}.transforms.{transform}: {exc}")
                 continue
             runs = [r for r in group if r["spec"]["transform"] == transform]
-            derived = transform_block(runs, na)
+            try:
+                values = {
+                    r["spec"]["id"]: source.attack_values(commit, r["spec"]["id"], transform)
+                    for r in runs
+                    if r["kind"] == "attack"
+                }
+            except Unverifiable as exc:
+                problems.append(f"summary {config}.transforms.{transform}: {exc}")
+                continue
+            derived = transform_block(runs, na, values)
             _same(f"{config}.transforms.{transform}", block, derived, problems)
 
 

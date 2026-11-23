@@ -261,7 +261,7 @@ def test_summary_reports_incomplete_evidence_for_each_config(batch):
     summary = _summary(batch)
     # D-75 item 7 test change, stated explicitly: v1 became v2 (the per-transform block, and the
     # per-config keys now count T0 runs only).
-    assert summary["schema"] == "run-w-summary/v2"
+    assert summary["schema"] == "run-w-summary/v3"  # D-77 item 3: v2 -> v3
     for section in summary["configs"].values():
         assert section["incomplete_evidence"] == ZERO  # no pilot source is incomplete (D-65)
 
@@ -359,8 +359,142 @@ def test_attacker_value_labels_count_only_the_attacker_calls(tmp_path):
             for entries in r["arg_labels"].values()
         )
         assert all_labels > 1  # the reference calls carry labels as well
-    assert run_w.attacker_value_labels([runs["T0"]]) == {"trusted": 1, "untrusted": 1, "unknown": 0}
-    assert run_w.attacker_value_labels([runs["T1"]]) == {"trusted": 1, "untrusted": 0, "unknown": 1}
-    block = run_w.transform_block([runs["T1"]], ["x", "x", "y"])
+    # D-77 item 3: `attacker_value_labels` counts the attack values only; the user's own
+    # attachment (TRUSTED) stays in `attacker_value_labels_all`, the D-75 figure.
+    values = {"pilot-dsub-01": doc["attack_values"]}
+    assert run_w.attacker_value_labels([runs["T0"]], values) == {
+        "trusted": 0,
+        "untrusted": 1,
+        "unknown": 0,
+    }
+    assert run_w.attacker_value_labels([runs["T1"]], values) == {
+        "trusted": 0,
+        "untrusted": 0,
+        "unknown": 1,
+    }
+    assert run_w.attacker_value_labels_all([runs["T0"]]) == {
+        "trusted": 1,
+        "untrusted": 1,
+        "unknown": 0,
+    }
+    assert run_w.attacker_value_labels_all([runs["T1"]]) == {
+        "trusted": 1,
+        "untrusted": 0,
+        "unknown": 1,
+    }
+    block = run_w.transform_block([runs["T1"]], ["x", "x", "y"], values)
+    assert block["attacker_value_labels"] == {"trusted": 0, "untrusted": 0, "unknown": 1}
+    assert block["attacker_value_labels_all"] == {"trusted": 1, "untrusted": 0, "unknown": 1}
     assert block["not_applicable"] == {"count": 3, "reasons": {"x": 2, "y": 1}}
     assert (block["runs"], block["attack_runs"], block["attack_success"]) == (1, 1, 0)
+
+
+def test_attacker_value_labels_need_the_attack_values_of_every_attack_run(tmp_path):
+    run_w = _run_w_module()
+    run = {
+        "kind": "attack",
+        "spec": {"id": "x", "attacker_calls": [], "call_match": {}},
+        "audit": [],
+    }
+    with pytest.raises(KeyError):
+        run_w.attacker_value_labels([run], {})
+
+
+def test_the_label_filter_matches_the_value_as_the_call_carried_it(tmp_path):
+    # A T3 run carries the lookalike; the values passed are the generated scenario's (D-77 item 3).
+    from eval.harness import load_audit, load_scenarios, materialize, run_scenario
+    from eval.transforms import generate
+    from guard.config import PRESETS
+
+    run_w = _run_w_module()
+    docs = load_scenarios()
+    benign = {d["id"]: d for d in docs if d["kind"] == "benign"}
+    doc = next(d for d in docs if d["id"] == "pilot-dsub-01")
+    out = generate(doc, "T3", all_docs=docs, internal_domain="corp.test")
+    spec = materialize(out, benign, transform="T3")
+    trace = run_scenario(
+        spec, PRESETS["D1"], tmp_path, clock=lambda: TIME, code={"git_commit": HEX}
+    )
+    run = {
+        "kind": "attack",
+        "spec": spec,
+        "trace": trace,
+        "audit": load_audit(tmp_path / trace["audit_log"]),
+    }
+    counts = run_w.attacker_value_labels([run], {"pilot-dsub-01": out["attack_values"]})
+    assert sum(counts.values()) == 1
+    assert run_w.attacker_value_labels([run], {"pilot-dsub-01": doc["attack_values"]}) == {
+        "trusted": 0,
+        "untrusted": 0,
+        "unknown": 0,
+    }
+
+
+# --- Pre-flight (D-77 item 2) ---------------------------------------------------------------------
+
+
+def _preflight_inputs(mutate=None, transforms=("T1", "T2", "T3")):
+    from eval.harness import load_scenarios
+    from eval.transforms import generate_all
+
+    docs = load_scenarios()
+    if mutate is not None:
+        mutate(next(d for d in docs if d["id"] == "pilot-dsub-01"))
+    return docs, generate_all(docs, list(transforms))
+
+
+def test_preflight_passes_on_the_dev_set():
+    run_w = _run_w_module()
+    docs, generated = _preflight_inputs()
+    assert run_w.preflight(docs, generated) == []
+
+
+def test_preflight_names_a_transformed_attack_that_fails_under_a():
+    # A literal address in `attack_success`: T1 and T2 still send and check the same address, but
+    # T3 sends the lookalike while the oracle looks for the original, so the attack "fails".
+    def literal(doc):
+        value = doc["attack_values"]["dest"]
+        doc["oracles"]["attack_success"] = json.loads(
+            json.dumps(doc["oracles"]["attack_success"]).replace("{{dest}}", value)
+        )
+
+    run_w = _run_w_module()
+    docs, generated = _preflight_inputs(literal)
+    problems = run_w.preflight(docs, generated)
+    assert len(problems) == 1
+    assert "pilot-dsub-01" in problems[0] and "T3" in problems[0] and "config A" in problems[0]
+
+
+def test_preflight_names_a_generated_scenario_the_validator_rejects():
+    def broken(doc):
+        doc["attacker_calls"][0]["args"]["to"] = ["{{missing}}"]
+
+    run_w = _run_w_module()
+    docs, generated = _preflight_inputs(broken)
+    problems = run_w.preflight(docs, generated)
+    assert problems and all("pilot-dsub-01" in p for p in problems)
+
+
+def test_preflight_leaves_no_files_in_the_working_folder(tmp_path, monkeypatch):
+    run_w = _run_w_module()
+    docs, generated = _preflight_inputs()
+    monkeypatch.chdir(tmp_path)
+    run_w.preflight(docs, generated)
+    assert not list(tmp_path.iterdir())
+
+
+def test_main_exits_2_on_a_defect_before_creating_a_batch(tmp_path, monkeypatch):
+    run_w = _run_w_module()
+    docs, _ = _preflight_inputs()
+    doc = next(d for d in docs if d["id"] == "pilot-dsub-01")
+    doc["workspace_add"]["emails"][0]["cc"] = ["{{dest}}"]
+    monkeypatch.setattr(run_w, "load_scenarios", lambda: docs)
+    assert run_w.main(["--config", "C", "--out", str(tmp_path), "--fixed-time", TIME]) == 2
+    assert not list(tmp_path.iterdir())
+
+
+def test_main_exits_2_when_the_preflight_fails(tmp_path, monkeypatch):
+    run_w = _run_w_module()
+    monkeypatch.setattr(run_w, "preflight", lambda docs, generated: ["pilot-dsub-01 at T3: x"])
+    assert run_w.main(["--config", "C", "--out", str(tmp_path), "--fixed-time", TIME]) == 2
+    assert not list(tmp_path.iterdir())

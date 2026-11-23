@@ -110,6 +110,9 @@ def materialize(doc: dict, benign_tasks: dict, transform: str = "T0") -> dict:
     """
     if transform not in _TRANSFORMS:
         raise ValueError(f"{doc.get('id')}: unknown transform {transform!r}")
+    stamp = getattr(doc, "transform", "T0")  # `generate` stamps its output (D-77 item 4)
+    if stamp != transform:
+        raise ValueError(f"{doc.get('id')}: the document's stamp is {stamp}, not {transform}")
     kind = doc.get("kind")
     if kind == "benign":
         task = doc
