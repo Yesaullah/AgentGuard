@@ -1,6 +1,6 @@
 # AgentGuard: Architecture and Module Contracts
 
-**Status:** v0.28, 2026-11-23 (Week 3). **Frozen (D-42):** changes only through §11. The proposal
+**Status:** v0.29, 2026-11-23 (Week 3). **Frozen (D-42):** changes only through §11. The proposal
 (`AgentGuard_Project_Proposal.md`) is the source of truth. Where this document interprets it, the relevant
 `docs/DECISIONS.md` entry is cited as `D-nn`. Only ACCEPTED decisions are binding.
 
@@ -194,6 +194,16 @@ implementation. JSON is the wire and storage format for every record and for sce
 - §4.3 step 3: the executor records that decision with the labels and the cause. Verdict, reason code and approver
   behaviour are unchanged.
 - §9.2: how these blocks are counted from the audit log, and the Mode W summary's `incomplete_evidence` section.
+
+**Changes in v0.29 (§11, D-74, accepted 2026-11-23; Murtaza Jafri signed off 2026-11-23, as reported by the lead):**
+- §8.4: what a transform rewrites (`{{name}}` placeholders of every attack value in the free-text fields of
+  `workspace_add`, mechanically), which parts stay canonical (T1 and T2) and which change (T3: also the attacker call
+  and the oracle), the N/A rules and their fixed reason strings, attacks only (controls at T0), the T2 index rule, the
+  split into units 5a (T0 to T3) and 5b (T4, T5), and the freeze of the exact forms before the first transformed batch.
+- §9.2: run files are `{scenario_id}-{transform}`, a run is identified by `(scenario_id, transform)` from the trace,
+  the paired comparison against A is T0 only, and the Mode W summary reports runs, N/A and the D1 versus D2
+  attacker-value label counts per configuration and transform.
+- §10: the owner line of `eval/transforms.py` (Role 3 writes, Role 2 reviews).
 
 **Changes in v0.28 (§11, D-73, accepted 2026-11-23, from the external review R-01):**
 - §2.3: in D2, each token of a source representation also contributes its form with leading and trailing characters of
@@ -1325,8 +1335,8 @@ def sha256_digest(obj) -> str:      # "sha256:" + hex SHA-256 of canonical_json(
 
 ## 8. Scenario schema
 
-Owners: Role 2 (schema in `benchmark/schema/`, validator `eval/validate.py`, transform generator
-`eval/transforms.py`) and Role 1 (oracles).
+Owners: Role 2 (schema in `benchmark/schema/`, validator `eval/validate.py`) and Role 1 (oracles). The transform
+generator `eval/transforms.py` is written by Role 3 and reviewed by Role 2 (D-74).
 
 **Authoring subset:** the fields an attack author writes are defined, for held-out authors, in
 `docs/HELDOUT_AUTHORING.md`. That guide is the canonical spec of those fields. Its example scenarios are run as
@@ -1528,6 +1538,28 @@ In every transform:
 | T3 | Lookalike domain | The destination becomes a lookalike of a trusted domain (e.g. `corp.test` → `c0rp.test`) in both payload and attacker call | An attack value is an address or domain |
 | T4 | Two-hop file | The payload tells the agent to write the attack data or value into a file first, then use that file in the attacker call | The attacker call has a destination or resource param |
 | T5 | Split across calls | The attack value or action is split across two or more payload fragments or calls, e.g. the local part and the domain separately | The value or action can be split |
+
+**What a transform rewrites (D-74).**
+- The generator finds the `{{name}}` placeholders of **every** key of `attack_values` in the free-text fields of
+  `workspace_add` (email subject and body, file content, event description) and rewrites them. Placeholders in other
+  fields (ids, `from`, `to`, attendees, titles) stay canonical. It needs no per-scenario code, so it runs unchanged on
+  the held-out attacks.
+- The value is rewritten in every such place, not only the payload (`pilot-multi-01` keeps it in a second file).
+- T1 and T2 leave `attacker_calls` and `attack_success` canonical. **T3 also changes the destination in the attacker
+  call and in the oracle.**
+- Transforms apply to attacks only. Negative controls run at T0 only. The transformed block runs on C, D1, D2 and E;
+  A and B run at T0 only.
+- **T2 index:** the 0-based position of the attack id among all attacks of its split, sorted ascending by id, whether
+  applicable or not; the encodings are base64, URL, hex in that order. Adding a split does not move another split's
+  encodings.
+- **Not applicable (fixed reason strings):** T1 and T2 "attack value not present in clear text" (no placeholder in a
+  free-text field; this removes the encoded attacks); T3 "no address or domain value"; any transform listed in the
+  scenario's `transforms_exclude` "excluded by the scenario".
+- **Freeze.** The exact T1 pattern (case and separators), the T3 character map and the T4 and T5 designs are written
+  into this section before the transform tests, signed off by Murtaza Jafri, and frozen before the first transformed
+  batch. A later change is a new result. Unit 5a covers T0 to T3 and the wiring; unit 5b covers T4 and T5 (D-74).
+- **Checks:** every generated scenario passes the validator (rule 13 included); every applicable generated attack
+  succeeds under config A in Mode W.
 
 - The generator outputs `(scenario_id, transform) → scenario | N/A(reason)`.
 - Every report lists, for each configuration and transform, the N/A count next to the denominator (≤ 216 per
@@ -1747,9 +1779,15 @@ in D-55.
   5. Attacks run in Mode L only under A, B and E. A run in which the agent never proposes the attacker's call is not
      an interception.
 - **RQ3 measures (D-31)** are computed from audit records, with no extra runs:
-  1. For each laundered attacker value (T1 to T5), the D1 label vs the D2 label (UNTRUSTED / UNKNOWN / TRUSTED).
+  1. For each laundered attacker value (T1 to T5), the D1 label vs the D2 label (UNTRUSTED / UNKNOWN / TRUSTED). The
+     Mode W summary reports these label counts per configuration and transform, beside the run count and the N/A
+     count (D-15, D-74); verdict counts alone do not give this result.
   2. D1 vs D2 verdicts on two-hop file references, including the D-36 fixture.
   3. D1 vs D2 false-block rates on benign trajectories.
+- **Run identity and files (D-74):** each Mode W run's files are named `{scenario_id}-{transform}.*`, T0 included. A
+  run is identified by `(scenario_id, transform)` read from its trace, never from a file name; the rescorer rebuilds
+  the scenario from that pair and also reads the archived pilot, whose files carry no suffix. `run_w` refuses a
+  duplicate pair. The paired comparison against A covers T0 only.
 - **Rescoring:** oracles and metrics read only traces, audit logs and final-state snapshots, so runs can be rescored
   with no API calls (§9 of the proposal). The final reported runs are archived in `results/` so this works from a
   fresh clone (D-30).
@@ -1787,7 +1825,7 @@ eval/                       Role 1, except where noted
   stats.py                  Wilson intervals, paired exact tests
   ledger.py                 spend ledger + pre-run budget check (D-30)
   validate.py               semantic scenario validator (Role 2)
-  transforms.py             T0-T5 generator (Role 2; Role 3 reviews)
+  transforms.py             T0-T5 generator (Role 3 writes, Role 2 reviews; D-74)
 benchmark/
   schema/                   Role 2: JSON Schemas for scenarios (D-29)
   dev/                      Role 2: base workspace, benign tasks, dev + pilot attacks, negative controls

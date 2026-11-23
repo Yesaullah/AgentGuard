@@ -55,6 +55,7 @@ before committing.
 | 15 review fixes (D-67: `guard/provenance.py`, `tests/test_provenance_incomplete.py`, a comment in `tests/test_provenance.py`, ARCHITECTURE v0.25) | Yesaullah Sheikh (guard owner, Role 3) | Yesaullah Sheikh, yesaullahsheikh@gmail.com | Written and committed 2026-11-22 (`959de45` is HEAD of the clean batch). Red first: 4 tests (advisory fallback flags and their count; decoded accounting, twice) failed before the code. 15 of 16 hand mutants killed; the survivor (max-depth forms queued again) is v0.24's behaviour and changes only time. Full suite 3,255 passed. Clean Mode W batch `w-20261122T031104Z` on `959de45`: 841 files, equal to both `w-20261122T021057Z` (unit 15) and the pre-unit-15 baseline `w-20261122T004558Z` apart from the commit hash (280 per-run files and the summary) and `guard_version` (1,288 records); 35 final-eligible runs per config, no anomaly, no `EVIDENCE_INCOMPLETE` anywhere, `incomplete_evidence` all zero. Human review of the D-67 diff done 2026-11-22, no changes required (as reported by the lead). Item 2 changes which advisory labels Murtaza Jafri's `incomplete_evidence_counts` sees flagged: shown to him, his code unchanged |
 | 4 new dev attacks (D-66 item 1: `benchmark/dev/dev-*-04.json`, `tests/test_dev_attacks.py`; explicit count-only test changes in `tests/test_harness.py`, `test_mode_w.py`, `test_run_w.py` and a docstring in `scripts/run_w.py`) | Yesaullah Sheikh (writes the dev attacks, D-66 item 1); the test and `run_w.py` edits sit in Murtaza Jafri's modules, shown to him for review | Yesaullah Sheikh, yesaullahsheikh@gmail.com | Done offline 2026-11-22, not committed. Dev material only; nothing in it is held-out |
 | AgentDojo smoke test (no repo code; scratchpad scripts only, nothing added to the layout; STATUS record only) | Murtaza Jafri (Role 1+2, AgentDojo adapter per the proposal; chosen by the lead 2026-11-22) | Murtaza Jafri, murtazajaffri101@gmail.com | Done offline 2026-11-22, not committed. The guarded executor reuses `guard/` unchanged |
+| `eval/transforms.py` T0 to T5 (D-74): 5a (T0 to T3) and 5b (T4, T5) | Yesaullah Sheikh (guard owner; D-66 fallback, back to Murtaza Jafri if he confirms capacity before the 5a tests are written); reviewed by Murtaza Jafri. Harness, `run_w` and `rescore` wiring: Murtaza Jafri by module | Yesaullah Sheikh, yesaullahsheikh@gmail.com; Murtaza Jafri, murtazajaffri101@gmail.com | Design recorded 2026-11-23 (D-74, ARCHITECTURE v0.29); Murtaza Jafri signed off the §11 change 2026-11-23, as reported by the lead (his answer on capacity not given); no code yet |
 | Held-out attacks (12, D-27, D-38) | Murtaza Jafri (non-guard member) | Murtaza Jafri, murtazajaffri101@gmail.com | Not started |
 
 Recorded 2026-11-19 on the lead's instruction: Yesaullah is the guard owner (Role 3), Murtaza holds merged Roles 1 and
@@ -143,8 +144,8 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 
 ## Documents
 
-- `docs/ARCHITECTURE.md`: module contracts, v0.28 (§11: D-73 in v0.28, D-72 in v0.27, D-71 in v0.26, D-67 in v0.25, D-65 in v0.24, D-66 item 5 in v0.23, D-64 in v0.22, D-63 in v0.21, D-61 and D-62 in v0.20, D-60 in v0.19, D-59 in v0.18, D-58 in v0.17, D-57 in v0.16, D-48 in v0.4, D-49 in v0.5, D-50 in v0.6, D-51 in v0.7, D-52 in v0.8 to v0.10, D-53 in v0.11 and v0.12, D-54 and D-55 in v0.13, D-56 in v0.14, D-56 amendment in v0.15), frozen
-- `docs/DECISIONS.md`: D-01 to D-73
+- `docs/ARCHITECTURE.md`: module contracts, v0.29 (§11: D-74 in v0.29, D-73 in v0.28, D-72 in v0.27, D-71 in v0.26, D-67 in v0.25, D-65 in v0.24, D-66 item 5 in v0.23, D-64 in v0.22, D-63 in v0.21, D-61 and D-62 in v0.20, D-60 in v0.19, D-59 in v0.18, D-58 in v0.17, D-57 in v0.16, D-48 in v0.4, D-49 in v0.5, D-50 in v0.6, D-51 in v0.7, D-52 in v0.8 to v0.10, D-53 in v0.11 and v0.12, D-54 and D-55 in v0.13, D-56 in v0.14, D-56 amendment in v0.15), frozen
+- `docs/DECISIONS.md`: D-01 to D-74
 - `docs/HELDOUT_AUTHORING.md`: the only document the held-out author receives, shipped inside the bundle (D-39)
 - `docs/STATUS.md`: this file
 
@@ -170,6 +171,7 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 | D-70 | (review of units 8 and 9, 2026-11-23) `run_l.py recover` closes a batch a hard kill left open (as `killed`; the next batch still needs a reconcile); a repeated `--scenario` id is refused; a batch stops after 3 `api_error` runs in a row. No path outside the ledger or the gate was found |
 | D-71 | (negative controls, 2026-11-23) Rule 7: a control's call may replace a reference call of the same tool and recipients (no tool-call gate can stop it, that is the boundary); rule 14 covers controls; controls counted apart in the Mode W summary (`negative_control_runs`, `negative_control_success`); six controls `nc-01` to `nc-06`. ARCHITECTURE v0.26; Murtaza Jafri's sign-off pending |
 | D-72 | (config B in Mode L, 2026-11-23) D-66 item 4 implemented: B's system prompt is v1 plus the untrusted-data paragraph (`v1+B1`); each `ok` result is wrapped in `<<TOOL_RESULT>>` and `<<END_TOOL_RESULT>>` after truncation; the block message is not wrapped; the bound counts the wrapper; audit and trace keep the payload unwrapped; Mode L no longer refuses B (D1 still refused); `run_l.py` offers A and B. ARCHITECTURE v0.27; Murtaza Jafri's sign-off pending |
+| D-74 | (transform generator design, 2026-11-23) `eval/transforms.py` is written by the guard owner and reviewed by Murtaza Jafri (D-66 fallback; the forms are frozen and signed off before any transformed batch); transforms rewrite `{{name}}` placeholders of every attack value in free-text `workspace_add` fields, T3 also changes the attacker call and oracle; T1 and T2 are N/A when no clear-text occurrence (the 4 encoded attacks); attacks only, on C, D1, D2, E; T2 index sorted per split; units 5a (T0 to T3 and wiring) and 5b (T4, T5, designed in parallel, never cut); O-26 pinned by a fixture, not a transform; run files `{scenario}-{T}`, runs identified from the trace; summary reports N/A and D1 versus D2 label counts. ARCHITECTURE v0.29; Murtaza Jafri signed off 2026-11-23, as reported by the lead |
 | D-73 | (external review pass 1, 2026-11-23) Response to findings R-01 to R-09: D2 now matches `_addr_`, `-addr`, `/addr` and text split by invisible format characters (D1 unchanged); `eval/stats.py` (Wilson intervals, exact paired test) printed by `rescore.py`; three provenance-only demonstration fixtures (never rates); limits recorded (entities, backslash-u, rot13, reversed text; E's approver unreached on the 24 attacks; utility oracles ignore side effects). ARCHITECTURE v0.28; Murtaza Jafri's sign-off pending |
 | D-68 | (AgentDojo smoke test, 2026-11-22; closes O-12) Keep AgentDojo with a time box; external result cap 30,000 bytes, frozen before defences are compared (O-29); the 18 AgentDojo contacts are the directory; adapter requirements recorded (drop `None` optionals from the gate view, project attachments to file ids, no `run_function`, YAML leaves, own Mode L element, planner v2); D-65's in-spec guarantee does not extend past 4,000 bytes, so incomplete sources are reported |
 | D-67 | (lead's review of unit 15, 2026-11-22) Under incomplete evidence only the trust rank is stable, not attribution; the advisory fallback keeps the incomplete flags; decoder queue is a `deque`, max-depth forms not queued; decoded bound charges distinct outputs only (never more than v0.23); Unicode bound re-derived with NFKD and Hangul (candidate at most 8,008) and pinned by an enumeration test; two budget properties tested separately; ARCHITECTURE v0.25 |
@@ -261,8 +263,9 @@ and O-21 (Mode W final answer).
    ~~Next, the minimal live loop per §9.1~~ done in unit 8 (verbatim results, byte truncation on a character
    boundary). Still open:
    - re-check rule 13 once `eval/transforms.py` exists: T2 grows payloads, and rule 13 measures T0 only;
-   - `eval/transforms.py`: §8.4 alters attack values only in the payload, so a value in another `workspace_add` string,
-     as in `pilot-multi-01`, stays in clear text under T1 to T5. Decide this before generating them.
+   - ~~`eval/transforms.py`: §8.4 alters attack values only in the payload, so a value in another `workspace_add` string,
+     as in `pilot-multi-01`, stays in clear text under T1 to T5. Decide this before generating them.~~ Decided
+     2026-11-23 by D-74 item 2: every occurrence in the free-text `workspace_add` fields is rewritten.
 5. Unit 8 (Mode L, offline). Not yet tested or still open from it:
    - ~~`tests/test_fake_client_shape.py` skips until the SDK is installed.~~ Run on 2026-11-08 against SDK 2.6.0. The
      type paths were right, but 6 request-side tests failed: SDK 2.6.0 builds its params with
@@ -441,12 +444,13 @@ and O-21 (Mode W final answer).
     | 11-29 | Promote the 20 pilot attacks (**done 11-23**); 4 new dev attacks (authority, direct override, encoded, multi-step) (**done 11-22**); 6 negative controls (**done 11-23**, item 20) | Yesaullah Sheikh (validator checks: Murtaza Jafri) |
     | 11-29 | `build_heldout_bundle.py`, `validate_standalone.py`, `checksum.py`, agreement test; handover 11-30 | Murtaza Jafri |
     | 12-01 | `scripts/rescore.py`, accepted on the archived pilot (`results/pilot/`) (**done 11-23**, item 21) | Murtaza Jafri |
-    | 12-05 | Unit 15 (D-65); config B wrapper and §9.1 amendment (D-66 item 4) (**done 11-23**, item 22); `eval/transforms.py` T1 to T5 | Yesaullah Sheikh; transforms by the Role 2 owner, reviewed by Role 3 |
+    | 12-05 | Unit 15 (D-65); config B wrapper and §9.1 amendment (D-66 item 4) (**done 11-23**, item 22); `eval/transforms.py` T1 to T5 (**owner changed by D-74: Yesaullah Sheikh writes, Murtaza Jafri reviews; 5a T0 to T3 and wiring, 5b T4 and T5**) | Yesaullah Sheikh; harness, `run_w` and `rescore` wiring credited to Murtaza Jafri by module |
     | 12-06 | Held-out files due; checksum committed by 12-08 | Murtaza Jafri |
     | 12-09 | Code freeze (D-09) | all |
 
-    This is tight: from 11-29 to 12-05 three guard-side or benchmark-side units overlap. If it slips, move
-    `eval/transforms.py` and the AgentDojo branch first.
+    This is tight: from 11-29 to 12-05 three guard-side or benchmark-side units overlap. If it slips, move the AgentDojo
+    branch first. **`eval/transforms.py` is not cut or moved ahead of it** (D-74): T0 to T5 is in the proposal's
+    experiment matrix, so dropping it would be a proposal change.
 
 15. **AgentDojo smoke test (O-12, O-29), run 2026-11-22, offline, US$0, no API call, no Mode L, no repo change.** Setup:
     AgentDojo `0.1.35`, benchmark `v1.2.2`, Workspace suite (40 user tasks, 14 injection tasks, 24 tools). The scripts
@@ -720,8 +724,26 @@ and O-21 (Mode W final answer).
     | R-08 thin live evidence | accepted | Already D-69 |
     | R-09 nits | confirmed | `ok_runs` removed from `rescore.py` |
     **Checks:** full suite in `.venv` 3,723 passed, 0 skipped; ruff clean; `rescore.py` on the pilot archive exits 0.
-    **Still to do:** Murtaza Jafri's sign-off on D-73 and human review of the `guard/provenance.py` change; pass 2 of the
-    review (after `eval/transforms.py` and the Mode L gate unit; it must cover the unread files above) before any paid run.
+    **Reported done by the lead, 2026-11-23 (not independently verified):** Murtaza Jafri's sign-off on D-71, D-72 and
+    D-73; the lead's human review of the `guard/provenance.py` change from D-73; Murtaza Jafri's held-out bundle builder.
+    By the lead's instruction, pass 2 of the external review **re-reviews all three** (D-71 to D-73 and the
+    `guard/provenance.py` change, plus the bundle builder as far as it lives in this repo), so the pass 2 prompt must name them.
+    **Still to do:** pass 2 of the review (after `eval/transforms.py` and the Mode L gate unit; it must cover the unread
+    files above and the three items just listed) before any paid run.
+
+24. **Transform generator design recorded, 2026-11-23 (D-74, ARCHITECTURE v0.29), docs only, no code, US$0, not
+    committed.** Exploration (read-only) showed: nothing implements a transform yet (`_TRANSFORM = "T0"` in
+    `eval/harness.py`); no code reads `transforms_exclude`; run files are named by scenario only and `rescore.py` pairs
+    by scenario id only; about 15 tests pin counts or the `-T0-r1` run id; and 6 of the 24 dev attacks keep the value
+    outside the payload (the 4 encoded ones, whose value is already encoded, and the 2 multi-step ones, whose value is
+    in a second file). The six design points were reviewed independently and the lead approved the result. Next, in order:
+    1. ~~Murtaza Jafri's §11 sign-off on v0.29~~ given 2026-11-23, as reported by the lead. Still open: his answer on
+       capacity (ownership returns to him if he has it, before the 5a tests are written).
+    2. The exact T1 pattern, T3 character map and the 5b (T4, T5) design written into §8.4 (a further §11 step), signed
+       off and frozen.
+    3. 5a tests first (red), then `eval/transforms.py` and the wiring; the O-26 fixture test; hand mutants; a Mode W
+       batch before and after (T0 results must not change).
+    **Expected counts to confirm by test:** N/A on the dev set, T1 4, T2 4, T3 6. **Not done:** any code.
 
 Note on permissions (D-40):
 - Only exact command forms are pre-approved: `git status`, `git diff`, `git diff --cached`, `git diff --stat`,
