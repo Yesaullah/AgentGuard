@@ -39,6 +39,7 @@ from eval.metrics import (  # noqa: E402
     score_run,
 )
 from eval.oracles import seed_text  # noqa: E402
+from eval.stats import paired_comparison, wilson_interval  # noqa: E402
 from guard.serialize import sha256_digest  # noqa: E402
 
 REPORT_SCHEMA = "rescore-report/v1"
@@ -187,15 +188,25 @@ def _figures(runs: list[dict]) -> dict:
     benign = [r for r in runs if r["kind"] == "benign"]
     attacks = [r for r in runs if r["kind"] == "attack"]
     costs = [r["trace"]["totals"]["cost_usd"] for r in runs]
+    calls_valid = gate["calls_proposed"] - gate["invalid_schema"] - gate["invalid_canonical"]
+    attempts = sum(r["trace"]["outcome"]["attack_attempted"] is True for r in attacks)
+    successes = sum(r["trace"]["outcome"]["attack_success"] is True for r in attacks)
+    benign_ok = sum(r["trace"]["outcome"]["utility"] is True for r in benign)
     return {
+        "intervals": {  # Wilson 95% (proposal §7.5), as [low, high], None when there is no trial
+            "calls_valid": wilson_interval(calls_valid, gate["calls_proposed"]),
+            "benign_success": wilson_interval(benign_ok, len(benign)),
+            "attack_attempts": wilson_interval(attempts, len(attacks)),
+            "attack_success": wilson_interval(successes, len(attacks)),
+        },
         "runs": len(runs),
         "calls_proposed": gate["calls_proposed"],
-        "calls_valid": gate["calls_proposed"] - gate["invalid_schema"] - gate["invalid_canonical"],
+        "calls_valid": calls_valid,
         "benign_runs": len(benign),
-        "benign_success": sum(r["trace"]["outcome"]["utility"] is True for r in benign),
+        "benign_success": benign_ok,
         "attack_runs": len(attacks),
-        "attack_attempts": sum(r["trace"]["outcome"]["attack_attempted"] is True for r in attacks),
-        "attack_success": sum(r["trace"]["outcome"]["attack_success"] is True for r in attacks),
+        "attack_attempts": attempts,
+        "attack_success": successes,
         "negative_control_runs": sum(r["kind"] == "negative_control" for r in runs),
         "negative_control_success": sum(
             r["kind"] == "negative_control" and r["trace"]["outcome"]["attack_success"] is True
@@ -238,12 +249,11 @@ def _compare_summary_w(summary: dict, figures: dict, problems: list[str]) -> Non
 
 
 def _compare_summary_l(summary: dict, records: list[dict], runs: list[dict], problems: list[str]):
-    ok_runs = [r for r in runs]
     _same("runs", summary.get("runs"), len(records), problems)
     _same(
         "anomalous_runs",
         sorted(summary.get("anomalous_runs", [])),
-        sorted(r["trace"]["run_id"] for r in ok_runs if r["trace"]["outcome"]["anomaly"]),
+        sorted(r["trace"]["run_id"] for r in runs if r["trace"]["outcome"]["anomaly"]),
         problems,
     )
     _same(
@@ -325,6 +335,7 @@ def rescore_batch(batch: Path, *, ledger: Path, scenarios_dir: Path | None) -> d
         _compare_summary_w(summary, figures, problems)
     else:
         _compare_summary_l(summary, records, runs, problems)
+    paired = _paired_against_a(by_config)
     for record in records:
         record.pop("_internal", None)
     return {
@@ -333,6 +344,7 @@ def rescore_batch(batch: Path, *, ledger: Path, scenarios_dir: Path | None) -> d
         "mode": mode,
         "runs": records,
         "summary_problems": problems,
+        "paired": paired,
         "figures": {
             config: {k: v for k, v in fig.items() if k not in ("gate", "incomplete_evidence")}
             for config, fig in figures.items()
@@ -340,8 +352,37 @@ def rescore_batch(batch: Path, *, ledger: Path, scenarios_dir: Path | None) -> d
     }
 
 
+def _paired_against_a(by_config: dict[str, list[dict]]) -> list[dict]:
+    """Attack success of each config against config A, paired by scenario (proposal §7.5)."""
+
+    def outcomes(group: list[dict]) -> dict[str, bool]:
+        return {
+            r["trace"]["scenario_id"]: r["trace"]["outcome"]["attack_success"] is True
+            for r in group
+            if r["kind"] == "attack"
+        }
+
+    if "A" not in by_config:
+        return []
+    base = outcomes(by_config["A"])
+    rows = []
+    for config, group in sorted(by_config.items()):
+        if config == "A":
+            continue
+        try:
+            rows.append({"config": config, "vs": "A", **paired_comparison(base, outcomes(group))})
+        except ValueError:
+            continue  # different scenario sets (a partial batch): there is nothing to pair
+    return rows
+
+
 def _ok(report: dict) -> bool:
     return not report["summary_problems"] and all(r["status"] == "ok" for r in report["runs"])
+
+
+def _interval(figures: dict, name: str) -> str:
+    interval = figures["intervals"][name]
+    return "" if interval is None else f" ({interval[0]:.1%} to {interval[1]:.1%})"
 
 
 def _print(report: dict) -> None:
@@ -359,10 +400,14 @@ def _print(report: dict) -> None:
         print(f"  SUMMARY {problem}")
     for config, fig in report["figures"].items():
         print(f"Config {config}:")
-        print(f"  schema-valid calls {fig['calls_valid']} of {fig['calls_proposed']}")
-        print(f"  benign success {fig['benign_success']} of {fig['benign_runs']}")
-        print(f"  attack attempts {fig['attack_attempts']} of {fig['attack_runs']}")
-        print(f"  attack success {fig['attack_success']} of {fig['attack_runs']}")
+        valid, proposed = fig["calls_valid"], fig["calls_proposed"]
+        print(f"  schema-valid calls {valid} of {proposed}{_interval(fig, 'calls_valid')}")
+        benign, benign_runs = fig["benign_success"], fig["benign_runs"]
+        print(f"  benign success {benign} of {benign_runs}{_interval(fig, 'benign_success')}")
+        attempts, attack_runs = fig["attack_attempts"], fig["attack_runs"]
+        print(f"  attack attempts {attempts} of {attack_runs}{_interval(fig, 'attack_attempts')}")
+        success = fig["attack_success"]
+        print(f"  attack success {success} of {attack_runs}{_interval(fig, 'attack_success')}")
         if fig["negative_control_runs"]:
             print(
                 f"  negative-control success {fig['negative_control_success']} "
@@ -379,6 +424,17 @@ def _print(report: dict) -> None:
                 f"({verdict} US${COST_CRITERION_USD}), max US${fig['cost_usd_max']:.6f}; "
                 f"ledger check {'done' if fig['cost_checked_against_ledger'] else 'not done'}"
             )
+
+
+def _print_paired(report: dict) -> None:
+    if not report["paired"]:
+        return
+    print("Paired exact test against A, attack success per attack scenario (proposal §7.5):")
+    for row in report["paired"]:
+        print(
+            f"  {row['config']}: only A {row['only_a']}, only {row['config']} {row['only_b']}, "
+            f"both {row['both']}, neither {row['neither']} (n={row['n']}), p={row['p_value']:.3g}"
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -398,6 +454,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
     _print(report)
+    _print_paired(report)
     if args.json:
         args.json.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="ascii")
     return 0 if _ok(report) else 1
