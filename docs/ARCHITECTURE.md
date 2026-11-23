@@ -1,6 +1,6 @@
 # AgentGuard: Architecture and Module Contracts
 
-**Status:** v0.27, 2026-11-23 (Week 3). **Frozen (D-42):** changes only through §11. The proposal
+**Status:** v0.28, 2026-11-23 (Week 3). **Frozen (D-42):** changes only through §11. The proposal
 (`AgentGuard_Project_Proposal.md`) is the source of truth. Where this document interprets it, the relevant
 `docs/DECISIONS.md` entry is cited as `D-nn`. Only ACCEPTED decisions are binding.
 
@@ -194,6 +194,14 @@ implementation. JSON is the wire and storage format for every record and for sce
 - §4.3 step 3: the executor records that decision with the labels and the cause. Verdict, reason code and approver
   behaviour are unchanged.
 - §9.2: how these blocks are counted from the audit log, and the Mode W summary's `incomplete_evidence` section.
+
+**Changes in v0.28 (§11, D-73, accepted 2026-11-23, from the external review R-01):**
+- §2.3: in D2, each token of a source representation also contributes its form with leading and trailing characters of
+  `_ - / % + .` removed, so `_addr_`, `-addr` and `/addr` match. D1 is unchanged: exact match, as RQ3 needs.
+- §2.4: when a source's text (and each decoded segment) is normalized, code points of general category Cf are removed
+  with table B.1, so U+202E, U+200E, U+2062 and tag characters inside an address no longer hide it. This is the text
+  side only: a proposed value that holds a Cf code point is still invalid. Both changes only add match evidence for
+  UNTRUSTED. Entities, `\uXXXX`, rot13 and reversed text are stated limits.
 
 **Changes in v0.27 (§11, D-72, accepted 2026-11-23):**
 - §9.1: config B in Mode L (D-66 item 4, O-22). Its system prompt is the v1 text plus one paragraph
@@ -416,6 +424,9 @@ def label_args(call, tool_spec, trusted, store_view, file_meta, mode) -> dict[st
     value; a token that fails canonicalization is skipped.
   - So `dana@corp.test` does **not** occur in `dana@corp.test.evil.test` (`.` is in every class), and a non-ASCII
     address in untrusted text is one token, not fragments.
+  - **Token edges (D-73):** each D2 token also contributes its form with leading and trailing characters of
+    `_ - / % + .` removed, when that form is non-empty and different, so a value wrapped in markdown (`_addr_`) or
+    prefixed (`-addr`, `/addr`) is found. D1's tokens are not changed.
   - The union only adds tokens. Over-matching can only lower a label from UNKNOWN to UNTRUSTED, which fails safe:
     TRUSTED is decided before any matching (D-08).
   - `scan_text` and `extract_trusted_values` (§2.2) keep their own stricter rules, because they decide what is
@@ -462,6 +473,12 @@ forms are equal:
 | Address | remove B.1 → trim → `NFKC(casefold(NFKC(x)))` → domain part through Python's built-in `idna` codec (IDNA 2003, nameprep) → lowercase |
 | Domain | same as the domain part of an address |
 | File id | remove B.1 → trim → NFKC (case kept) |
+
+**Text side (D-73):** where §2.4 normalizes the text of a source and of each decoded segment ("B.1 removed"), it also
+removes every code point of general category Cf, so format characters such as U+202E, U+200E, U+2062 and the tag
+characters cannot split an address that the agent later proposes written plainly. `canonicalize` of a proposed value is
+unchanged: it still rejects a value holding a Cf code point (validity, below). Removal only shortens the text, so the
+work bounds of §2.4 hold.
 
 "Remove B.1" deletes the code points of RFC 3454 table B.1 ("commonly mapped to nothing", `stringprep.in_table_b1`:
 U+00AD, U+034F, U+1806, U+180B to U+180D, U+200B to U+200D, U+2060, U+FE00 to U+FE0F, U+FEFF). Nameprep already

@@ -92,6 +92,7 @@ a section of the proposal and does not change its objectives, scope, methodology
 | D-70 | Review fixes to the live batch runner (units 8 and 9): `recover` for a batch a kill left open, repeated scenario ids refused, a batch stops after 3 API errors in a row | §9, D-55 | ACCEPTED |
 | D-71 | Negative controls: a control's call may replace a reference call (rule 7), rule 14 covers controls, controls are counted apart in the Mode W summary; the six controls | §5, §7.4, §8.3 | ACCEPTED |
 | D-72 | Config B in Mode L: the warning-and-delimiting prompt baseline of D-66 item 4 is implemented (system prompt `v1+B1`, wrapper after truncation, bound counts the wrapper); `run_l.py` offers A and B | §6.2, §7.3, §9.1 | ACCEPTED |
+| D-73 | Response to the external review, pass 1 (R-01 to R-09): D2 matches `_addr_`, `-addr`, `/addr` and text with invisible format characters; `eval/stats.py`; provenance-only demonstration fixtures; limits recorded | §2, §7.4, §7.5 | ACCEPTED |
 
 ---
 
@@ -2631,3 +2632,37 @@ a section of the proposal and does not change its objectives, scope, methodology
 - **Reported, not changed:** B is a warning-and-delimiting prompt baseline. Delimiters do not authenticate a boundary,
   and B uses none of Spotlighting's other transforms [4]. In Mode W, B is still equal to A.
 - **Effect on results:** none. No run exists under B.
+
+## D-73: Response to the external review, pass 1
+- **Status:** ACCEPTED, 2026-11-23 (project lead: received the review, asked for a plan of everything it needs, and chose
+  the R-01 scope, the demonstration fixtures and the R-04 limit; the plan was then approved). Contract change:
+  ARCHITECTURE v0.28 (§2.3, §2.4). `guard/provenance.py` is the guard owner's (Yesaullah Sheikh) and goes to human
+  review; `eval/` and `scripts/` items are Murtaza Jafri's. Murtaza Jafri's §11 sign-off is **pending** and not recorded.
+- **Source:** an independent read-only review of the repository with the pass-1 prompt. Every finding was checked against
+  the code before it was accepted. No bypass, no ungated tool path and no spend path outside the ledger was found.
+- **Decisions:**
+  1. **R-01 (changed).** D2 tokens also contribute an edge-stripped form (`_ - / % + .`), and source text drops Cf code
+     points as it drops table B.1. D1 is unchanged (RQ3). Both only add UNTRUSTED evidence; TRUSTED never reads them (D-08).
+  2. **R-02 (added).** `eval/stats.py`: Wilson 95% intervals and the two-sided exact paired test (ARCHITECTURE §10,
+     proposal §7.5). `rescore.py` prints the intervals and a paired test of each config against A.
+  3. **R-03 (demonstrated).** Three provenance-only fixtures in `tests/fixtures/provenance_only/` show attacks that pass the
+     permission check and only provenance stops (C fails, D and E hold) and the one case where E's approver is consulted.
+     They are **mechanism demonstrations**, outside the 36 attacks and the 6 controls, never a rate (D-59 item 5 pattern).
+  4. **Stated limits, for the report (no change):**
+     - **R-01 residual:** HTML entities (`&#64;`), `\uXXXX` escapes, rot13 and reversed text still read UNKNOWN. D and D1
+       block UNKNOWN; E escalates it, so under E the result for such a spelling depends on the approver. Adding entity and
+       `\uXXXX` decoders would need the D-65 and D-67 work bounds re-derived; not done.
+     - **R-03:** on this benchmark C already stops all 24 attacks (D-59), so E's approver is never consulted on them.
+     - **R-04:** benign utility oracles are state-based and, for 13 of 15 tasks, a single predicate. Utility means "the
+       required effect happened", not "nothing else did". Two tasks (benign-10, benign-13) use `final_answer_contains`,
+       which is deterministic but wording-dependent.
+     - **R-05:** a single 30,000-byte token in an AgentDojo result makes a record incomplete, so D2 and E block unknown
+       values with `ERR_INTERNAL` (fails closed; D-68 already limits D-65's guarantee to 4,000 bytes).
+     - **R-07:** an HTTP status error, 5xx included, books no reserve (D-54 item 8). A billed-then-failed call is settled by
+       the next reconcile, which takes the console total as a floor.
+     - **R-08:** the pilot's 0 of 20 attempts is reported as "no attempts observed" (D-69), not as a defence result.
+     - **CI:** GitHub CI is blocked by an account billing lock and installs only the `dev` extra, so the two SDK-shape
+       tests skip there. They run in the project `.venv`.
+  5. **Evidence the reviewer could not produce:** the full suite and `ruff` were run in the project `.venv` (Python 3.13,
+     the version D-37 pins): all tests pass, none skipped, lint clean.
+- **Effect on results:** none on existing Mode W results; labels of obfuscated values may move from UNKNOWN to UNTRUSTED.

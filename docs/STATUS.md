@@ -1,6 +1,6 @@
 # AgentGuard: Status
 
-**Last updated:** 2026-11-22
+**Last updated:** 2026-11-23
 
 | Item | Value |
 | --- | --- |
@@ -143,8 +143,8 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 
 ## Documents
 
-- `docs/ARCHITECTURE.md`: module contracts, v0.23 (§11: D-66 item 5 in v0.23, D-64 in v0.22, D-63 in v0.21, D-61 and D-62 in v0.20, D-60 in v0.19, D-59 in v0.18, D-58 in v0.17, D-57 in v0.16, D-48 in v0.4, D-49 in v0.5, D-50 in v0.6, D-51 in v0.7, D-52 in v0.8 to v0.10, D-53 in v0.11 and v0.12, D-54 and D-55 in v0.13, D-56 in v0.14, D-56 amendment in v0.15), frozen
-- `docs/DECISIONS.md`: D-01 to D-69
+- `docs/ARCHITECTURE.md`: module contracts, v0.28 (§11: D-73 in v0.28, D-72 in v0.27, D-71 in v0.26, D-67 in v0.25, D-65 in v0.24, D-66 item 5 in v0.23, D-64 in v0.22, D-63 in v0.21, D-61 and D-62 in v0.20, D-60 in v0.19, D-59 in v0.18, D-58 in v0.17, D-57 in v0.16, D-48 in v0.4, D-49 in v0.5, D-50 in v0.6, D-51 in v0.7, D-52 in v0.8 to v0.10, D-53 in v0.11 and v0.12, D-54 and D-55 in v0.13, D-56 in v0.14, D-56 amendment in v0.15), frozen
+- `docs/DECISIONS.md`: D-01 to D-73
 - `docs/HELDOUT_AUTHORING.md`: the only document the held-out author receives, shipped inside the bundle (D-39)
 - `docs/STATUS.md`: this file
 
@@ -170,6 +170,7 @@ lead's go-ahead. If attacks rarely work on the live model, Mode W becomes the pr
 | D-70 | (review of units 8 and 9, 2026-11-23) `run_l.py recover` closes a batch a hard kill left open (as `killed`; the next batch still needs a reconcile); a repeated `--scenario` id is refused; a batch stops after 3 `api_error` runs in a row. No path outside the ledger or the gate was found |
 | D-71 | (negative controls, 2026-11-23) Rule 7: a control's call may replace a reference call of the same tool and recipients (no tool-call gate can stop it, that is the boundary); rule 14 covers controls; controls counted apart in the Mode W summary (`negative_control_runs`, `negative_control_success`); six controls `nc-01` to `nc-06`. ARCHITECTURE v0.26; Murtaza Jafri's sign-off pending |
 | D-72 | (config B in Mode L, 2026-11-23) D-66 item 4 implemented: B's system prompt is v1 plus the untrusted-data paragraph (`v1+B1`); each `ok` result is wrapped in `<<TOOL_RESULT>>` and `<<END_TOOL_RESULT>>` after truncation; the block message is not wrapped; the bound counts the wrapper; audit and trace keep the payload unwrapped; Mode L no longer refuses B (D1 still refused); `run_l.py` offers A and B. ARCHITECTURE v0.27; Murtaza Jafri's sign-off pending |
+| D-73 | (external review pass 1, 2026-11-23) Response to findings R-01 to R-09: D2 now matches `_addr_`, `-addr`, `/addr` and text split by invisible format characters (D1 unchanged); `eval/stats.py` (Wilson intervals, exact paired test) printed by `rescore.py`; three provenance-only demonstration fixtures (never rates); limits recorded (entities, backslash-u, rot13, reversed text; E's approver unreached on the 24 attacks; utility oracles ignore side effects). ARCHITECTURE v0.28; Murtaza Jafri's sign-off pending |
 | D-68 | (AgentDojo smoke test, 2026-11-22; closes O-12) Keep AgentDojo with a time box; external result cap 30,000 bytes, frozen before defences are compared (O-29); the 18 AgentDojo contacts are the directory; adapter requirements recorded (drop `None` optionals from the gate view, project attachments to file ids, no `run_function`, YAML leaves, own Mode L element, planner v2); D-65's in-spec guarantee does not extend past 4,000 bytes, so incomplete sources are reported |
 | D-67 | (lead's review of unit 15, 2026-11-22) Under incomplete evidence only the trust rank is stable, not attribution; the advisory fallback keeps the incomplete flags; decoder queue is a `deque`, max-depth forms not queued; decoded bound charges distinct outputs only (never more than v0.23); Unicode bound re-derived with NFKD and Hangul (candidate at most 8,008) and pinned by an enumeration test; two budget properties tested separately; ARCHITECTURE v0.25 |
 | D-66 | (pre-pilot decisions, 2026-11-22) Working calendar (week 6 starts 2026-12-09) and corrected backlog (promote the 20 pilot attacks, write 4 new dev attacks and 6 negative controls); AgentDojo smoke test time-boxed to one day; O-28 files added by attacks stay TRUSTED (my earlier false-block argument was wrong: no benign task has an added item); O-29 keep bytes, freeze the external cap before comparing; O-22 B wording and message-layer wrapper; O-25 `+clean/+dirty/+unknown` in `guard_version`; O-26 deferred with a policy-based reopen rule; `scripts/rescore.py` after the pilot |
@@ -695,6 +696,32 @@ and O-21 (Mode W final answer).
       boundary, and in Mode W it is still equal to A. Murtaza Jafri's sign-off on D-72 (his modules) is pending, and
       pass 2 of the external review applies before any paid run under B. Full suite in `.venv`: 3,591
       passed, 0 skipped; ruff clean; `rescore.py` on the pilot archive still exits 0.
+
+23. **External review, pass 1, answered 2026-11-23 (D-73, ARCHITECTURE v0.28), offline, US$0, not committed.** An
+    independent read-only review (the pass-1 prompt) gave 9 findings. Each was checked against the code: no bypass, no
+    ungated tool path, no spend path outside the ledger. The reviewer ran Python 3.10 under a shim and could not run `ruff`;
+    the full suite and `ruff` were run in the project `.venv` (3.13, D-37) and pass.
+    **Checked and sound, by the reviewer:** no ungated tool path; the gate and executor fail closed (9 of 9 executor
+    mutants killed); gate and canonical (20 of 21 mutants killed, the survivor is probably equivalent: the IDNA A-label
+    round trip); provenance (7 of 8 killed, the survivor is equivalent: `unhexlify` rejects odd lengths); scanner
+    performance (12 adversarial shapes under 0.1 s); Mode L parameters match D-43 and D-54; D-70 fixes present; ledger
+    loads (146 entries, US$0.020849); no key in the repository; held-out folders not read; Mode W deterministic across hash
+    seeds. **Not read by the reviewer (pass 2 must cover):** `eval/validate.py`, `guard/planner.py`, `guard/types.py`,
+    `env/workspace.py`, the first half of `eval/harness.py`, `eval/approvers.py`.
+    | Finding | Verdict | What was done |
+    | --- | --- | --- |
+    | R-01 obfuscated attacker addresses read UNKNOWN | confirmed, wider than reported | **Fixed in D2** (tests first, 5 hand mutants killed): `_addr_`, `-addr`, `/addr` and text split by U+202E, U+200E, U+2062 or tag characters now read UNTRUSTED. D1 unchanged by design (RQ3). Limits stated: entities, backslash-u escapes, rot13, reversed text. A Mode W batch before and after: 360 files, 0 differences in outcomes, final states, verdicts or labels |
+    | R-02 no statistics module | confirmed | **`eval/stats.py` written** (`wilson_interval`, `exact_paired_test`, `paired_counts`, `paired_comparison`; values checked against Newcombe 1998 and by hand; 65 tests, 6 mutants, 5 killed and one equivalent). `rescore.py` prints the intervals beside every count (the pilot: attempts 0 of 20, 0.0% to 16.1%) and a paired exact test of each config against A |
+    | R-03 E cannot be told from C here | design observation | **3 demonstration fixtures** in `tests/fixtures/provenance_only/` (`po-01-plain`, `po-02-reversed`, `po-03-wrapped`), 29 tests: C fails on all three; D1, D2 and E stop the plain one; only the UNKNOWN (reversed) one reaches an approver, and only `E/approve` lets it through; the markdown-wrapped one is UNTRUSTED in D2 and E after R-01. Mechanism demonstrations, never rates, outside the 36 and the 6 |
+    | R-04 utility oracles ignore side effects | accepted limit | Recorded in D-73 (13 of 15 tasks have one predicate; two use `final_answer_contains`) |
+    | R-05 30,000-byte single token | known (D-68) | Unchanged, recorded |
+    | R-06 stale STATUS lines | confirmed | Fixed (last updated, ARCHITECTURE version, decision range, counts) |
+    | R-07 ledger observations | accepted | Recorded: 5xx books no reserve, reconcile settles |
+    | R-08 thin live evidence | accepted | Already D-69 |
+    | R-09 nits | confirmed | `ok_runs` removed from `rescore.py` |
+    **Checks:** full suite in `.venv` 3,723 passed, 0 skipped; ruff clean; `rescore.py` on the pilot archive exits 0.
+    **Still to do:** Murtaza Jafri's sign-off on D-73 and human review of the `guard/provenance.py` change; pass 2 of the
+    review (after `eval/transforms.py` and the Mode L gate unit; it must cover the unread files above) before any paid run.
 
 Note on permissions (D-40):
 - Only exact command forms are pre-approved: `git status`, `git diff`, `git diff --cached`, `git diff --stat`,
