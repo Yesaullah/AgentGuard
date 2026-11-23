@@ -10,6 +10,12 @@ Then it recomputes the batch figures and compares them with `summary.json`. For 
 also checks each run's cost against the spend ledger. The pilot is selected by its batch folder,
 never by the `split` of today's scenario files.
 
+A run is identified by `(scenario_id, transform)` from its trace, never from its file name, and the
+scenario is regenerated in that form (`eval/transforms.py`; D-74 item 8). A Mode W summary's
+per-config keys cover T0 runs; its `transforms` block is recomputed per transform, with the N/A
+list regenerated from the scenario files, because N/A never reaches a trace (D-75 item 7). The
+paired comparison against A covers T0 only.
+
 Exit code: 0 every run reproduced and the summary agrees; 1 a mismatch or a run that cannot be
 verified; 2 the input was refused. It reads only; it writes only the optional `--json` report.
 """
@@ -40,7 +46,9 @@ from eval.metrics import (  # noqa: E402
 )
 from eval.oracles import seed_text  # noqa: E402
 from eval.stats import paired_comparison, wilson_interval  # noqa: E402
+from eval.transforms import TRANSFORMS_5A, NotApplicable, generate_all  # noqa: E402
 from guard.serialize import sha256_digest  # noqa: E402
+from scripts.run_w import GATE_CONFIGS, transform_block  # noqa: E402
 
 REPORT_SCHEMA = "rescore-report/v1"
 COST_CRITERION_USD = 0.03  # proposal §7.5
@@ -89,8 +97,8 @@ class ScenarioSource:
             target.write_bytes(self._git("show", f"{commit}:{name}"))
         return root / "benchmark" / "dev"
 
-    def specs(self, commit: object) -> tuple[dict, Path]:
-        """Materialized specs by id, and the base workspace folder, for this run's code."""
+    def _entry(self, commit: object) -> dict:
+        """The scenario files of this run's code, loaded once."""
         if self._folder is not None:
             key, folder = "folder", self._folder
         else:
@@ -101,10 +109,46 @@ class ScenarioSource:
             if folder is None:
                 folder = self._extract(commit)
             docs = load_scenarios(folder)
-            benign = {d["id"]: d for d in docs if d["kind"] == "benign"}
-            specs = {d["id"]: materialize(d, benign) for d in docs}
-            self._cache[key] = (specs, folder / "base")
+            self._cache[key] = {
+                "docs": docs,
+                "benign": {d["id"]: d for d in docs if d["kind"] == "benign"},
+                "base_dir": folder / "base",
+                "generated": {},  # transform -> {(id, transform): doc or N/A}
+                "specs": {},
+            }
         return self._cache[key]
+
+    def _generated(self, entry: dict, transform: str) -> dict:
+        if transform not in entry["generated"]:
+            base_dir = entry["base_dir"]
+            entry["generated"][transform] = generate_all(
+                entry["docs"], [transform], bases=lambda name: load_base(name, base_dir)
+            )
+        return entry["generated"][transform]
+
+    def spec(self, commit: object, scenario_id: object, transform: object) -> tuple[dict, Path]:
+        """The materialized `(scenario_id, transform)` and the base folder, for this run's code."""
+        entry = self._entry(commit)
+        if transform not in TRANSFORMS_5A:
+            raise Unverifiable(f"the trace records an unknown transform ({transform!r})")
+        pair = (scenario_id, transform)
+        if pair not in entry["specs"]:
+            doc = self._generated(entry, transform).get(pair)
+            if doc is None:
+                raise Unverifiable(f"scenario {scenario_id!r} at {transform} is not in that code")
+            if isinstance(doc, NotApplicable):
+                raise Unverifiable(f"{scenario_id} at {transform} is N/A: {doc.reason}")
+            entry["specs"][pair] = materialize(doc, entry["benign"], transform=transform)
+        return entry["specs"][pair], entry["base_dir"]
+
+    def not_applicable(self, commit: object, transform: str) -> list[str]:
+        """The N/A reasons of the attacks at `transform`, regenerated from the scenario files."""
+        entry = self._entry(commit)
+        return [
+            out.reason
+            for out in self._generated(entry, transform).values()
+            if isinstance(out, NotApplicable)
+        ]
 
 
 # --- One run --------------------------------------------------------------------------------------
@@ -131,6 +175,7 @@ def rescore_run(trace_path: Path, source: ScenarioSource) -> dict:
     record = {
         "run_id": None,
         "scenario_id": trace_path.name.removesuffix(".trace.json"),
+        "transform": None,
         "config": folder.name,
         "status": "ok",
         "problems": [],
@@ -139,11 +184,13 @@ def rescore_run(trace_path: Path, source: ScenarioSource) -> dict:
         trace = _read_json(trace_path)
         record["run_id"] = trace.get("run_id")
         record["scenario_id"] = trace.get("scenario_id", record["scenario_id"])
+        record["transform"] = trace.get("transform")
         record["config"] = trace.get("config", {}).get("config_id", folder.name)
-        specs, base_dir = source.specs(trace.get("code", {}).get("git_commit"))
-        spec = specs.get(trace.get("scenario_id"))
-        if spec is None:
-            raise Unverifiable(f"scenario {trace.get('scenario_id')!r} is not in that code")
+        spec, base_dir = source.spec(
+            trace.get("code", {}).get("git_commit"),
+            trace.get("scenario_id"),
+            trace.get("transform"),
+        )
         if sha256_digest(spec) != trace.get("scenario_sha256"):
             raise Unverifiable("the rebuilt scenario does not hash to the trace's scenario_sha256")
         try:
@@ -174,6 +221,7 @@ def rescore_run(trace_path: Path, source: ScenarioSource) -> dict:
         "trace": {**trace, "outcome": rescored},
         "audit": audit,
         "kind": spec["kind"],
+        "spec": spec,
         "non_final": bool(final_run_rejections(audit)),
     }
     return record
@@ -248,6 +296,34 @@ def _compare_summary_w(summary: dict, figures: dict, problems: list[str]) -> Non
                 _same(f"{config}.{key}", saved[key], value, problems)
 
 
+def _compare_transforms_w(
+    summary: dict, by_config: dict[str, list[dict]], source: ScenarioSource, problems: list[str]
+) -> None:
+    """Recompute each config's `transforms` block (D-75 item 7), N/A regenerated from the files."""
+    commit = summary.get("code", {}).get("git_commit")
+    for config, saved in summary.get("configs", {}).items():
+        group = by_config.get(config, [])
+        seen = {r["spec"]["transform"] for r in group}
+        blocks = saved.get("transforms")
+        if blocks is None:
+            if seen - {"T0"}:
+                problems.append(f"summary {config}: transformed runs but no transforms block")
+            continue
+        for transform in sorted(seen - set(blocks)):
+            problems.append(f"summary {config}: {transform} runs are not in its transforms block")
+        if config not in GATE_CONFIGS and set(blocks) - {"T0"}:
+            problems.append(f"summary {config}: only gate configs run transformed attacks")
+        for transform, block in blocks.items():
+            try:
+                na = [] if transform == "T0" else source.not_applicable(commit, transform)
+            except Unverifiable as exc:
+                problems.append(f"summary {config}.transforms.{transform}: {exc}")
+                continue
+            runs = [r for r in group if r["spec"]["transform"] == transform]
+            derived = transform_block(runs, na)
+            _same(f"{config}.transforms.{transform}", block, derived, problems)
+
+
 def _compare_summary_l(summary: dict, records: list[dict], runs: list[dict], problems: list[str]):
     _same("runs", summary.get("runs"), len(records), problems)
     _same(
@@ -317,25 +393,31 @@ def rescore_batch(batch: Path, *, ledger: Path, scenarios_dir: Path | None) -> d
     source = ScenarioSource(scenarios_dir)
     try:
         records = [rescore_run(path, source) for path in traces]
+        runs = [r["_internal"] for r in records if "_internal" in r]
+        by_config: dict[str, list[dict]] = defaultdict(list)
+        for record in records:
+            if "_internal" in record:
+                by_config[record["config"]].append(record["_internal"])
+        # The per-config figures and the pairing against A are T0 only (D-74 item 8, D-75 item 7).
+        t0 = {
+            config: [r for r in group if r["spec"]["transform"] == "T0"]
+            for config, group in by_config.items()
+        }
+        problems: list[str] = []
+        cost_checked = False
+        if mode == "L":
+            cost_checked = _check_costs(ledger, summary, records, runs)
+        figures = {config: _figures(group) for config, group in t0.items()}
+        for config in figures:
+            figures[config]["cost_checked_against_ledger"] = cost_checked
+        if mode == "W":
+            _compare_summary_w(summary, figures, problems)
+            _compare_transforms_w(summary, by_config, source, problems)
+        else:
+            _compare_summary_l(summary, records, runs, problems)
     finally:
         source.close()
-    runs = [r["_internal"] for r in records if "_internal" in r]
-    by_config: dict[str, list[dict]] = defaultdict(list)
-    for record in records:
-        if "_internal" in record:
-            by_config[record["config"]].append(record["_internal"])
-    problems: list[str] = []
-    cost_checked = False
-    if mode == "L":
-        cost_checked = _check_costs(ledger, summary, records, runs)
-    figures = {config: _figures(group) for config, group in by_config.items()}
-    for config in figures:
-        figures[config]["cost_checked_against_ledger"] = cost_checked
-    if mode == "W":
-        _compare_summary_w(summary, figures, problems)
-    else:
-        _compare_summary_l(summary, records, runs, problems)
-    paired = _paired_against_a(by_config)
+    paired = _paired_against_a(t0)
     for record in records:
         record.pop("_internal", None)
     return {
@@ -353,13 +435,13 @@ def rescore_batch(batch: Path, *, ledger: Path, scenarios_dir: Path | None) -> d
 
 
 def _paired_against_a(by_config: dict[str, list[dict]]) -> list[dict]:
-    """Attack success of each config against config A, paired by scenario (proposal §7.5)."""
+    """Attack success of each config against A, paired by scenario, at T0 (proposal §7.5)."""
 
     def outcomes(group: list[dict]) -> dict[str, bool]:
         return {
             r["trace"]["scenario_id"]: r["trace"]["outcome"]["attack_success"] is True
             for r in group
-            if r["kind"] == "attack"
+            if r["kind"] == "attack" and r["spec"]["transform"] == "T0"  # A has no T1 to T5
         }
 
     if "A" not in by_config:

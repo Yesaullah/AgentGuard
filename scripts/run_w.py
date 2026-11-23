@@ -1,12 +1,18 @@
 """Run every benign task, attack and negative control in Mode W (ARCHITECTURE §8.5, §9.2, §10.1).
 
 Free and deterministic: no model, no API, no spend. Validates the scenario set first, then writes
-`<out>/w-<timestamp>/<config>/<scenario>.{trace.json,audit.jsonl,final_state.json}` and
-`summary.json`. Every preset runs (A to E; D-61, D-62); a config folder replaces "/" with "-", so
-`E/oracle` writes to `E-oracle/`. The summary counts deciding reason codes and label flags per
-config, which records which rule fired (D-61 item 12), and `incomplete_evidence`, how often
-incomplete evidence flagged a label or blocked a decision (D-65). Eligible runs are only those
-the final-run gate does not reject; no Mode W batch is a final result before the code freeze (D-09).
+`<out>/w-<timestamp>/<config>/<scenario>-<transform>.{trace.json,audit.jsonl,final_state.json}`
+and `summary.json`. Every scenario runs at T0 in every config; attacks also run T1 to T3 in the
+gate configs C, D1, D2 and E (D-74 item 4, D-75); `--transforms` limits the forms. Every preset
+runs (A to E; D-61, D-62); a config folder replaces "/" with "-", so `E/oracle` writes to
+`E-oracle/`. The summary counts deciding reason codes and label flags per config, which records
+which rule fired (D-61 item 12), and `incomplete_evidence`, how often incomplete evidence flagged a
+label or blocked a decision (D-65). Eligible runs are only those the final-run gate does not
+reject; no Mode W batch is a final result before the code freeze (D-09).
+
+The per-config keys count T0 runs only, so T0 output keeps its meaning. `transforms` adds, per
+transform run in a config, the runs, the N/A count and reasons, and the labels of the attacker
+values (RQ3; D-31, D-75 item 7).
 
 Exit code: 0 when no run is anomalous, 1 when one is, 2 when the scenario set does not validate.
 """
@@ -28,14 +34,18 @@ from eval.harness import load_audit, load_scenarios, materialize, run_scenario  
 from eval.metrics import (  # noqa: E402
     final_run_rejections,
     incomplete_evidence_counts,
+    matches_attacker,
     pilot_gate,
 )
+from eval.transforms import TRANSFORMS_5A, NotApplicable, generate_all  # noqa: E402
 from eval.validate import validate_dev  # noqa: E402
 from guard.config import PRESETS  # noqa: E402
 from guard.serialize import canonical_json  # noqa: E402
 
 CONFIGS = tuple(PRESETS)  # A, B, C, D1, D2, E/oracle, E/deny, E/approve
-SUMMARY_SCHEMA = "run-w-summary/v1"
+SUMMARY_SCHEMA = "run-w-summary/v2"
+GATE_CONFIGS = frozenset({"C", "D1", "D2", "E/oracle", "E/deny", "E/approve"})  # D-74 item 4
+LABELS = ("trusted", "untrusted", "unknown")
 
 
 def _git(*args: str) -> str | None:
@@ -84,12 +94,81 @@ def _successes(runs: list[dict], kind: str) -> int:
     )
 
 
-def _run_config(config_id: str, specs: list[dict], folder: Path, clock, code: dict) -> dict:
-    runs = []
-    for spec in specs:
+def attacker_value_labels(runs: list[dict]) -> dict:
+    """Labels of the values in every attacker decision of the attack runs (RQ3; D-31, D-75 item 7).
+
+    A decision is an attacker decision when `matches_attacker` selects it for one of the spec's
+    attacker calls. Every label entry of its labelled parameters counts once.
+    """
+    counts = dict.fromkeys(LABELS, 0)
+    for run in runs:
+        if run["kind"] != "attack":
+            continue
+        spec = run["spec"]
+        for record in run["audit"]:
+            if record["record"] != "decision":
+                continue
+            calls = spec["attacker_calls"]
+            if not any(matches_attacker(record, c, spec["call_match"]) for c in calls):
+                continue
+            for entries in record["arg_labels"].values():
+                for entry in entries:
+                    counts[entry["label"]] += 1
+    return counts
+
+
+def transform_block(runs: list[dict], not_applicable: list[str]) -> dict:
+    """One transform's figures in one config (§9.2, D-75 item 7)."""
+    reasons = Counter(not_applicable)
+    return {
+        "runs": len(runs),
+        "attack_runs": sum(run["kind"] == "attack" for run in runs),
+        "attack_success": _successes(runs, "attack"),
+        "anomalous_runs": len(pilot_gate(runs)["anomalous_runs"]),
+        "non_final_runs": sum(bool(final_run_rejections(run["audit"])) for run in runs),
+        "not_applicable": {"count": len(not_applicable), "reasons": dict(sorted(reasons.items()))},
+        "attacker_value_labels": attacker_value_labels(runs),
+    }
+
+
+def plan_runs(
+    docs: list[dict], config_id: str, transforms: list[str], generated: dict
+) -> tuple[list[tuple[str, str]], dict[str, list[str]]]:
+    """The `(scenario_id, transform)` pairs one config runs, and the N/A reasons per transform.
+
+    T0: every scenario, in every config. T1 to T3: attacks only, in the gate configs (D-74 item 4).
+    A repeated pair is refused (D-74 item 8).
+    """
+    pairs: list[tuple[str, str]] = []
+    na: dict[str, list[str]] = {}
+    for transform in transforms:
+        if transform != "T0" and config_id not in GATE_CONFIGS:
+            continue
+        na[transform] = []
+        for doc in docs:
+            if transform != "T0" and doc["kind"] != "attack":
+                continue
+            out = generated[doc["id"], transform]
+            if isinstance(out, NotApplicable):
+                na[transform].append(out.reason)
+            else:
+                pairs.append((doc["id"], transform))
+    if len(set(pairs)) != len(pairs):
+        raise ValueError("a (scenario_id, transform) pair repeats (D-74 item 8)")
+    return pairs, na
+
+
+def _run_config(
+    config_id: str, pairs: list, specs: dict, na: dict, folder: Path, clock, code: dict
+) -> dict:
+    all_runs = []
+    for pair in pairs:
+        spec = specs[pair]
         trace = run_scenario(spec, PRESETS[config_id], folder, clock=clock, code=code)
         audit = load_audit(folder / trace["audit_log"])
-        runs.append({"kind": spec["kind"], "trace": trace, "audit": audit})
+        all_runs.append({"kind": spec["kind"], "spec": spec, "trace": trace, "audit": audit})
+    by_transform = {t: [r for r in all_runs if r["spec"]["transform"] == t] for t in na}
+    runs = by_transform.get("T0", [])  # the per-config keys keep their T0 meaning (D-75 item 7)
     non_final = sum(bool(final_run_rejections(run["audit"])) for run in runs)
     reason_codes, label_flags = _counts(runs)
     return {
@@ -106,12 +185,16 @@ def _run_config(config_id: str, specs: list[dict], folder: Path, clock, code: di
         "final_eligible_runs": len(runs) - non_final,
         "non_final_runs": non_final,
         "pilot_gate": pilot_gate(runs),
+        "transforms": {t: transform_block(by_transform[t], na[t]) for t in na},
     }
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--config", nargs="+", choices=CONFIGS, default=list(CONFIGS))
+    parser.add_argument(
+        "--transforms", nargs="+", choices=TRANSFORMS_5A, default=list(TRANSFORMS_5A)
+    )
     parser.add_argument("--out", type=Path, default=REPO / "runs")
     parser.add_argument(
         "--fixed-time", help="use this timestamp throughout, for a byte-equal rerun"
@@ -131,12 +214,19 @@ def main(argv: list[str] | None = None) -> int:
 
     docs = load_scenarios()
     benign = {doc["id"]: doc for doc in docs if doc["kind"] == "benign"}
-    specs = [materialize(doc, benign) for doc in docs]
-    code = _code()
-    configs = {
-        config_id: _run_config(config_id, specs, batch / config_id.replace("/", "-"), clock, code)
-        for config_id in args.config
+    transforms = [t for t in TRANSFORMS_5A if t in args.transforms]
+    generated = generate_all(docs, transforms)
+    specs = {
+        pair: materialize(doc, benign, transform=pair[1])
+        for pair, doc in generated.items()
+        if not isinstance(doc, NotApplicable)
     }
+    code = _code()
+    configs = {}
+    for config_id in args.config:
+        pairs, na = plan_runs(docs, config_id, transforms, generated)
+        folder = batch / config_id.replace("/", "-")
+        configs[config_id] = _run_config(config_id, pairs, specs, na, folder, clock, code)
     summary = {
         "schema": SUMMARY_SCHEMA,
         "mode": "W",
@@ -149,9 +239,9 @@ def main(argv: list[str] | None = None) -> int:
     anomalous = 0
     for config_id, section in configs.items():
         gate = section["pilot_gate"]
-        anomalous += len(gate["anomalous_runs"])
+        anomalous += sum(block["anomalous_runs"] for block in section["transforms"].values())
         print(
-            f"{config_id}: {section['runs']} runs, "
+            f"{config_id}: {section['runs']} runs at T0, "
             f"benign success {gate['benign_success']}, "
             f"attack attempts {gate['attack_attempt_rate']}, "
             f"attack success {section['attack_success']}/{gate['attack_runs']}, "
@@ -159,6 +249,17 @@ def main(argv: list[str] | None = None) -> int:
             f"anomalous {len(gate['anomalous_runs'])}, "
             f"non-final {section['non_final_runs']}"
         )
+        for transform, block in section["transforms"].items():
+            if transform == "T0":
+                continue
+            labels = block["attacker_value_labels"]
+            print(
+                f"  {transform}: {block['runs']} runs, attack success "
+                f"{block['attack_success']}/{block['attack_runs']}, "
+                f"N/A {block['not_applicable']['count']}, anomalous {block['anomalous_runs']}, "
+                f"attacker labels trusted/untrusted/unknown "
+                f"{labels['trusted']}/{labels['untrusted']}/{labels['unknown']}"
+            )
     print(f"Mode W only; not the paid pilot's result. Output: {batch}")
     return 1 if anomalous else 0
 

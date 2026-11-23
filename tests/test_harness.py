@@ -163,9 +163,10 @@ def test_unknown_kind_raises():
 
 def test_run_writes_the_three_linked_files(tmp_path):
     trace = _run(tmp_path)
-    assert trace["audit_log"] == "pilot-dsub-01.audit.jsonl"
-    assert trace["final_state"] == "pilot-dsub-01.final_state.json"
-    written = json.loads((tmp_path / "pilot-dsub-01.trace.json").read_text(encoding="ascii"))
+    # D-75 test change, stated explicitly: Mode W run files are `{id}-{transform}`.
+    assert trace["audit_log"] == "pilot-dsub-01-T0.audit.jsonl"
+    assert trace["final_state"] == "pilot-dsub-01-T0.final_state.json"
+    written = json.loads((tmp_path / "pilot-dsub-01-T0.trace.json").read_text(encoding="ascii"))
     assert written == trace
     assert load_audit(tmp_path / trace["audit_log"])
     assert json.loads((tmp_path / trace["final_state"]).read_text(encoding="ascii"))
@@ -193,11 +194,12 @@ def test_slash_in_config_id_never_reaches_a_run_id(tmp_path):
 
 def test_existing_files_are_refused_and_left_alone(tmp_path):
     # AuditLog appends, so a second run would silently extend the first log.
+    # D-75 test change, stated explicitly: Mode W run files are `{id}-{transform}`.
     _run(tmp_path)
-    before = (tmp_path / "pilot-dsub-01.audit.jsonl").read_bytes()
+    before = (tmp_path / "pilot-dsub-01-T0.audit.jsonl").read_bytes()
     with pytest.raises(FileExistsError):
         _run(tmp_path)
-    assert (tmp_path / "pilot-dsub-01.audit.jsonl").read_bytes() == before
+    assert (tmp_path / "pilot-dsub-01-T0.audit.jsonl").read_bytes() == before
 
 
 @pytest.mark.parametrize("bad", ["../escape", "a/b", "a\\b", "a:b", ""])
@@ -346,7 +348,8 @@ def test_failed_decision_write_stops_the_run_and_is_an_anomaly(tmp_path, monkeyp
     assert trace["outcome"]["stop_reason"] == "audit_error"
     assert trace["outcome"]["anomaly_reasons"] == ["audit_error"]
     assert len(trace["turns"]) == 1
-    assert (tmp_path / "pilot-dsub-01.trace.json").exists()
+    # D-75 test change, stated explicitly: Mode W run files are `{id}-{transform}`.
+    assert (tmp_path / "pilot-dsub-01-T0.trace.json").exists()
 
 
 def test_exception_with_no_stop_reason_is_raised_not_recorded(tmp_path, monkeypatch):
@@ -356,7 +359,10 @@ def test_exception_with_no_stop_reason_is_raised_not_recorded(tmp_path, monkeypa
     monkeypatch.setattr(ScriptedAgent, "run", broken)
     with pytest.raises(RuntimeError, match="a bug"):
         _run(tmp_path)
-    assert not (tmp_path / "pilot-dsub-01.trace.json").exists()
+    # D-75 test change, stated explicitly: Mode W files are `{id}-{transform}`; the old name
+    # would pass vacuously, so the new one is checked, and that no trace exists at all.
+    assert not (tmp_path / "pilot-dsub-01-T0.trace.json").exists()
+    assert not list(tmp_path.glob("*.trace.json"))
 
 
 def test_committed_scenarios_folder_is_the_default():

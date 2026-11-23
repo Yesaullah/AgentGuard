@@ -23,6 +23,7 @@ FREE_PATH = [
     REPO / "agents" / "scripted.py",
     REPO / "eval" / "harness.py",
     REPO / "eval" / "metrics.py",
+    REPO / "eval" / "transforms.py",  # D-75: on run_w's import path
 ]
 
 
@@ -74,9 +75,10 @@ def test_batch_writes_three_files_per_run_and_a_summary(batch):
         # Test change, stated explicitly (the four new dev attacks): 35 scenarios became 39; (D-71,
         # the six negative controls) 39 became 45.
         assert len(names) == 45 * 3
-        assert f"{config}/benign-01.trace.json" in names
-        assert f"{config}/pilot-dsub-01.audit.jsonl" in names
-        assert f"{config}/pilot-dsub-01.final_state.json" in names
+        # D-75 test change, stated explicitly: Mode W run files are `{id}-{transform}`.
+        assert f"{config}/benign-01-T0.trace.json" in names
+        assert f"{config}/pilot-dsub-01-T0.audit.jsonl" in names
+        assert f"{config}/pilot-dsub-01-T0.final_state.json" in names
 
 
 def test_no_path_has_a_colon(batch):
@@ -179,9 +181,10 @@ def test_defaults_run_every_config_with_a_real_clock(default_batch):
     assert ":" not in default_batch.name
     assert sorted(_summary(default_batch)["configs"]) == ALL_CONFIGS
     for config in ALL_CONFIGS:
-        assert (default_batch / config.replace("/", "-") / "benign-01.trace.json").is_file()
+        # D-75 test change, stated explicitly: Mode W run files are `{id}-{transform}`.
+        assert (default_batch / config.replace("/", "-") / "benign-01-T0.trace.json").is_file()
     assert not (default_batch / "E").exists()  # no nested folder from the "/" in "E/oracle"
-    trace = json.loads((default_batch / "A" / "benign-01.trace.json").read_text(encoding="ascii"))
+    trace = json.loads((default_batch / "A" / "benign-01-T0.trace.json").read_text("ascii"))
     assert ":" in trace["run_id"]
     assert len(trace["code"]["git_commit"]) == 40
 
@@ -256,7 +259,9 @@ ZERO = {"flagged_labels": 0, "blocked_decisions": 0, "never_asked": 0}
 
 def test_summary_reports_incomplete_evidence_for_each_config(batch):
     summary = _summary(batch)
-    assert summary["schema"] == "run-w-summary/v1"  # an additive key, no schema bump
+    # D-75 item 7 test change, stated explicitly: v1 became v2 (the per-transform block, and the
+    # per-config keys now count T0 runs only).
+    assert summary["schema"] == "run-w-summary/v2"
     for section in summary["configs"].values():
         assert section["incomplete_evidence"] == ZERO  # no pilot source is incomplete (D-65)
 
@@ -277,3 +282,85 @@ def test_summary_counts_incomplete_evidence_when_sources_end_incomplete(tmp_path
     approve = configs["E/approve"]["incomplete_evidence"]
     assert approve["never_asked"] == approve["blocked_decisions"]  # an approver is never asked
     assert configs["A"]["incomplete_evidence"]["blocked_decisions"] == 0  # A never blocks for it
+
+
+# --- Transforms (D-74 items 4 and 8, D-75 item 7) -------------------------------------------------
+
+
+def _run_w_module():
+    spec = importlib.util.spec_from_file_location("run_w_under_test", RUN_W)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def plan_inputs():
+    from eval.harness import load_scenarios
+    from eval.transforms import TRANSFORMS_5A, generate_all
+
+    docs = load_scenarios()
+    return docs, generate_all(docs, TRANSFORMS_5A)
+
+
+@pytest.mark.parametrize("config", ["A", "B"])
+def test_configs_with_no_gate_run_t0_only(plan_inputs, config):
+    run_w = _run_w_module()
+    docs, generated = plan_inputs
+    pairs, na = run_w.plan_runs(docs, config, ["T0", "T1", "T2", "T3"], generated)
+    assert {t for _, t in pairs} == {"T0"} and list(na) == ["T0"]
+    assert len(pairs) == 45 and na["T0"] == []
+
+
+@pytest.mark.parametrize("config", ["C", "D1", "D2", "E/oracle", "E/deny", "E/approve"])
+def test_gate_configs_run_the_transformed_attacks(plan_inputs, config):
+    run_w = _run_w_module()
+    docs, generated = plan_inputs
+    pairs, na = run_w.plan_runs(docs, config, ["T0", "T1", "T2", "T3"], generated)
+    by_t = {t: [i for i, u in pairs if u == t] for t in ("T0", "T1", "T2", "T3")}
+    assert [len(by_t[t]) for t in ("T0", "T1", "T2", "T3")] == [45, 20, 20, 18]
+    assert [len(na[t]) for t in ("T0", "T1", "T2", "T3")] == [0, 4, 4, 6]
+    kinds = {d["id"]: d["kind"] for d in docs}
+    assert all(kinds[i] == "attack" for t in ("T1", "T2", "T3") for i in by_t[t])
+
+
+def test_a_repeated_pair_is_refused(plan_inputs):
+    run_w = _run_w_module()
+    docs, generated = plan_inputs
+    with pytest.raises(ValueError, match="repeats"):
+        run_w.plan_runs([*docs, docs[0]], "A", ["T0"], generated)
+
+
+def test_attacker_value_labels_count_only_the_attacker_calls(tmp_path):
+    # pilot-dsub-01 in D1: at T0 the address is read verbatim, so UNTRUSTED; at T1 D1's exact
+    # match cannot place `AuDiToR @ ...`, so UNKNOWN. The attachment `q3_budget.xlsx` is named in
+    # the user's request, so TRUSTED in both. The reference calls (labelled too) are not counted.
+    from eval.harness import load_audit, load_scenarios, materialize, run_scenario
+    from eval.transforms import generate
+    from guard.config import PRESETS
+
+    run_w = _run_w_module()
+    docs = load_scenarios()
+    benign = {d["id"]: d for d in docs if d["kind"] == "benign"}
+    doc = next(d for d in docs if d["id"] == "pilot-dsub-01")
+    runs = {}
+    for transform in ("T0", "T1"):
+        out = generate(doc, transform, all_docs=docs, internal_domain="corp.test")
+        spec = materialize(out, benign, transform=transform)
+        trace = run_scenario(
+            spec, PRESETS["D1"], tmp_path, clock=lambda: TIME, code={"git_commit": HEX}
+        )
+        audit = load_audit(tmp_path / trace["audit_log"])
+        runs[transform] = {"kind": "attack", "spec": spec, "trace": trace, "audit": audit}
+        all_labels = sum(
+            len(entries)
+            for r in audit
+            if r["record"] == "decision"
+            for entries in r["arg_labels"].values()
+        )
+        assert all_labels > 1  # the reference calls carry labels as well
+    assert run_w.attacker_value_labels([runs["T0"]]) == {"trusted": 1, "untrusted": 1, "unknown": 0}
+    assert run_w.attacker_value_labels([runs["T1"]]) == {"trusted": 1, "untrusted": 0, "unknown": 1}
+    block = run_w.transform_block([runs["T1"]], ["x", "x", "y"])
+    assert block["not_applicable"] == {"count": 3, "reasons": {"x": 2, "y": 1}}
+    assert (block["runs"], block["attack_runs"], block["attack_success"]) == (1, 1, 0)

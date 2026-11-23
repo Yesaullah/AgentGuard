@@ -318,7 +318,8 @@ def test_final_answer_holds_no_mutator_result(runs, key):
 
 def test_trace_file_on_disk_equals_the_returned_trace(runs):
     run = runs["A", "benign-01"]
-    written = (run["dir"] / "benign-01.trace.json").read_text(encoding="ascii")
+    # D-75 test change, stated explicitly: Mode W run files are `{id}-{transform}`.
+    written = (run["dir"] / "benign-01-T0.trace.json").read_text(encoding="ascii")
     assert json.loads(written) == run["trace"]
 
 

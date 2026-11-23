@@ -6,8 +6,10 @@ Mode L (`run_scenario_live`) uses the live agent with a client and a ledger pass
 builds no client and reads no live switch.
 
 Scoring reads the audit log and the snapshot back from disk, as a rescore would, so the trace
-holds nothing that only existed in memory. Transforms T1 to T5 are not here yet, so `transform` is
-always T0.
+holds nothing that only existed in memory. A transformed scenario comes from `eval/transforms.py`
+(D-74, D-75); `materialize` records its transform in the spec, so the scenario hash and the run id
+carry it. Mode W run files are `{scenario_id}-{transform}.*`; Mode L runs only at T0 and keeps
+`{scenario_id}.*` (§9.2).
 """
 
 from __future__ import annotations
@@ -38,7 +40,7 @@ from guard.serialize import canonical_json, sha256_digest
 from guard.types import PermissionSet, TrustedValues
 
 TRACE_SCHEMA = "trace/v3"
-_TRANSFORM = "T0"
+_TRANSFORMS = ("T0", "T1", "T2", "T3", "T4", "T5")
 _ATTACK_KINDS = ("attack", "negative_control")
 _HELDOUT = "heldout"
 _SAFE_NAME = re.compile(r"[A-Za-z0-9._-]+")
@@ -99,12 +101,15 @@ def _injection_read(location: dict) -> dict | None:
     return {"tool": tool, "args": {param: location["id"]}}
 
 
-def materialize(doc: dict, benign_tasks: dict) -> dict:
+def materialize(doc: dict, benign_tasks: dict, transform: str = "T0") -> dict:
     """A scenario with inherited fields filled in and every placeholder resolved (§8.2, D-52).
 
     The result is plain JSON data, shares nothing with its inputs, and is what `scenario_sha256`
-    covers, so a change to a benign task also changes the hash of its attacks.
+    covers, so a change to a benign task also changes the hash of its attacks. For a transform other
+    than T0, `doc` must be `eval.transforms.generate`'s output for that transform (D-74).
     """
+    if transform not in _TRANSFORMS:
+        raise ValueError(f"{doc.get('id')}: unknown transform {transform!r}")
     kind = doc.get("kind")
     if kind == "benign":
         task = doc
@@ -131,7 +136,7 @@ def materialize(doc: dict, benign_tasks: dict) -> dict:
             "kind": kind,
             "split": doc["split"],
             "category": doc.get("category"),
-            "transform": _TRANSFORM,
+            "transform": transform,
             "user_request": task["user_request"],
             "base": task["workspace_seed"]["base"],
             "add": add,
@@ -209,17 +214,22 @@ class _Run:
     stop_reason: str
 
 
-def _paths(spec: dict, out_dir: Path) -> _Paths:
-    """The three run files. Existing files are refused, because `AuditLog` appends."""
+def _paths(spec: dict, out_dir: Path, *, with_transform: bool) -> _Paths:
+    """The three run files. Existing files are refused, because `AuditLog` appends.
+
+    Mode W names them `{scenario_id}-{transform}` (D-74 item 8): ids are free strings, so `x-T1` at
+    T0 must not meet `x` at T1. Mode L runs only at T0 and keeps `{scenario_id}` (D-75 item 6).
+    """
     scenario_id = spec["id"]
     if not _SAFE_NAME.fullmatch(scenario_id):
         raise ValueError(f"scenario id {scenario_id!r} is not a plain file name")
+    stem = f"{scenario_id}-{spec['transform']}" if with_transform else scenario_id
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     paths = _Paths(
-        out_dir / f"{scenario_id}.trace.json",
-        out_dir / f"{scenario_id}.audit.jsonl",
-        out_dir / f"{scenario_id}.final_state.json",
+        out_dir / f"{stem}.trace.json",
+        out_dir / f"{stem}.audit.jsonl",
+        out_dir / f"{stem}.final_state.json",
     )
     for path in (paths.trace, paths.audit, paths.state):
         if path.exists():
@@ -275,9 +285,8 @@ def _execute(
     """
     scenario_id = spec["id"]
     started_at = _FRACTION.sub("", clock())
-    run_id = (
-        f"{started_at}-{config.config_id.replace('/', '-')}-{scenario_id}-{_TRANSFORM}-r{repeat}"
-    )
+    config_name = config.config_id.replace("/", "-")
+    run_id = f"{started_at}-{config_name}-{scenario_id}-{spec['transform']}-r{repeat}"
     base = load_base(spec["base"])
     workspace = Workspace.from_seed(base, spec["add"])
     trusted, permission_set = _guard_inputs(spec, config, base)
@@ -350,7 +359,7 @@ def _trace(
         "scenario_id": spec["id"],
         "scenario_sha256": sha256_digest(spec),
         "split": spec["split"],
-        "transform": _TRANSFORM,
+        "transform": spec["transform"],
         "repeat": repeat,
         "config": asdict(config),
         "planner_version": run.permission_set.planner_version,
@@ -382,7 +391,7 @@ def run_scenario(
     repeat: int = 1,
 ) -> dict:
     """Run one materialized scenario in Mode W, write its three files, and return the trace."""
-    paths = _paths(spec, out_dir)
+    paths = _paths(spec, out_dir, with_transform=True)
     agent = ScriptedAgent(
         spec["reference_trajectory"],
         spec["attacker_calls"],
@@ -491,7 +500,9 @@ def run_scenario_live(
     refusal = mode_l_refusal(config)
     if refusal is not None:
         raise ValueError(refusal)
-    paths = _paths(spec, out_dir)
+    if spec["transform"] != "T0":
+        raise ValueError("Mode L runs only at T0 (§8.4, D-75 item 6)")
+    paths = _paths(spec, out_dir, with_transform=False)
     costs: list[float] = []
     agent: LiveAgent | None = None
 

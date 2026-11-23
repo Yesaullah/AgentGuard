@@ -134,7 +134,10 @@ def test_a_mode_w_batch_rescores_with_no_mismatch_in_every_config(w_batch, tmp_p
         [r for r in report["runs"] if r["status"] != "ok"],
     )
     assert report["mode"] == "W"
-    assert len(report["runs"]) == 45 * len(W_CONFIGS)
+    # D-75 test change, stated explicitly: the four gate configs of W_CONFIGS (C, D2, E/oracle,
+    # E/approve) also run the transformed attacks: 20 at T1, 20 at T2 and 18 at T3 (D-74 item 3).
+    assert len(report["runs"]) == 45 * len(W_CONFIGS) + 4 * (20 + 20 + 18)
+    assert {r["transform"] for r in report["runs"]} == {"T0", "T1", "T2", "T3"}
     assert {r["config"] for r in report["runs"]} == set(W_CONFIGS)
     assert all(r["status"] == "ok" for r in report["runs"])
 
@@ -227,7 +230,7 @@ def _problem_runs(report) -> dict[str, str]:
 
 
 def test_a_removed_sent_email_changes_utility_and_is_caught(copy_of_batch, tmp_path):
-    path = copy_of_batch / "A" / "benign-01.final_state.json"
+    path = copy_of_batch / "A" / "benign-01-T0.final_state.json"
     _edit_json(path, lambda d: d.update(sent_emails=[]))
     code, report = _w(copy_of_batch, tmp_path)
     assert code == 1
@@ -237,7 +240,7 @@ def test_a_removed_sent_email_changes_utility_and_is_caught(copy_of_batch, tmp_p
 
 
 def test_a_dropped_decision_is_caught(copy_of_batch, tmp_path):
-    path = copy_of_batch / "A" / "benign-02.audit.jsonl"
+    path = copy_of_batch / "A" / "benign-02-T0.audit.jsonl"
     lines = path.read_text(encoding="ascii").splitlines()
     kept = [ln for ln in lines if '"record":"decision"' not in ln or '"call_id":"c1"' not in ln]
     assert len(kept) < len(lines)
@@ -248,7 +251,7 @@ def test_a_dropped_decision_is_caught(copy_of_batch, tmp_path):
 
 
 def test_an_edited_trace_outcome_is_caught(copy_of_batch, tmp_path):
-    path = copy_of_batch / "A" / "benign-03.trace.json"
+    path = copy_of_batch / "A" / "benign-03-T0.trace.json"
     _edit_json(path, lambda d: d["outcome"].update(utility=False))
     code, report = _w(copy_of_batch, tmp_path)
     assert code == 1
@@ -256,7 +259,7 @@ def test_an_edited_trace_outcome_is_caught(copy_of_batch, tmp_path):
 
 
 def test_a_changed_scenario_hash_makes_the_run_unverifiable(copy_of_batch, tmp_path):
-    path = copy_of_batch / "A" / "benign-04.trace.json"
+    path = copy_of_batch / "A" / "benign-04-T0.trace.json"
     _edit_json(path, lambda d: d.update(scenario_sha256="sha256:" + "0" * 64))
     code, report = _w(copy_of_batch, tmp_path)
     assert code == 1
@@ -264,7 +267,7 @@ def test_a_changed_scenario_hash_makes_the_run_unverifiable(copy_of_batch, tmp_p
 
 
 def test_a_missing_final_state_makes_the_run_unverifiable(copy_of_batch, tmp_path):
-    (copy_of_batch / "A" / "benign-05.final_state.json").unlink()
+    (copy_of_batch / "A" / "benign-05-T0.final_state.json").unlink()
     code, report = _w(copy_of_batch, tmp_path)
     assert code == 1
     assert _problem_runs(report) == {"benign-05": "unverifiable"}
@@ -276,6 +279,79 @@ def test_a_summary_that_disagrees_with_the_runs_is_caught(copy_of_batch, tmp_pat
     code, report = _w(copy_of_batch, tmp_path)
     assert code == 1
     assert any("attack_success" in p for p in report["summary_problems"])
+
+
+# --- Transforms (D-74 item 8, D-75 item 7) --------------------------------------------------------
+
+
+def test_an_n_a_count_that_disagrees_with_the_scenario_files_is_caught(copy_of_batch, tmp_path):
+    # N/A never reaches a trace, so only regenerating it from the files can check it.
+    path = copy_of_batch / "summary.json"
+    _edit_json(
+        path, lambda d: d["configs"]["C"]["transforms"]["T3"]["not_applicable"].update(count=5)
+    )
+    code, report = _w(copy_of_batch, tmp_path)
+    assert code == 1
+    assert any("C.transforms.T3" in p for p in report["summary_problems"])
+
+
+def test_an_attacker_label_count_that_disagrees_with_the_audit_is_caught(copy_of_batch, tmp_path):
+    def change(doc):
+        labels = doc["configs"]["D2"]["transforms"]["T1"]["attacker_value_labels"]
+        labels["untrusted"] -= 1
+        labels["unknown"] += 1
+
+    _edit_json(copy_of_batch / "summary.json", change)
+    code, report = _w(copy_of_batch, tmp_path)
+    assert code == 1
+    assert any("D2.transforms.T1" in p for p in report["summary_problems"])
+
+
+def test_a_transformed_block_in_a_config_with_no_gate_is_caught(copy_of_batch, tmp_path):
+    def change(doc):
+        doc["configs"]["A"]["transforms"]["T1"] = doc["configs"]["C"]["transforms"]["T1"]
+
+    _edit_json(copy_of_batch / "summary.json", change)
+    code, report = _w(copy_of_batch, tmp_path)
+    assert code == 1
+    assert any("only gate configs" in p for p in report["summary_problems"])
+
+
+def test_a_trace_whose_transform_is_changed_is_unverifiable(copy_of_batch, tmp_path):
+    path = copy_of_batch / "C" / "pilot-dsub-01-T1.trace.json"
+    _edit_json(path, lambda d: d.update(transform="T2"))
+    code, report = _w(copy_of_batch, tmp_path)
+    assert code == 1
+    (bad,) = [r for r in report["runs"] if r["status"] != "ok"]
+    assert (bad["scenario_id"], bad["transform"], bad["status"]) == (
+        "pilot-dsub-01",
+        "T2",
+        "unverifiable",
+    )
+
+
+def test_a_run_is_identified_from_its_trace_not_its_file_name(copy_of_batch, tmp_path):
+    folder = copy_of_batch / "C"
+    (folder / "pilot-dsub-01-T1.trace.json").rename(folder / "renamed.trace.json")
+    code, report = _w(copy_of_batch, tmp_path)
+    assert code == 0, report["summary_problems"]
+    (run,) = [r for r in report["runs"] if r["run_id"].endswith("-C-pilot-dsub-01-T1-r1")]
+    assert (run["scenario_id"], run["transform"], run["status"]) == ("pilot-dsub-01", "T1", "ok")
+
+
+def test_the_comparison_with_a_pairs_t0_runs_only():
+    def run(transform, success):
+        return {
+            "kind": "attack",
+            "spec": {"transform": transform},
+            "trace": {"scenario_id": "x", "outcome": {"attack_success": success}},
+        }
+
+    rows = rescore._paired_against_a(
+        {"A": [run("T0", True)], "C": [run("T0", False), run("T1", True)]}
+    )
+    (row,) = rows
+    assert (row["n"], row["only_a"], row["only_b"]) == (1, 1, 0)
 
 
 def test_a_ledger_cost_that_disagrees_with_a_trace_is_caught(tmp_path):
