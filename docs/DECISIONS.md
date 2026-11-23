@@ -2757,6 +2757,13 @@ a section of the proposal and does not change its objectives, scope, methodology
      **succeeds under config A** in Mode W (A always obeys, so a failure means the transform broke the scenario; this
      matters most for the T3 oracle). D-59 item 1's reading is checked on the generated scenarios: T1 and T2 attacker
      calls equal T0's, and T3's carry a lookalike.
+- **Amended 2026-11-23 (item 1, owner):** Murtaza Jafri confirmed he has the capacity, as reported by the lead, so the
+  condition in item 1 is met before any 5a test exists. **Murtaza Jafri (Role 2) writes `eval/transforms.py` and its
+  tests, and the guard owner (Role 3) reviews it**, as D-66 item 1 first assigned. The freeze in item 1 stays, with the
+  roles turned round: the exact forms are written into §8.4 before the tests and are signed off by the guard owner
+  before the first transformed batch. The conflict of interest it controlled is gone; the freeze still keeps the forms
+  from being tuned after a result. The D-66 amendment line of the same date that names the guard owner as writer is
+  superseded by this line; its withdrawal of the "move `eval/transforms.py` first" rule stands.
 - **Not decided here:** the exact T1 pattern, the T3 character map and the T4 and T5 designs (items 1 and 6: they are
   written into §8.4 first, signed off, and frozen before the first transformed batch); whether T4 applies to
   `delete_file` attacks.

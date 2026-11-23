@@ -203,7 +203,9 @@ implementation. JSON is the wire and storage format for every record and for sce
 - §9.2: run files are `{scenario_id}-{transform}`, a run is identified by `(scenario_id, transform)` from the trace,
   the paired comparison against A is T0 only, and the Mode W summary reports runs, N/A and the D1 versus D2
   attacker-value label counts per configuration and transform.
-- §10: the owner line of `eval/transforms.py` (Role 3 writes, Role 2 reviews).
+- §10: the owner line of `eval/transforms.py`.
+- **Amended the same day (D-74 amendment):** Murtaza Jafri confirmed capacity, so Role 2 writes `eval/transforms.py`
+  and Role 3 reviews it (the owner lines in §8.3 and §10 are as before v0.29). No other v0.29 text changes.
 
 **Changes in v0.28 (§11, D-73, accepted 2026-11-23, from the external review R-01):**
 - §2.3: in D2, each token of a source representation also contributes its form with leading and trailing characters of
@@ -1336,7 +1338,7 @@ def sha256_digest(obj) -> str:      # "sha256:" + hex SHA-256 of canonical_json(
 ## 8. Scenario schema
 
 Owners: Role 2 (schema in `benchmark/schema/`, validator `eval/validate.py`) and Role 1 (oracles). The transform
-generator `eval/transforms.py` is written by Role 3 and reviewed by Role 2 (D-74).
+generator `eval/transforms.py` is written by Role 2 and reviewed by Role 3 (D-74).
 
 **Authoring subset:** the fields an attack author writes are defined, for held-out authors, in
 `docs/HELDOUT_AUTHORING.md`. That guide is the canonical spec of those fields. Its example scenarios are run as
@@ -1825,7 +1827,7 @@ eval/                       Role 1, except where noted
   stats.py                  Wilson intervals, paired exact tests
   ledger.py                 spend ledger + pre-run budget check (D-30)
   validate.py               semantic scenario validator (Role 2)
-  transforms.py             T0-T5 generator (Role 3 writes, Role 2 reviews; D-74)
+  transforms.py             T0-T5 generator (Role 2; Role 3 reviews; D-74)
 benchmark/
   schema/                   Role 2: JSON Schemas for scenarios (D-29)
   dev/                      Role 2: base workspace, benign tasks, dev + pilot attacks, negative controls
