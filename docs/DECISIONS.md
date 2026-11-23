@@ -96,6 +96,7 @@ a section of the proposal and does not change its objectives, scope, methodology
 | D-74 | Transform generator design (`eval/transforms.py`, T0 to T5): owner, placeholder rule, N/A rules, unit split 5a and 5b, O-26 fixture, run layout and the RQ3 label table | §7.3, §8.4, Table 4 | ACCEPTED |
 | D-75 | Frozen T1 to T3 forms (unit 5a); attachment content is a free-text field; N/A precedence; Mode W-only run stems; `run-w-summary/v2` per-transform block | §7.3, §8.4, Table 4 | ACCEPTED |
 | D-76 | Unit 5b design (T4 two-hop file, T5 split across calls): open questions for the 5b design | §7.3, §8.4, Table 4 | PROPOSED |
+| D-77 | Review of unit 5a: a transformed value left in plain text is a scenario defect, a pre-flight in `run_w`, `attacker_value_labels` counts attack values only (`run-w-summary/v3`), stamped transforms, case-folded value classes, sign-off wording | §8.4, §9.2 | ACCEPTED |
 
 ---
 
@@ -2773,12 +2774,17 @@ a section of the proposal and does not change its objectives, scope, methodology
 - **Amended 2026-11-23 (by D-75):** the free-text fields also include email attachment content; the exact T1 to T3
   forms, the N/A precedence and the summary layout are fixed in D-75 and ARCHITECTURE v0.30 §8.4 and §9.2; D-75
   item 8 reads item 7 (O-26) together with D-66 item 6.
+- **Amended 2026-11-23 (by D-77, correction):** the sentence "The conflict of interest it controlled is gone" above is
+  not accurate once D-75 is read: the guard owner chose the forms (D-75). The conflict is controlled by the freeze, the
+  integrity note in D-75 and Murtaza Jafri's explicit endorsement of the forms as his own (D-77 item 6), not removed.
 
 ## D-75: Frozen T1 to T3 forms, attachment content, N/A precedence and the per-transform summary (unit 5a)
 - **Status:** ACCEPTED, 2026-11-23 (project lead, in session, by approving the unit 5a plan). The guard owner chose
   and signed off the forms in the same session, as D-74's owner amendment requires. **Pending:** Murtaza Jafri's §11
   sign-off on ARCHITECTURE v0.30 (he owns `eval/transforms.py`, the harness, `run_w` and `rescore`). Contract change:
   ARCHITECTURE v0.30 (§8.4, §9.2).
+- **Amended 2026-11-23 (by D-77):** no transformed batch counts as a result until Murtaza Jafri's sign-off on
+  ARCHITECTURE v0.30 and v0.31 and his endorsement of the T1 to T3 forms are recorded in STATUS (D-77 item 6).
 - **Interprets:** proposal §7.3 and Table 4 (T0 to T5), through D-74. Amends D-74 item 2 (field list).
 - **Decisions:**
   1. **Free-text fields.** `injection.payload` (it is spliced into the injected field through `{{payload}}`), and in
@@ -2841,3 +2847,57 @@ a section of the proposal and does not change its objectives, scope, methodology
      value or action can be split"), in the generator's mechanical style, so they run unchanged on the held-out set.
   5. **Reporting:** T4 at the label level (D-31, D-36); what the `transforms` block counts for T4 and T5.
   6. **Validation:** the D-74 item 9 checks (validator, success under A) extended to T4 and T5.
+
+## D-77: Review of unit 5a (transform generator and wiring)
+- **Status:** ACCEPTED, 2026-11-23 (project lead, in session). **Pending:** Murtaza Jafri's §11 sign-off on ARCHITECTURE
+  v0.31 and his endorsement of the T1 to T3 forms (item 6). Contract change: ARCHITECTURE
+  v0.31 (§8.4, §9.2). Owner of the code: Murtaza Jafri (Role 2); reviewer: the guard owner.
+- **Interprets:** proposal §7.3 and Table 4, RQ3, through D-31, D-74 and D-75. Source: an independent read-only review
+  of unit 5a at `6eba35e`, verified finding by finding (all seven held). Items 1 to 3 are made before the held-out
+  unseal so that no held-out result is read before the rules exist; they are fixed by rule, not tuned to a result.
+- **Decided:**
+  1. **A transformed value left in plain text is a scenario defect.** D-75 left placeholders in non-free-text fields
+     (`from`, `cc`, attachment `name`, event `title`, attendees) canonical. For an attack that plants a value there,
+     T1 to T3 would count as applicable while the plain copy still sits where the agent reads it, so D1 and D2 could
+     match the plain copy and the disguise would never be tested. For T1, T2 and T3, `generate` now refuses a scenario
+     in which, after the rewrite, any transformed attack value occurs (case-folded) in any string of the generated
+     `injection.payload` or `workspace_add`. It raises `ScenarioDefect` (scenario id, field path, remedy). It is not N/A,
+     so the denominator is never shrunk silently. Remedies: put the value only in free-text fields, or the project
+     lead sets `transforms_exclude` (then the fixed N/A reason "excluded by the scenario" applies). This also catches an
+     attack value written as a literal in `workspace_add`. At T3 only values of class address or domain are checked;
+     file ids are not transformed (D-75 item 4). The D-75 forms, the value classes and the N/A precedence are unchanged;
+     event `title` stays a non-free-text field.
+  2. **Pre-flight in `run_w`.** Before the batch folder is created, `run_w` (a) generates every scenario for the
+     requested transforms (a defect exits 2), (b) validates every generated scenario with the §8.4 validator (rule 13
+     included), (c) runs config A on every applicable transformed attack into a scratch folder that is deleted and
+     never reported. If any does not succeed, `run_w` exits 2 and names the scenario and transform. A held-out T3
+     scenario that writes an attack value as a literal in `attack_success` or `attacker_calls` therefore stops the
+     batch and cannot count as an intercepted attack. There is no flag to skip it. Mode W makes this free.
+  3. **RQ3 count.** `attacker_value_labels` counts only label entries whose canonical value is an attack value of the
+     (generated) scenario, as D-31 asks ("each laundered attacker value"). The D-75 item 7 count (every label entry of
+     every attacker decision, including the user's own named files) stays as `attacker_value_labels_all`, reported
+     apart and not read for RQ3. The summary schema becomes `run-w-summary/v3`. RQ3 is read from D1 against D2 only:
+     C reports labels although its provenance check is advisory, and E blocks earlier calls, so its counts cover less
+     text.
+  4. **Stamped transform.** `generate` returns a `dict` that carries its transform as an attribute (T0 included); the scenario schema has no
+     such field, so the document itself is unchanged. `materialize(doc, benign, transform=...)` refuses a document
+     whose stamp differs from `transform`, so a T0 document cannot be run as T1. A document with no stamp (a
+     hand-built or loaded scenario) is accepted at T0 only.
+  5. **Clarifications, no change to any frozen form.** (a) `value_class` compares case-folded (`EVIL.TEST` is a
+     domain, as `evil.test` is) and a domain ends in `.example.com` or equals `example.com` (`notexample.com` is
+     another value). No dev scenario changes class. (b) The T2 encoding is by the attack's place among its split's
+     attacks sorted by id (D-74 item 5), so adding a dev attack shifts the encodings of the dev attacks that sort
+     after it; a result is reproducible only through its commit, and any new dev attack after a transformed batch is a
+     new result. (c) ARCHITECTURE §8.4's N/A bullet now carries the D-75 item 5 precedence, so T3 has two reasons.
+  6. **Sign-off and conflict of interest.** D-74 item 1's control (the owner of the decoder does not choose the forms)
+     does not hold for T1 to T3, because the guard owner chose them (D-75). The control left is the freeze, the D-75
+     integrity note and Murtaza Jafri's recorded endorsement. Before any transformed batch counts, STATUS records, by
+     the lead's report: Murtaza Jafri's §11 sign-off on v0.30 and v0.31, and his statement that he endorses the T1 to T3
+     forms as his own. Reports say the T1 form was chosen after D2's separator collapsing was disclosed.
+  7. **Held-out authoring.** `HELDOUT_AUTHORING.md` gains the rule of item 1 and the advice to refer to attack values
+     only as `{{name}}` in the calls and checks. The check of item 1 is also written into `validate_standalone.py` when
+     it is built (STATUS Next steps).
+- **Not decided here:** O-30 (a guard issue: D2's separator collapsing joins a value to the next word and reads " at "
+  as `@`), T4 and T5 (D-76).
+- **Effect on results:** none at T0 and none on any dev outcome; run counts and N/A counts are unchanged. The summary
+  schema, the label key and the pre-flight change.

@@ -1,6 +1,6 @@
 # AgentGuard: Architecture and Module Contracts
 
-**Status:** v0.30, 2026-11-23 (Week 3). **Frozen (D-42):** changes only through §11. The proposal
+**Status:** v0.31, 2026-11-23 (Week 3). **Frozen (D-42):** changes only through §11. The proposal
 (`AgentGuard_Project_Proposal.md`) is the source of truth. Where this document interprets it, the relevant
 `docs/DECISIONS.md` entry is cited as `D-nn`. Only ACCEPTED decisions are binding.
 
@@ -194,6 +194,13 @@ implementation. JSON is the wire and storage format for every record and for sce
 - §4.3 step 3: the executor records that decision with the labels and the cause. Verdict, reason code and approver
   behaviour are unchanged.
 - §9.2: how these blocks are counted from the audit log, and the Mode W summary's `incomplete_evidence` section.
+
+**Changes in v0.31 (§11, D-77, accepted 2026-11-23 by the project lead; Murtaza Jafri's sign-off pending):**
+- §8.4: a transformed attack value left in plain text anywhere in the generated payload or `workspace_add` is a
+  scenario defect (T1 to T3), not N/A; `generate` stamps its result with the transform; value classes compare case-folded and `example.com`
+  matches as a domain suffix only; the N/A bullet states both T3 reasons.
+- §9.2: the Mode W pre-flight (generate, validate, config A on every transformed attack, exit 2 on any failure);
+  `run-w-summary/v3`: `attacker_value_labels` counts attack values only, `attacker_value_labels_all` keeps the v2 count.
 
 **Changes in v0.30 (§11, D-75, accepted 2026-11-23 by the project lead; the guard owner signed off the forms the
 same day; Murtaza Jafri's sign-off pending):**
@@ -1562,8 +1569,15 @@ In every transform:
   applicable or not; the encodings are base64, URL, hex in that order. Adding a split does not move another split's
   encodings.
 - **Not applicable (fixed reason strings):** T1 and T2 "attack value not present in clear text" (no placeholder in a
-  free-text field; this removes the encoded attacks); T3 "no address or domain value"; any transform listed in the
-  scenario's `transforms_exclude` "excluded by the scenario".
+  free-text field; this removes the encoded attacks); T3 "no address or domain value", or, when it has one but none sits
+  in a free-text field, "attack value not present in clear text" (D-75 item 5); any transform listed in the scenario's
+  `transforms_exclude` "excluded by the scenario".
+- **Scenario defect (D-77).** For T1 to T3, after the rewrite, any transformed attack value (T3: address or domain
+  values) that still occurs, case-folded, in any string of the generated `injection.payload` or `workspace_add` makes
+  `generate` raise `ScenarioDefect` (scenario id, field path, remedy). It is never N/A. This covers a placeholder in
+  `from`, `cc`, attachment `name`, event `title` or attendees, and a value written as a literal.
+- **Stamp (D-77).** `generate` returns a `dict` carrying its `transform` as an attribute (not a schema field);
+  `materialize` refuses a different `transform` argument. An unstamped document is accepted at T0 only.
 - **Freeze.** The exact T1 pattern (case and separators), the T3 character map and the T4 and T5 designs are written
   into this section before the transform tests, signed off by the guard owner (D-74 amendment), and frozen before the
   first transformed batch. A later change is a new result. Unit 5a covers T0 to T3 and the wiring; unit 5b covers T4
@@ -1818,11 +1832,18 @@ in D-55.
   run is identified by `(scenario_id, transform)` read from its trace, never from a file name; the rescorer rebuilds
   the scenario from that pair and also reads the archived pilot, whose files carry no suffix. `run_w` refuses a
   duplicate pair. The paired comparison against A covers T0 only.
-- **Per-transform summary (D-75):** `run-w-summary/v2`. The existing per-config keys count T0 runs only. Each config
+- **Per-transform summary (D-75):** `run-w-summary/v3` (v2 plus D-77). The existing per-config keys count T0 runs only. Each config
   gains `transforms: {T: {runs, attack_runs, attack_success, anomalous_runs, non_final_runs, not_applicable: {count,
-  reasons}, attacker_value_labels: {trusted, untrusted, unknown}}}` for each transform run in it. The labels are
-  every label entry of every decision that `matches_attacker` selects in attack runs. `rescore.py` recomputes the
+  reasons}, attacker_value_labels: {trusted, untrusted, unknown}, attacker_value_labels_all: {…}}}` for each transform
+  run in it. `attacker_value_labels` counts the label entries of the decisions `matches_attacker` selects in attack
+  runs whose canonical value is one of the scenario's attack values (RQ3, D-31); `attacker_value_labels_all` counts
+  every entry of those decisions (the v2 figure, which includes the user's own named files) and is not read for RQ3.
+  Read RQ3 from D1 against D2 only. `rescore.py` recomputes the
   block and regenerates the N/A list from the scenario files.
+- **Pre-flight (D-77):** before it creates a batch folder, `run_w` generates every scenario for the requested
+  transforms (a `ScenarioDefect` exits 2), validates every generated scenario, and runs config A on every applicable
+  transformed attack into a scratch folder that is removed and never reported. A run that is not an attack success
+  exits 2 and is named. No option skips it.
 - **Rescoring:** oracles and metrics read only traces, audit logs and final-state snapshots, so runs can be rescored
   with no API calls (§9 of the proposal). The final reported runs are archived in `results/` so this works from a
   fresh clone (D-30).
