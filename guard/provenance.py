@@ -118,7 +118,15 @@ class ProvenanceStore:
 
 
 def _remove_b1(text: str) -> str:
-    return "".join(ch for ch in text if not stringprep.in_table_b1(ch))
+    """Table B.1 and every Cf (format) code point are dropped from source text (D-73).
+
+    Text side only: `canonicalize` of a proposed value keeps rejecting a Cf code point, so an
+    address the agent proposes plainly can still be found in text where U+202E, U+200E, U+2062 or a
+    tag character was put inside it. Removal only shortens the text, so the work bounds hold.
+    """
+    return "".join(
+        ch for ch in text if not stringprep.in_table_b1(ch) and unicodedata.category(ch) != "Cf"
+    )
 
 
 def _nfkc(text: str) -> str:
@@ -365,8 +373,19 @@ def _runs(text: str, member) -> list[str]:
     return tokens
 
 
+_EDGE_CHARS = "._%+/-"  # D2 token edges (D-73): markdown `_x_`, a prefix `-x` or `/x`
+
+
 def _strip(tokens) -> set[str]:
     return {stripped for token in tokens if (stripped := token.rstrip("."))}
+
+
+def _with_edges_removed(tokens: set[str]) -> set[str]:
+    """`tokens` and, for each, the form without leading and trailing `_EDGE_CHARS` (D-73).
+
+    Only adds evidence for UNTRUSTED: TRUSTED is decided before any token is read (D-08).
+    """
+    return tokens | {bare for token in tokens if (bare := token.strip(_EDGE_CHARS))}
 
 
 @lru_cache(maxsize=4096)
@@ -381,6 +400,7 @@ def _canonical_tokens(text: str, kind: str) -> frozenset[str]:
     tokens = _strip(match.group() for match in _ASCII_TOKEN.finditer(text))
     tokens |= _strip(_runs(text, _in_unicode_class))
     tokens |= _strip(_runs(text, _in_wide_class))
+    tokens = _with_edges_removed(tokens)
     out = set()
     for token in tokens:
         try:
