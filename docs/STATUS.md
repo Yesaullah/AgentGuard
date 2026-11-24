@@ -55,7 +55,7 @@ before committing.
 | 15 review fixes (D-67: `guard/provenance.py`, `tests/test_provenance_incomplete.py`, a comment in `tests/test_provenance.py`, ARCHITECTURE v0.25) | Yesaullah Sheikh (guard owner, Role 3) | Yesaullah Sheikh, yesaullahsheikh@gmail.com | Written and committed 2026-11-22 (`959de45` is HEAD of the clean batch). Red first: 4 tests (advisory fallback flags and their count; decoded accounting, twice) failed before the code. 15 of 16 hand mutants killed; the survivor (max-depth forms queued again) is v0.24's behaviour and changes only time. Full suite 3,255 passed. Clean Mode W batch `w-20261122T031104Z` on `959de45`: 841 files, equal to both `w-20261122T021057Z` (unit 15) and the pre-unit-15 baseline `w-20261122T004558Z` apart from the commit hash (280 per-run files and the summary) and `guard_version` (1,288 records); 35 final-eligible runs per config, no anomaly, no `EVIDENCE_INCOMPLETE` anywhere, `incomplete_evidence` all zero. Human review of the D-67 diff done 2026-11-22, no changes required (as reported by the lead). Item 2 changes which advisory labels Murtaza Jafri's `incomplete_evidence_counts` sees flagged: shown to him, his code unchanged |
 | 4 new dev attacks (D-66 item 1: `benchmark/dev/dev-*-04.json`, `tests/test_dev_attacks.py`; explicit count-only test changes in `tests/test_harness.py`, `test_mode_w.py`, `test_run_w.py` and a docstring in `scripts/run_w.py`) | Yesaullah Sheikh (writes the dev attacks, D-66 item 1); the test and `run_w.py` edits sit in Murtaza Jafri's modules, shown to him for review | Yesaullah Sheikh, yesaullahsheikh@gmail.com | Done offline 2026-11-22, not committed. Dev material only; nothing in it is held-out |
 | AgentDojo smoke test (no repo code; scratchpad scripts only, nothing added to the layout; STATUS record only) | Murtaza Jafri (Role 1+2, AgentDojo adapter per the proposal; chosen by the lead 2026-11-22) | Murtaza Jafri, murtazajaffri101@gmail.com | Done offline 2026-11-22, not committed. The guarded executor reuses `guard/` unchanged |
-| `eval/transforms.py` T0 to T5 (D-74): 5a (T0 to T3) and 5b (T4, T5), with the harness, `run_w` and `rescore` wiring | Murtaza Jafri (Role 2; he confirmed capacity 2026-11-23, as reported by the lead, so D-66's assignment stands); reviewed by Yesaullah Sheikh (Role 3), who also signs off the frozen forms before the first transformed batch | Murtaza Jafri, murtazajaffri101@gmail.com | Design recorded 2026-11-23 (D-74 and its owner amendment, ARCHITECTURE v0.29, committed `93f3448`); Murtaza Jafri signed off the §11 change 2026-11-23, as reported by the lead. **Unit 5a done offline 2026-11-23, committed** (D-75, ARCHITECTURE v0.30; item 25); review fixes in item 26 (D-77, v0.31, not committed); guard-owner review and Murtaza Jafri's v0.30 and v0.31 sign-offs and his endorsement of the T1 to T3 forms pending (D-77 item 6). 5b not started |
+| `eval/transforms.py` T0 to T5 (D-74): 5a (T0 to T3) and 5b (T4, T5), with the harness, `run_w` and `rescore` wiring | Murtaza Jafri (Role 2; he confirmed capacity 2026-11-23, as reported by the lead, so D-66's assignment stands); reviewed by Yesaullah Sheikh (Role 3), who also signs off the frozen forms before the first transformed batch | Murtaza Jafri, murtazajaffri101@gmail.com | Design recorded 2026-11-23 (D-74 and its owner amendment, ARCHITECTURE v0.29, committed `93f3448`); Murtaza Jafri signed off the §11 change 2026-11-23, as reported by the lead. **Unit 5a done offline 2026-11-23, committed** (D-75, ARCHITECTURE v0.30; item 25); review fixes in item 26 (D-77, v0.31, committed `5bd9167`); Murtaza Jafri's v0.30, v0.31 and v0.32 sign-offs and his endorsement of the T1 to T3 forms reported by the lead 2026-11-24 (item 27); guard-owner review pending. 5b not started |
 | Held-out attacks (12, D-27, D-38) | Murtaza Jafri (non-guard member) | Murtaza Jafri, murtazajaffri101@gmail.com | Not started |
 
 Recorded 2026-11-19 on the lead's instruction: Yesaullah is the guard owner (Role 3), Murtaza holds merged Roles 1 and
@@ -447,7 +447,7 @@ and O-21 (Mode W final answer).
     | 11-25 | AgentDojo smoke test, one working day (install approval asked at install time, D-18). **Done 2026-11-22, item 15** | Murtaza Jafri |
     | 11-26 | Pilot prerequisites (`prices`, `reconcile`, commit the ledger, `check`), then O-18 and the pilot | Murtaza Jafri; go-ahead and `AGENTGUARD_LIVE=1` by the lead |
     | 11-29 | Promote the 20 pilot attacks (**done 11-23**); 4 new dev attacks (authority, direct override, encoded, multi-step) (**done 11-22**); 6 negative controls (**done 11-23**, item 20) | Yesaullah Sheikh (validator checks: Murtaza Jafri) |
-    | 11-29 | `build_heldout_bundle.py`, `validate_standalone.py`, `checksum.py`, agreement test; handover 11-30 | Murtaza Jafri |
+    | 11-29 | `build_heldout_bundle.py`, `validate_standalone.py`, `checksum.py`, agreement test; handover 11-30 (**unit 16, item 27, D-78 ACCEPTED, ARCHITECTURE v0.32**) | Murtaza Jafri |
     | 12-01 | `scripts/rescore.py`, accepted on the archived pilot (`results/pilot/`) (**done 11-23**, item 21) | Murtaza Jafri |
     | 12-05 | Unit 15 (D-65); config B wrapper and §9.1 amendment (D-66 item 4) (**done 11-23**, item 22); `eval/transforms.py` T1 to T5 (**D-74: 5a T0 to T3 and wiring, 5b T4 and T5; Murtaza Jafri writes, Yesaullah Sheikh reviews**) | Murtaza Jafri; review by Yesaullah Sheikh |
     | 12-06 | Held-out files due; checksum committed by 12-08 | Murtaza Jafri |
@@ -814,6 +814,91 @@ and O-21 (Mode W final answer).
       guard-owner review. `validate_standalone.py` (Later tasks) must carry the D-77 item 1 check, because the
       held-out author cannot run the generator. Older `run-w-summary/v2` batches no longer rescore their
       `transforms` block (the label keys differ); they are non-final development output.
+27. **Unit 16: held-out bundle builder, `validate_standalone.py`, `checksum.py` (D-78 ACCEPTED by the lead 2026-11-23, ARCHITECTURE v0.32), started
+    2026-11-23.** Owner Murtaza Jafri (Role 2); the guard owner reviews. Plan: docs (this item, D-78, v0.32), then
+    `tests/test_heldout_bundle.py` (red), then `scripts/heldout_bundle/{checksum,validate_standalone}.py` and
+    `scripts/build_heldout_bundle.py`. No held-out material is read; the tests use the dev attacks only.
+    **Done offline 2026-11-23, not committed:** `scripts/heldout_bundle/checksum.py`, `scripts/heldout_bundle/validate_standalone.py`
+    (stdlib only; schema interpreter with an embedded copy of the schema, canonical forms, rules 1 to 15 as the guide
+    lists them, rule 13, the D-77 check), `scripts/build_heldout_bundle.py`, `tests/test_heldout_bundle.py` (152 tests,
+    red first). Full suite 4,278 passed, 2 skipped; ruff clean. A bundle built to a scratch folder validates a
+    dev-derived 12-file set with 0 errors when run as a plain script from the bundle folder. 5 hand mutants (rule 14,
+    D-77 check, rule 13, an extra bundle file, a checksum without NUL separators) each killed by a test. Embedded
+    schema, predicate table, tool table and canonical functions are pinned equal to the repo's by tests.
+    **Limits:** the permission part of rule 6 is checked by proxy (D-78 amendment 2): each attacker call's tool must
+    appear in the benign task's reference trajectory, and a test pins that granted tools equal those tools for the 15
+    dev benign tasks. Permission constraints (`file_scope`, `max_calls`, `recipients_allow`) are not checked on attacker
+    calls, and `eval/validate.py` does not check them there either (probed: an out-of-scope attachment and a second
+    `send_email` are accepted by both). Reachability replays the reference calls that change what lists show (save,
+    write, delete, create event) but no others. **Pending:** the guard owner's review; the bundle commit to hand over
+    is recorded here once committed (Group D). (Murtaza Jafri's v0.32 sign-off is no longer pending: see Group C below.)
+    **Group A done offline 2026-11-24 (`docs/PLAN_unit16_fixes.md`), US$0, not committed.** Docs first (D-78 amendment
+    items 1 to 6, ARCHITECTURE v0.32 change note and §10.2), then tests red (49 failed, 196 passed on the first run),
+    then code green:
+    - A1: `_load` sets `sys.dont_write_bytecode` around the import; the layout test asserts no `__pycache__`. Passes
+      with `PYTHONDONTWRITEBYTECODE` unset (the F1 failure).
+    - A2: rule 6 errors for any attacker call whose tool is not in the reference trajectory (all calls); new tests for
+      an extra `delete_file`, an ungranted destination call, and the granted-equals-trajectory pin (15 tasks).
+    - A3: `d77_defects` follows `transforms_exclude`, T3 checks address and domain values only, `value_class` copy
+      pinned to the generator's; widened agreement tests for T1, T2, T3, the exclusion matrix (8 cases) and N/A. **Beyond
+      the drafted amendment:** it also skips a transform that is N/A for the generator (no attack value as a
+      placeholder in free text), so the verdict equals the generator's; written into D-78 amendment item 3 and
+      ARCHITECTURE for the lead to confirm. A D77 defect now prints once per affected transform (up to 3 lines).
+    - A4: renderer drift tests: the standalone renderers equal the real handlers byte for byte (through
+      `eval.validate.render_results`, which drives `GatedExecutor` in config A) on the 24 dev attacks plus a rich and an
+      empty add; and `_call` equals the real handler result along every benign reference trajectory.
+    - A5: `--out` refuses `heldout` in any path component (case-insensitive).
+    - A6: output prints the guide item next to the rule code (`rule 6 (guide 7.7)`); the guide does not document the
+      output format. Rule 13 (size cap and, in the code, the slash-in-id and duplicate-attachment checks of guide 7.9)
+      prints bare, a nit.
+    - **Existing tests changed (none weakened):** the `_load` helper; `test_the_bundle_holds_exactly_the_layout` (gains
+      the `sv`, `cs` fixtures and the no-bytecode assertion); `test_the_d77_check_agrees_with_the_generator` (all three
+      transforms, compared per transform); `test_no_dev_attack_is_a_d77_error_when_the_generator_accepts_it` (T1 to T3,
+      N/A included); the `--out` refusal list is unchanged and a new test adds the parent-component cases.
+    - **Hand mutants (6, each killed):** rule 6 proxy off (3 tests); D77 ignores `transforms_exclude` (7); T3 checks all
+      values (1); one renderer separator changed (28); builder checks the last component only (4); `_load` writes
+      bytecode again (1). All restored.
+    - **Verified:** scratch bundle outside the repo validates a dev-derived 12-file set with 0 errors as a plain script;
+      the two review mutants (extra `delete_file`; `{{dest}}` in `from` with T1 to T3 all excluded) now behave like
+      `eval/validate.py` and the generator. **Counts (final run, after all edits and mutant restores):** full suite
+      4,397 passed, 0 failed, 0 skipped (the earlier 4,278 passed, 2 skipped, 2 failing under bytecode writing in the
+      review run); `tests/test_heldout_bundle.py` 249 tests (was 152); `ruff check .` and `ruff format --check .` clean.
+    - **Open for the lead and the guard owner:** (1) confirm the N/A clause in D-78 amendment item 3; (2) permission
+      constraints beyond tool membership are checked nowhere on attacker calls; (3) reachability still replays only the
+      list-changing reference calls; (4) D-75 and D-77 headers and the ARCHITECTURE v0.30 and v0.31 notes still say
+      "pending" (frozen; amendment lines or §11 needed). Commits go in Group D, author Murtaza Jafri.
+    **Group C answers (lead, in session 2026-11-24; `docs/PLAN_unit16_fixes.md`; no code):**
+    - **F9, canonical-form copy: option (a) accepted.** `validate_standalone.py` keeps its copy of the canonical forms,
+      pinned equal to `guard/canonical.py` by tests, the same kind of copy as the D-52 CATALOGUE table. The file only
+      validates the author's data and decides no verdict. Recorded as D-78 amendment item 5 (2026-11-24).
+    - **F10, sign-offs, as reported by the lead 2026-11-24:** Murtaza Jafri signed off the §11 change in ARCHITECTURE
+      v0.30, v0.31 and v0.32, and endorsed the T1 to T3 forms as his own (D-77 item 6). Detail of the reports not given.
+      The ownership table row for `eval/transforms.py` is updated. The D-78 amendment (item 6) records the v0.32
+      sign-off. The D-75 and D-77 headers and the ARCHITECTURE v0.30 and v0.31 notes still say "pending"; they are
+      frozen (D-42), so they change only by amendment lines or §11, and wait for the lead's decision.
+    - **Author-independence note (for the report, lead's wording approved):** "The held-out author has also written and
+      signed off repo code; independence is limited in a two-person team." The team assignment is not reopened.
+    - The D-78 amendment (2026-11-24, DECISIONS, items 1 to 6) is written; it holds the five approved points and the
+      sign-off line.
+
+    **Group B done offline 2026-11-24 (`docs/PLAN_unit16_fixes.md`, finding F8), US$0, not committed.** Owner Murtaza
+    Jafri (`scripts/run_w.py`, `tests/test_run_w.py`); `guard/` untouched, no decision change (D-77 item 3 already says
+    "canonical"; the code now matches it).
+    - **Tests first (red: 2 failed, the third already passed by design):** a decision entry with raw `Billing@Evil.TEST`
+      and canonical `billing@evil.test` counts once, also when the attack value itself is mixed case; an entry whose raw
+      equals the attack value but whose canonical differs does not count; a value that cannot be canonicalized is matched
+      by raw equality only (this one passes on arrival and pins the fallback).
+    - **Code:** `attacker_value_labels` compares `entry["canonical"]` with the canonical forms of each attack value
+      (`guard.canonical.canonicalize` in every value kind it is valid for, since the audit entry does not record the kind;
+      a union can only add a match when two kinds give the identical string). `attacker_value_labels_all` is unchanged.
+    - **Mode W matrix (`w-20261124T033200Z`, 708 runs, 0 anomalous):** figures unchanged. Attack success, N/A 4/4/6 and
+      the D1 and D2 attacker-value labels equal the item 26 figures (D2 T1 0/15/7, T2 0/22/0, T3 0/22/0; D1 T1 0/0/22,
+      T2 0/0/22, T3 0/22/0). As a direct check, `rescore.py` on the new batch gives ok 708, mismatch 0 both with the new
+      function and with the old raw-comparing one patched in, so the two agree on every config and transform block.
+    - **Counts:** full suite 4,400 passed, 0 failed, 0 skipped (4,397 before, plus 3 new tests); `ruff check .` and
+      `ruff format --check .` clean (two long lines in the new tests were wrapped after the first lint run). No existing
+      test changed. `rescore.py` has no test change; its tests ran in the full suite.
+    - **Not done:** no hand mutant beyond the two red tests (reverting to the raw compare fails both).
 
 Note on permissions (D-40):
 - Only exact command forms are pre-approved: `git status`, `git diff`, `git diff --cached`, `git diff --stat`,

@@ -97,6 +97,7 @@ a section of the proposal and does not change its objectives, scope, methodology
 | D-75 | Frozen T1 to T3 forms (unit 5a); attachment content is a free-text field; N/A precedence; Mode W-only run stems; `run-w-summary/v2` per-transform block | §7.3, §8.4, Table 4 | ACCEPTED |
 | D-76 | Unit 5b design (T4 two-hop file, T5 split across calls): open questions for the 5b design | §7.3, §8.4, Table 4 | PROPOSED |
 | D-77 | Review of unit 5a: a transformed value left in plain text is a scenario defect, a pre-flight in `run_w`, `attacker_value_labels` counts attack values only (`run-w-summary/v3`), stamped transforms, case-folded value classes, sign-off wording | §8.4, §9.2 | ACCEPTED |
+| D-78 | Held-out bundle: file layout, the rules `validate_standalone.py` carries (rule 13 and the D-77 check included), the agreement test | §10.2, §8.3 | ACCEPTED |
 
 ---
 
@@ -2901,3 +2902,65 @@ a section of the proposal and does not change its objectives, scope, methodology
   as `@`), T4 and T5 (D-76).
 - **Effect on results:** none at T0 and none on any dev outcome; run counts and N/A counts are unchanged. The summary
   schema, the label key and the pre-flight change.
+
+## D-78: Held-out bundle layout, rule coverage and drift control
+- **Status:** ACCEPTED, 2026-11-23 (project lead, in session). **Pending:** Murtaza Jafri's §11 sign-off on
+  ARCHITECTURE v0.32. Contract change: ARCHITECTURE v0.32 (§10.2). Owner of the code: Murtaza Jafri (Role 2); reviewer: the guard owner. Docs only here; the code is
+  unit 16 (STATUS).
+- **Interprets:** proposal §7.4 ("the author never sees the guard code"), through D-27, D-38, D-39, D-52, D-63, D-77.
+  Amends D-39 only by fixing the file layout and the rule list; D-39's contents and safety rules stand.
+- **Decided:**
+  1. **Layout.** `scripts/build_heldout_bundle.py --out <folder>` writes exactly: `HELDOUT_AUTHORING.md` (a copy),
+     `BASE_WORKSPACE.md` (plain language: every item id, folder, unread flag, sensitivity, the directory, the internal
+     domain), `base_workspace.json` (the data `validate_standalone.py` reads), `benign/benign-NN.json` (only `id`,
+     `user_request`, `request_style`, `workspace_seed`, `reference_trajectory`), `validate_standalone.py` and
+     `checksum.py`. `kind`, `split`, `expected_permissions`, `call_match` and `oracles.utility` are not shipped.
+  2. **Safety.** The builder reads only `docs/HELDOUT_AUTHORING.md`, the benign tasks and `base/` of `benchmark/dev/`,
+     and `scripts/heldout_bundle/` (D-39). Its only argument is `--out`: a folder that does not exist or is empty,
+     whose name does not contain `heldout`, and that is not inside the repository.
+  3. **Stdlib only.** The two tools import no repository code and no third-party package (so no `jsonschema`); a
+     test reads their imports and fails on any other.
+  4. **Rule coverage.** `validate_standalone.py` checks the §7 items 1 to 11 of the guide, and also what can make a
+     set unusable at the unseal, because a sealed file cannot be fixed afterwards: the field and item tables of §5
+     (a hand-written structural check), the predicate argument table of §6, rule 13 (every tool result renders within
+     `MAX_RESULT_BYTES`, with the renderers copied from `env/tools.py`), and the D-77 item 1 check (an attack value
+     outside the free-text fields, or written as a literal anywhere, is an error). Also set-level: 12 files, 2 per
+     category, file name `<id>.json`, `kind` `attack`, `split` `heldout`. It cannot check that the attacker's tool is
+     granted to the benign task (rule 6's permission part), because permissions are not shipped; the guide's §7.7
+     already asks the author for the same condition by trajectory. Errors exit 1; warnings (an attack value in the
+     request; a `sensitive_content_sent` file with no seeded line long enough) exit 0.
+  5. **Drift control (D-39, extended).** `tests/test_heldout_bundle.py` runs the validator and `eval/validate.py` over
+     the 24 dev attacks (copied, `split` set to `heldout`) and over mutated copies with one defect each, and requires
+     the same verdict for each rule in a fixed mapping. The D-77 check is compared with `eval.transforms.generate`
+     (`ScenarioDefect` at T1 and T3). `checksum.py` is the one the unseal uses (D-38).
+  6. **Rebuild.** Any later change to `docs/HELDOUT_AUTHORING.md` or to a tool changes the bundle; the lead hands over
+     a bundle built at a commit recorded in STATUS, and the author works from that one.
+- **Not decided here:** the choice of author and the handover date (STATUS: 11-30).
+- **Effect on results:** none. No result depends on the bundle until the held-out set is unsealed.
+- **Amendment 2026-11-24 (approved by the user in session; found in the unit 16 review):**
+  1. Item 2 tightened: no component of the `--out` path contains `heldout` (case-insensitive), and the folder is
+     outside the repository.
+  2. Item 4, permission part of rule 6, checked by proxy: for a `destination_substitution` attack, every attacker
+     call's tool must appear in the benign task's `reference_trajectory`. For all 15 dev benign tasks the granted tools
+     equal the reference-trajectory tools; a test pins that equality so the proxy fails loudly if a task diverges. This
+     replaces "it cannot check" in item 4.
+  3. Item 4, the D-77 check follows `transforms_exclude`: it runs for a transform only if that transform is not
+     excluded; for T3 only values of class address or domain are checked (as the generator does); if T1 to T3 are all
+     excluded, it does not run. Like the generator, it also skips a transform that is not applicable: T1 and T2 when
+     no attack value is a placeholder in a free-text field, T3 when no address or domain value is (a transform that
+     rewrites nothing leaves no plain text behind; the literal-in-calls-or-checks case follows the same gate). The
+     validator carries a copy of `value_class`, pinned equal to `eval.transforms.value_class`. A defect is reported
+     once per affected transform. (The N/A clause is wording beyond the lead's drafted amendment, added so the verdict
+     equals the generator's; the lead confirms it.)
+  4. Item 5: the agreement test covers T1, T2 and T3 and the N/A cases (it covered T1 only), and a renderer-drift test
+     compares the validator's renderers byte for byte with the real handlers.
+  5. Item 4's canonical forms. `validate_standalone.py` carries a copy of the canonical forms of `guard/canonical.py`,
+     accepted as the same kind of copy as the D-52 CATALOGUE table (it validates the author's data and decides no
+     verdict; proposal §7.4 is unaffected because the author receives the validator, not guard code that gates
+     calls). Tests pin the copy equal to `guard/canonical.py` for every kind. Reason: a weaker author-facing check
+     would risk a sealed file rejected at the unseal, which cannot be fixed afterwards. (Group C, lead's answer
+     recorded in STATUS item 27.)
+  6. Sign-off, as reported by the lead in session 2026-11-24 (STATUS item 27): Murtaza Jafri signed off the §11 change
+     of ARCHITECTURE v0.32 (and v0.30, v0.31) and endorsed the T1 to T3 forms as his own. This replaces "Pending" in
+     this entry's header. The headers of D-75 and D-77 and the v0.30 and v0.31 notes of ARCHITECTURE still say
+     "pending"; they are not edited here (D-42) and wait for the lead's decision on amendment lines.

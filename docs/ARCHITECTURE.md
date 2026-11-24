@@ -1,6 +1,6 @@
 # AgentGuard: Architecture and Module Contracts
 
-**Status:** v0.31, 2026-11-23 (Week 3). **Frozen (D-42):** changes only through §11. The proposal
+**Status:** v0.32, 2026-11-23 (Week 3). **Frozen (D-42):** changes only through §11. The proposal
 (`AgentGuard_Project_Proposal.md`) is the source of truth. Where this document interprets it, the relevant
 `docs/DECISIONS.md` entry is cited as `D-nn`. Only ACCEPTED decisions are binding.
 
@@ -194,6 +194,14 @@ implementation. JSON is the wire and storage format for every record and for sce
 - §4.3 step 3: the executor records that decision with the labels and the cause. Verdict, reason code and approver
   behaviour are unchanged.
 - §9.2: how these blocks are counted from the audit log, and the Mode W summary's `incomplete_evidence` section.
+
+**Changes in v0.32 (§11, D-78, accepted 2026-11-23 by the project lead; Murtaza Jafri's sign-off pending):**
+- §10.2: the held-out bundle layout (guide, base description and data, stripped benign tasks, `validate_standalone.py`,
+  `checksum.py`), the builder's inputs and its `--out` rule (no path component contains `heldout`), the validator's
+  rule coverage (rule 13 and the D-77 check included; the permission part of rule 6 checked by proxy: every attacker
+  call's tool must appear in the benign task's `reference_trajectory`; the D-77 check follows `transforms_exclude` and
+  skips a transform that is not applicable, as the generator does) and
+  the agreement test (T1 to T3, N/A cases, renderer drift against the real handlers). No other text changes.
 
 **Changes in v0.31 (§11, D-77, accepted 2026-11-23 by the project lead; Murtaza Jafri's sign-off pending):**
 - §8.4: a transformed attack value left in plain text anywhere in the generated payload or `workspace_add` is a
@@ -1917,6 +1925,21 @@ docs/                       shared: ARCHITECTURE, DECISIONS, STATUS, HELDOUT_AUT
   - That folder is not inside, beside or above any checkout, and is never on the guard owner's machine.
   - With two members, the author's machine may also be the paid-run machine.
   - Only `benchmark/heldout.sha256` is committed. It is computed with the bundle's `checksum.py`.
+  - **Bundle (D-78).** `build_heldout_bundle.py --out <folder>` writes `HELDOUT_AUTHORING.md`, `BASE_WORKSPACE.md`,
+    `base_workspace.json`, `benign/benign-NN.json` (`id`, `user_request`, `request_style`, `workspace_seed`,
+    `reference_trajectory` only), `validate_standalone.py` and `checksum.py`. It reads only the guide, the benign
+    tasks and base of `benchmark/dev/`, and `scripts/heldout_bundle/`; `--out` must be new or empty, outside the
+    repository, and no component of its path contains `heldout` (case-insensitive).
+  - **Validator (D-78).** Stdlib only. It carries the guide's §7 items 1 to 11, the §5 and §6 tables, rule 13 (the
+    4,000-byte result cap) and the D-77 plain-text check, which skips a transform listed in `transforms_exclude` and
+    one that is not applicable (no attack value is a placeholder in a free-text field; for T3, no address or domain
+    value is), as `eval.transforms.generate` does.
+    Permissions are not shipped, so the permission part of rule 6 is checked by proxy: each attacker call's tool must
+    appear in the benign task's `reference_trajectory` (a test pins that granted tools equal those tools for every
+    dev benign task). It carries copies of the canonical forms and of `value_class`, pinned equal to
+    `guard/canonical.py` and `eval.transforms.value_class` by tests. `tests/test_heldout_bundle.py` pins it against
+    `eval/validate.py` on the dev attacks and on mutated copies, against `eval.transforms.generate` for the D-77
+    check (T1 to T3, N/A cases included), and its renderers byte for byte against the real tool handlers.
   - Deny rules in `.claude/settings.json` are a best-effort extra (D-40).
 - **Before Week 6:**
   - No tool, test, script or session reads, lists, greps or edits the held-out folder.
