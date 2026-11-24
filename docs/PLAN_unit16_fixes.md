@@ -84,4 +84,4 @@ Files: `scripts/run_w.py` (`attacker_value_labels`), `tests/test_run_w.py`, `doc
 - [x] C decisions and sign-offs (2026-11-24: F9 option (a); sign-offs v0.30, v0.31, v0.32 and T1 to T3 endorsement reported; independence note approved; recorded in STATUS item 27)
 - [x] A unit 16 fixes (A1 to A8; 2026-11-24, uncommitted; A6 done; D77 also mirrors the generator's N/A rule, see STATUS item 27)
 - [x] B RQ3 canonical compare (2026-11-24, uncommitted; figures unchanged on the 708-run matrix; full suite 4,400 passed; see STATUS item 27)
-- [ ] D release and handover commit recorded
+- [x] D release and handover commit recorded (2026-11-24: bundle built from `ca76b0f`; five commits `19f3697`, `a46c7f9`, `b4d378e`, `9de50cc`, `ca76b0f`; STATUS item 27)

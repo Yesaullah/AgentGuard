@@ -900,6 +900,20 @@ and O-21 (Mode W final answer).
       test changed. `rescore.py` has no test change; its tests ran in the full suite.
     - **Not done:** no hand mutant beyond the two red tests (reverting to the raw compare fails both).
 
+    **Group D done 2026-11-24 (`docs/PLAN_unit16_fixes.md`), US$0.** Committed by the lead, author Murtaza Jafri, in
+    five commits: `19f3697` (docs), `a46c7f9` (bundle tests), `b4d378e` (bundle scripts), `9de50cc` (Group B tests),
+    `ca76b0f` (Group B code). **The held-out bundle is built from commit `ca76b0f5b25d655cb31b4415423feef2949da5d7`**
+    (full suite 4,400 passed, 0 failed, 0 skipped; ruff clean, at that tree). Build command:
+    `python scripts/build_heldout_bundle.py --out <new or empty folder outside the repo, no "heldout" in any path component>`.
+    Handover checklist: (1) `git status` clean and HEAD at or after `ca76b0f` with no change to `docs/HELDOUT_AUTHORING.md`,
+    `benchmark/dev/` or `scripts/heldout_bundle/` since; (2) build the bundle; (3) run `validate_standalone.py` from the
+    bundle folder on a dev-derived 12-file set (0 errors); (4) hand over the folder; the author keeps his own
+    `AgentGuard-heldout` folder, never inside, beside or above a checkout (D-38); (5) only `benchmark/heldout.sha256`
+    is committed, computed with the bundle's `checksum.py`. Any later change to `docs/HELDOUT_AUTHORING.md`, a tool or
+    the dev base means rebuilding the bundle (D-78 item 6). Review pass 2 must cover `scripts/build_heldout_bundle.py`,
+    `scripts/heldout_bundle/*`, the D-77 code (`eval/transforms.py` and its wiring) and `scripts/run_w.py`
+    `attacker_value_labels`, before any paid run.
+
 Note on permissions (D-40):
 - Only exact command forms are pre-approved: `git status`, `git diff`, `git diff --cached`, `git diff --stat`,
   `git log --oneline`, `ruff check .`, `ruff format .`, `ruff format --check .`, and `pytest` /
