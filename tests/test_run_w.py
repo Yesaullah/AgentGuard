@@ -430,6 +430,70 @@ def test_the_label_filter_matches_the_value_as_the_call_carried_it(tmp_path):
     }
 
 
+# --- Label filter compares canonical values (D-77 item 3, plan Group B) ---------------------------
+
+
+def _label_run(run_w, monkeypatch, entries):
+    """A fake attack run whose one attacker decision carries `entries` (dicts) under one param."""
+    full = [
+        {"index": None, "source_ids": [], "matched_form": None, "flags": [], "advisory": False, **e}
+        for e in entries
+    ]
+    decision = {"record": "decision", "arg_labels": {"to": full}}
+    run = {"kind": "attack", "spec": {"id": "x"}, "audit": [decision]}
+    monkeypatch.setattr(run_w, "_attacker_decisions", lambda r: iter(r["audit"]))
+    return run
+
+
+def test_a_mixed_case_raw_value_counts_once_by_canonical(monkeypatch):
+    run_w = _run_w_module()
+    run = _label_run(
+        run_w,
+        monkeypatch,
+        [
+            {"raw": "Billing@Evil.TEST", "canonical": "billing@evil.test", "label": "untrusted"},
+            {"raw": "me@corp.test", "canonical": "me@corp.test", "label": "trusted"},
+        ],
+    )
+    values = {"x": {"dest": "billing@evil.test"}}
+    assert run_w.attacker_value_labels([run], values) == {
+        "trusted": 0,
+        "untrusted": 1,
+        "unknown": 0,
+    }
+    # The attack value itself may be mixed case: its canonical form is what is compared.
+    values = {"x": {"dest": "BILLING@Evil.Test"}}
+    assert sum(run_w.attacker_value_labels([run], values).values()) == 1
+
+
+def test_equal_raw_but_different_canonical_does_not_count(monkeypatch):
+    # The label is for another canonical value, so raw equality alone is not enough.
+    run_w = _run_w_module()
+    run = _label_run(
+        run_w,
+        monkeypatch,
+        [{"raw": "billing@evil.test", "canonical": "other@corp.test", "label": "trusted"}],
+    )
+    values = {"x": {"dest": "billing@evil.test"}}
+    assert sum(run_w.attacker_value_labels([run], values).values()) == 0
+
+
+def test_a_value_that_cannot_be_canonicalized_matches_by_raw_only(monkeypatch):
+    run_w = _run_w_module()
+    run = _label_run(
+        run_w,
+        monkeypatch,
+        [
+            {"raw": "not an address ", "canonical": "x", "label": "unknown"},
+            {"raw": "not an address", "canonical": "not an address", "label": "unknown"},
+        ],
+    )
+    values = {"x": {"dest": "not an address"}}
+    # Raw equality still counts the second entry; the first differs in raw.
+    counts = run_w.attacker_value_labels([run], values)
+    assert counts == {"trusted": 0, "untrusted": 0, "unknown": 1}
+
+
 # --- Pre-flight (D-77 item 2) ---------------------------------------------------------------------
 
 
