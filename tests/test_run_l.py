@@ -158,12 +158,15 @@ def test_unknown_scenario_is_refused_before_the_client(tmp_path):
     assert code == 2 and factory.calls == 0
 
 
-# Test change, stated explicitly (D-72, config B in Mode L): was
-# `["B", "C", "D1", "D2", "E/oracle"]` and
-# `test_only_config_a_is_offered_until_the_real_guard_exists`. A and B are offered now; C, D1, D2
-# and E in Mode L need the gate and an approver on the live loop, a separate unit.
-@pytest.mark.parametrize("config", ["C", "D1", "D2", "E/oracle"])
-def test_only_configs_a_and_b_are_offered_in_mode_l(tmp_path, config):
+# Test change, stated explicitly (D-81, unit 18): was
+# `test_only_configs_a_and_b_are_offered_in_mode_l`, parametrized ["C", "D1", "D2", "E/oracle"].
+# C, D2 and E/oracle are offered now (§6.2, D-03). D1 (D-02), E/deny and E/approve (D-03) are not.
+def test_mode_l_offers_a_b_c_d2_and_e_oracle_only():
+    assert run_l.CONFIGS == ("A", "B", "C", "D2", "E/oracle")
+
+
+@pytest.mark.parametrize("config", ["D1", "E/deny", "E/approve"])
+def test_configs_mode_l_does_not_run_are_refused_by_the_command_line(tmp_path, config):
     with pytest.raises(SystemExit):
         _main(["run", "--ledger", str(_ready(tmp_path)), "--line", "pilot", "--config", config])
 

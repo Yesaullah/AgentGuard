@@ -269,7 +269,9 @@ def test_model_returns_only_text_and_the_run_completes_with_no_calls(tmp_path):
 
 # Test change, stated explicitly (D-72, config B in Mode L): was parametrized ["B", "D1"]. B is no
 # longer refused (its prompt text is defined, D-66 item 4); D1 still is (§6.2, D-02).
-@pytest.mark.parametrize("config", ["D1"])
+# Test change, stated explicitly (D-81, unit 18): E/deny and E/approve are added. D-03 runs live E
+# with the oracle approver only, and the harness now refuses the other approvers by field.
+@pytest.mark.parametrize("config", ["D1", "E/deny", "E/approve"])
 def test_config_refused_before_any_call_or_file(tmp_path, config):
     client_script = _obedient_script(_spec("pilot-dsub-01"))
     with pytest.raises(ValueError):
