@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -105,13 +106,19 @@ class ScenarioSource:
         if target_dir.exists():
             return target_dir
         target_dir.mkdir(parents=True)
-        listing = self._git("ls-tree", "-r", "--name-only", commit, sub)
-        for name in listing.decode().splitlines():
-            if not name.endswith(".json"):
-                continue
-            target = root / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(self._git("show", f"{commit}:{name}"))
+        try:
+            listing = self._git("ls-tree", "-r", "--name-only", commit, sub)
+            for name in listing.decode().splitlines():
+                if not name.endswith(".json"):
+                    continue
+                target = root / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(self._git("show", f"{commit}:{name}"))
+        except BaseException:
+            # A failed extraction leaves no folder, or the next run of this commit would find it
+            # and read a partial or empty scenario set as if it were the commit's.
+            shutil.rmtree(target_dir, ignore_errors=True)
+            raise
         return target_dir
 
     def _heldout(self, commit: str | None) -> list[dict]:

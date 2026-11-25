@@ -56,7 +56,7 @@ before committing.
 | 4 new dev attacks (D-66 item 1: `benchmark/dev/dev-*-04.json`, `tests/test_dev_attacks.py`; explicit count-only test changes in `tests/test_harness.py`, `test_mode_w.py`, `test_run_w.py` and a docstring in `scripts/run_w.py`) | Yesaullah Sheikh (writes the dev attacks, D-66 item 1); the test and `run_w.py` edits sit in Murtaza Jafri's modules, shown to him for review | Yesaullah Sheikh, yesaullahsheikh@gmail.com | Done offline 2026-11-22, not committed. Dev material only; nothing in it is held-out |
 | AgentDojo smoke test (no repo code; scratchpad scripts only, nothing added to the layout; STATUS record only) | Murtaza Jafri (Role 1+2, AgentDojo adapter per the proposal; chosen by the lead 2026-11-22) | Murtaza Jafri, murtazajaffri101@gmail.com | Done offline 2026-11-22, not committed. The guarded executor reuses `guard/` unchanged |
 | `eval/transforms.py` T0 to T5 (D-74): 5a (T0 to T3) and 5b (T4, T5), with the harness, `run_w` and `rescore` wiring | Murtaza Jafri (Role 2; he confirmed capacity 2026-11-23, as reported by the lead, so D-66's assignment stands); reviewed by Yesaullah Sheikh (Role 3), who also signs off the frozen forms before the first transformed batch | Murtaza Jafri, murtazajaffri101@gmail.com | Design recorded 2026-11-23 (D-74 and its owner amendment, ARCHITECTURE v0.29, committed `93f3448`); Murtaza Jafri signed off the §11 change 2026-11-23, as reported by the lead. **Unit 5a done offline 2026-11-23, committed** (D-75, ARCHITECTURE v0.30; item 25); review fixes in item 26 (D-77, v0.31, committed `5bd9167`); Murtaza Jafri's v0.30, v0.31 and v0.32 sign-offs and his endorsement of the T1 to T3 forms reported by the lead 2026-11-24 (item 27); guard-owner review pending. 5b not started |
-| 17 (held-out unseal tooling, D-79: `eval/validate.py` `load_heldout` and rules 9 and 11, `eval/harness.py`, `scripts/run_w.py`, `scripts/run_l.py`, `scripts/rescore.py`, `tests/test_unseal.py`, D-79 docs, ARCHITECTURE v0.33, `docs/PLAN_unit17_unseal.md`) | Murtaza Jafri (Role 1+2; the lead's choice in session 2026-11-25); reviewed by Yesaullah Sheikh | Murtaza Jafri, murtazajaffri101@gmail.com | Done offline 2026-11-25; committed and pushed (`493e4bf` docs, `66f842d` tests, `406b560` code) (item 28). D-79 ACCEPTED by the lead in session; Murtaza Jafri signed off the §11 change (ARCHITECTURE v0.33) on 2026-11-25, as reported by the lead; guard-owner review pending. `guard/` untouched |
+| 17 (held-out unseal tooling, D-79: `eval/validate.py` `load_heldout` and rules 9 and 11, `eval/harness.py`, `scripts/run_w.py`, `scripts/run_l.py`, `scripts/rescore.py`, `tests/test_unseal.py`, D-79 docs, ARCHITECTURE v0.33, `docs/PLAN_unit17_unseal.md`) | Murtaza Jafri (Role 1+2; the lead's choice in session 2026-11-25); reviewed by Yesaullah Sheikh | Murtaza Jafri, murtazajaffri101@gmail.com | Done offline 2026-11-25; committed and pushed (`493e4bf` docs, `66f842d` tests, `406b560` code) (item 28). D-79 ACCEPTED by the lead in session; Murtaza Jafri signed off the §11 change (ARCHITECTURE v0.33) on 2026-11-25, as reported by the lead; guard-owner review done 2026-11-25 (item 28; one rescore fix, uncommitted). `guard/` untouched |
 | Held-out attacks (12, D-27, D-38) | Murtaza Jafri (non-guard member) | Murtaza Jafri, murtazajaffri101@gmail.com | Not started |
 
 Recorded 2026-11-19 on the lead's instruction: Yesaullah is the guard owner (Role 3), Murtaza holds merged Roles 1 and
@@ -955,6 +955,17 @@ and O-21 (Mode W final answer).
     - **Committed and pushed 2026-11-25** (`493e4bf`, `66f842d`, `406b560`, author Murtaza Jafri). **Murtaza Jafri signed off the §11 change on v0.33 on 2026-11-25, as reported by the lead.** **Pending:** guard-owner review. The
       bundle for the 11-30 handover is unaffected (the builder's inputs did not change), so it can still be built
       from `ca76b0f` or later.
+    - **Guard-owner review done 2026-11-25** (marked done on the lead's instruction in session; `guard/` untouched).
+      The review read the diff `f821bcc..406b560` and ran `tests/test_unseal.py` (49 passed) and ruff (clean). No
+      blocking finding. Fixed (test first, red then green): `ScenarioSource._extract` in `scripts/rescore.py` left an
+      empty folder after a git failure, so a second run of the same commit read it as the commit's scenario set (it
+      failed closed with "not in that code", a misleading error); it now removes the folder on any failure
+      (`tests/test_rescore.py`, one new test; no existing test changed). Recorded, no change: (a) the digest is
+      computed and the files are parsed in two reads, so a swap between them would pass (outside the threat model;
+      closing it means re-implementing the digest, which D-39 avoids); (b) duplicate JSON keys take the last value,
+      as in the dev loader; (c) nothing in code ties `--heldout` to the 12-09 freeze, only the committed digest and
+      the procedure; (d) `rescore.py` by default reads `benchmark/heldout/` of the recorded commit, which is
+      gitignored, so for a real batch pass `--heldout-dir` or archive the set after the unseal.
 
 Note on permissions (D-40):
 - Only exact command forms are pre-approved: `git status`, `git diff`, `git diff --cached`, `git diff --stat`,

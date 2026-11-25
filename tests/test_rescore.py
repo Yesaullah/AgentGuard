@@ -435,3 +435,15 @@ def test_a_mode_l_batch_has_no_paired_section(tmp_path):
         pytest.skip("pilot commit not in history")
     _, report = _report([str(PILOT), "--ledger", str(LEDGER)], tmp_path)
     assert report["paired"] == []  # one config only: nothing to pair
+
+
+def test_a_failed_extraction_is_not_remembered_as_an_empty_folder():
+    """Unit 17 review: a git failure must leave no folder behind, so a second run of the same
+    commit fails the same way and never reads an empty scenario folder."""
+    source = rescore.ScenarioSource(None)
+    try:
+        for _ in range(2):
+            with pytest.raises(rescore.Unverifiable):
+                source._extract("0" * 40)
+    finally:
+        source.close()
