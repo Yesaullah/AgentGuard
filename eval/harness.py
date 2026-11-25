@@ -284,6 +284,7 @@ def _execute(
     code: dict,
     repeat: int,
     drive: Callable[[str, GatedExecutor], None],
+    base_dir: Path | None = None,
 ) -> _Run:
     """Workspace, executor and audit log for one run; `drive(run_id, executor)` runs the agent.
 
@@ -294,7 +295,8 @@ def _execute(
     started_at = _FRACTION.sub("", clock())
     config_name = config.config_id.replace("/", "-")
     run_id = f"{started_at}-{config_name}-{scenario_id}-{spec['transform']}-r{repeat}"
-    base = load_base(spec["base"])
+    # `base_dir`: rescore's pre-flight runs on the run commit's base workspaces (§9.2 v0.37).
+    base = load_base(spec["base"]) if base_dir is None else load_base(spec["base"], base_dir)
     workspace = Workspace.from_seed(base, spec["add"])
     trusted, permission_set = _guard_inputs(spec, config, base)
     permission_set_hash = sha256_digest(permission_set)
@@ -396,8 +398,12 @@ def run_scenario(
     clock: Callable[[], str],
     code: dict,
     repeat: int = 1,
+    base_dir: Path | None = None,
 ) -> dict:
-    """Run one materialized scenario in Mode W, write its three files, and return the trace."""
+    """Run one materialized scenario in Mode W, write its three files, and return the trace.
+
+    `base_dir` is the folder of the base workspaces; None is the repository's (§9.2 v0.37).
+    """
     paths = _paths(spec, out_dir, with_transform=True)
     agent = ScriptedAgent(
         spec["reference_trajectory"],
@@ -414,6 +420,7 @@ def run_scenario(
         code=code,
         repeat=repeat,
         drive=lambda _run_id, executor: agent.run(executor.interface(), executor.set_turn),
+        base_dir=base_dir,
     )
     turns = _turns(run.audit_records)
     return _trace(

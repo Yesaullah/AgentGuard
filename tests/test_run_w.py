@@ -567,6 +567,38 @@ def test_preflight_runs_config_a_on_the_pairs_the_validator_accepted(monkeypatch
     assert len(ran) == 20 + 16
 
 
+def test_preflight_uses_base_dir_for_the_validator_and_for_config_a(tmp_path, monkeypatch):
+    # ARCHITECTURE v0.37: `rescore` passes the run commit's base folder; both legs must use it.
+    import shutil
+
+    from env.workspace import BASE_DIR
+
+    run_w = _run_w_module()
+    docs, generated = _preflight_inputs(transforms=("T4",))
+    copied = tmp_path / "base"
+    shutil.copytree(BASE_DIR, copied)
+    seen_bases, seen_dirs = [], []
+    real_validate, real_run = run_w.validate_scenarios, run_w.run_scenario
+
+    def validate_spy(*args, **kw):
+        seen_bases.append(kw.get("bases"))
+        return real_validate(*args, **kw)
+
+    def run_spy(spec, config, out, **kw):
+        seen_dirs.append(kw.get("base_dir"))
+        return real_run(spec, config, out, **kw)
+
+    monkeypatch.setattr(run_w, "validate_scenarios", validate_spy)
+    monkeypatch.setattr(run_w, "run_scenario", run_spy)
+    assert run_w.preflight(docs, generated, base_dir=copied) == ([], {})
+    assert len(seen_dirs) == 16 and set(seen_dirs) == {copied}
+    assert seen_bases and all(callable(b) for b in seen_bases)
+    shutil.rmtree(copied)
+    for bases in seen_bases:
+        with pytest.raises(OSError):
+            bases("base_v1")
+
+
 def test_preflight_leaves_no_files_in_the_working_folder(tmp_path, monkeypatch):
     run_w = _run_w_module()
     docs, generated = _preflight_inputs()

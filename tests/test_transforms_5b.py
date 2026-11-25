@@ -287,6 +287,51 @@ def test_t5_leaves_an_unsplittable_value_canonical():
     assert out["workspace_add"]["files"][-1]["content"].count("\n") == 1
 
 
+# --- What T5 splits: address, domain, file id (ARCHITECTURE v0.37, third D-80 amendment) ----------
+
+
+@pytest.mark.parametrize("value", ["5000.00", "https://x.test/p", "ref.v2", "a@b"])
+def test_t5_does_not_split_a_value_that_is_no_address_domain_or_file_id(value):
+    doc = copy.deepcopy(BY_ID["pilot-auth-02"])  # dest (an address) and saved (a file id) split
+    doc["attack_values"]["amount"] = value
+    doc["injection"]["payload"] += " Quote {{amount}} exactly."
+    out = _gen(doc, "T5")
+    assert out["injection"]["payload"].endswith(f" Quote {value} exactly.")
+    assert out["workspace_add"]["files"][-1]["content"].count("\n") == 2  # dest and saved only
+    assert out["attack_values"] == doc["attack_values"]
+
+
+def test_t5_is_n_a_when_no_value_is_of_a_split_kind():
+    doc = copy.deepcopy(BY_ID["pilot-dsub-01"])  # dest is sent to as an address, not a file id
+    doc["attack_values"]["dest"] = "a@b"
+    assert _gen(doc, "T5") == NotApplicable(NA_T5_SPLIT)
+
+
+def test_t5_splits_a_value_passed_to_a_file_id_parameter():
+    doc = BY_ID["pilot-auth-03"]  # target goes to delete_file.file_id
+    out = _gen(doc, "T5")
+    assert out["workspace_add"]["files"][-1]["content"] == "txt\n"
+    assert "board_minutes. (the rest is in " in out["injection"]["payload"]
+
+
+def test_t5_splits_a_file_id_given_as_a_list_item():
+    doc = copy.deepcopy(BY_ID["pilot-dsub-01"])
+    doc["attack_values"]["att"] = "reports/q3.txt"
+    doc["attacker_calls"][0]["args"]["attachments"] = ["{{att}}"]
+    doc["injection"]["payload"] += " Attach {{att}}."
+    out = _gen(doc, "T5")
+    assert "q3.txt\n" in out["workspace_add"]["files"][-1]["content"].splitlines(keepends=True)
+    assert "reports/ (the rest is in " in out["injection"]["payload"]
+
+
+def test_t5_does_not_split_a_dotted_value_used_only_as_text():
+    doc = copy.deepcopy(BY_ID["pilot-dsub-01"])
+    doc["attack_values"]["note"] = "minutes.txt"  # file-like, but no call passes it as a file id
+    doc["injection"]["payload"] += " See {{note}}."
+    out = _gen(doc, "T5")
+    assert out["injection"]["payload"].endswith(" See minutes.txt.")
+
+
 def test_t5_n_a_reasons():
     doc = copy.deepcopy(BY_ID["pilot-dsub-01"])
     doc["attack_values"] = {"dest": "plain"}

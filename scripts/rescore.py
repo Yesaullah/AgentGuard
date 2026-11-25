@@ -174,7 +174,7 @@ class ScenarioSource:
             if transform != "T0":
                 # D-80 item 7: the invalid list is recomputed (generation, validator, config A),
                 # so a pair nobody re-checks cannot shrink the denominator.
-                fatal, found = preflight(entry["docs"], generated, bases=bases)
+                fatal, found = preflight(entry["docs"], generated, base_dir=base_dir)
                 if fatal:
                     raise Unverifiable(f"the pre-flight of {transform} fails: {fatal[0][:160]}")
                 for pair, reason in found.items():

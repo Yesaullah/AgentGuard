@@ -170,6 +170,13 @@ Plan (as written):
 - One commit block for the whole unit (docs, tests, code), author Murtaza Jafri.
 - Done when: the regression and rescore agree, the review is recorded, and the commit block is given.
 
+## Post-commit review fixes (2026-11-26, after `14f0212`)
+
+A review of the committed unit found no change to any dev result and five things to fix: T5 split "other" values
+that §8.4 says stay whole; rescore's re-run of the pre-flight used the checkout's base for config A; a stale §9.2
+sentence; dead `internal_domain_of`; stale STATUS lines. Fixed through ARCHITECTURE v0.37 and a third D-80
+amendment, tests first. The dev T4 and T5 forms are byte-identical. See STATUS item 30.
+
 ## After unit 5b (not part of these passes)
 
 The Mode L gate unit for C, D2 and E; external review pass 2; no paid run until pass 2's findings are fixed.

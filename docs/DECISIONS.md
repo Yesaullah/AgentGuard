@@ -3128,3 +3128,16 @@ a section of the proposal and does not change its objectives, scope, methodology
   govern.
 - **Guard-owner review of the generated T4 and T5 forms** (the 16 and 20 dev forms against the frozen text): done
   2026-11-26, no change required, as reported by the lead.
+- **Amended 2026-11-26 (review of unit 5b after commit `14f0212`; ARCHITECTURE v0.37; sign-offs given by the project
+  lead in session, 2026-11-26).** The earlier text is not edited; where it disagrees with these lines, these lines
+  govern.
+  1. **Item 3, what T5 splits.** §8.4 splits an address, a domain and a file id and says "Other values are not split",
+     but never defined a file id; the code split every other value holding a `.` or `/` (an amount `5000.00`, a URL)
+     and any value with one `@` (`a@b`). Defined now: an address and a domain are the §8.4 value classes, and a file id
+     is a value some attacker call passes as its `{{name}}` placeholder to a `file_id`-kind parameter of the tool
+     catalogue. The code follows the text. All six non-address values T5 splits on dev are file ids by this
+     definition, so the 16 T4 and 20 T5 dev forms and every N/A reason are byte-identical: no batch or figure
+     changes, and no earlier result is replaced. On the held-out set this is the form the text already described.
+  2. **Item 7, rescore.** The recomputed `transform_invalid` list now uses the run commit's base workspaces for the
+     config A run too (before: the checkout's, while the validator used the commit's). Dev batches are unaffected
+     (same base).

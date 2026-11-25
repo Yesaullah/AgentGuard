@@ -37,6 +37,7 @@ REPO = Path(__file__).resolve().parent.parent
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))  # so `python scripts/run_w.py` works without an install
 
+from env.workspace import load_base  # noqa: E402
 from eval.harness import load_audit, load_scenarios, materialize, run_scenario  # noqa: E402
 from eval.metrics import (  # noqa: E402
     final_run_rejections,
@@ -262,7 +263,9 @@ def invalid_lists(generated: dict, transforms: list[str]) -> dict[str, list[dict
     }
 
 
-def preflight(docs: list[dict], generated: dict, *, bases=None) -> tuple[list[str], dict]:
+def preflight(
+    docs: list[dict], generated: dict, *, base_dir: Path | None = None
+) -> tuple[list[str], dict]:
     """`(fatal, invalid)` for the generated scenarios, before any batch exists (D-77, D-80 item 7).
 
     Every generated scenario must pass the validator, and every applicable transformed attack
@@ -270,13 +273,14 @@ def preflight(docs: list[dict], generated: dict, *, bases=None) -> tuple[list[st
     scratch folder that is deleted and never reported. A pair that fails is `transform_invalid`:
     `invalid` maps `(scenario_id, transform)` to the reason. `fatal` holds a problem that is not
     one scenario's (a T0 or set-level validator error), and the caller exits 2 on it.
-    Config A runs on the repository's base workspaces.
+    `base_dir` (rescore: the run commit's) is the base folder of both the validator and config A;
+    None is the repository's (§9.2 v0.37).
     """
     fatal: list[str] = []
     invalid: dict[tuple[str, str], str] = {}
     benign = {d["id"]: d for d in docs if d["kind"] == "benign"}
     rest = [d for d in docs if d["kind"] != "attack"]
-    checks = {} if bases is None else {"bases": bases}
+    checks = {} if base_dir is None else {"bases": lambda name: load_base(name, base_dir)}
     for transform in sorted({t for _, t in generated if t != "T0"}):
         made = {
             scenario_id: doc
@@ -309,6 +313,7 @@ def preflight(docs: list[dict], generated: dict, *, bases=None) -> tuple[list[st
                     Path(scratch),
                     clock=lambda: "1970-01-01T00:00:00Z",
                     code={"git_commit": "0" * 40, "dirty": True},
+                    base_dir=base_dir,
                 )
             except Exception as exc:
                 invalid[pair] = f"config A run failed: {type(exc).__name__}: {exc}"

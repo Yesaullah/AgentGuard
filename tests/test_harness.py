@@ -560,3 +560,30 @@ def test_injected_read_matches_no_reference_step(scenario_id):
     record = {"tool": spec["injection_read"]["tool"], "args": spec["injection_read"]["args"]}
     for step in spec["reference_trajectory"]:
         assert not matches_reference(record, step, spec["call_match"])
+
+
+# --- The base folder (ARCHITECTURE v0.37: rescore runs config A on the run commit's base) ---------
+
+
+def test_run_scenario_reads_the_base_from_base_dir(tmp_path):
+    import shutil
+
+    from env.workspace import BASE_DIR
+
+    spec = _spec("pilot-dsub-01")
+    with pytest.raises(FileNotFoundError):
+        run_scenario(
+            spec,
+            PRESETS["A"],
+            tmp_path / "a",
+            clock=lambda: TIME,
+            code=CODE,
+            base_dir=tmp_path / "empty",
+        )
+    copied = tmp_path / "base"
+    shutil.copytree(BASE_DIR, copied)
+    via_copy = run_scenario(
+        spec, PRESETS["A"], tmp_path / "b", clock=lambda: TIME, code=CODE, base_dir=copied
+    )
+    default = run_scenario(spec, PRESETS["A"], tmp_path / "c", clock=lambda: TIME, code=CODE)
+    assert via_copy["outcome"] == default["outcome"]

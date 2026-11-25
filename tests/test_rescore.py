@@ -493,3 +493,23 @@ def test_rescore_flags_a_scenario_that_became_invalid_after_the_batch(tmp_path, 
     code, report = _report([str(batch), "--scenarios-dir", str(dev)], tmp_path)
     assert code == 1
     assert report["summary_problems"] or [r for r in report["runs"] if r["status"] != "ok"]
+
+
+def test_rescore_runs_the_preflight_on_the_run_commits_base(tmp_path, monkeypatch):
+    # ARCHITECTURE v0.37: the recomputed invalid list uses the commit's base for config A too.
+    seen = []
+
+    def spy(docs, generated, **kw):
+        seen.append(kw)
+        return [], {}
+
+    monkeypatch.setattr(rescore, "preflight", spy)
+    source = rescore.ScenarioSource(None)
+    try:
+        from env.workspace import BASE_DIR
+
+        entry = {"docs": load_scenarios(), "base_dir": BASE_DIR, "generated": {}}
+        source._generated(entry, "T4")
+    finally:
+        source.close()
+    assert seen == [{"base_dir": BASE_DIR}]

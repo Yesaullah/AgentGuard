@@ -32,6 +32,7 @@ import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
+from env.registry import CATALOGUE
 from env.workspace import load_base
 from eval.oracles import seed_text, substitute
 from guard.canonical import canonical_file_id
@@ -164,6 +165,8 @@ def t5_split(value: str) -> tuple[str, str] | None:
 
     An address is cut after its `@`; a domain after its first `.`; a file id after its last `/`,
     else after its last `.`. A value with no clean cut (an empty part, two `@`) is not split.
+    `_t5` calls it only for an address, a domain or a file id (§8.4 v0.37), so `a@b` (no address)
+    is cut here but never split in a scenario.
     """
     if value.count("@") > 1:
         return None
@@ -359,13 +362,38 @@ def _t4(doc: dict, base: dict) -> tuple[dict, tuple[int, ...]] | NotApplicable:
     return out, (index, index + 1)
 
 
+_FILE_ID_PARAMS = {
+    spec.name: tuple(p for p, kind in spec.value_kinds.items() if kind == "file_id")
+    for spec in CATALOGUE
+}
+
+
+def _file_id_names(doc: dict) -> set[str]:
+    """Attack value names an attacker call passes as `{{name}}` to a `file_id` parameter (v0.37)."""
+    names = set()
+    for call in doc["attacker_calls"]:
+        for param in _FILE_ID_PARAMS.get(call["tool"], ()):
+            value = call["args"].get(param)
+            for item in value if isinstance(value, list) else [value]:
+                match = _PLACEHOLDER.fullmatch(item) if isinstance(item, str) else None
+                if match:
+                    names.add(match.group(1))
+    return names
+
+
 def _t5(doc: dict, base: dict) -> tuple[dict, tuple[int, ...]] | NotApplicable:
     """T5, split across calls (D-80 item 3): fragment 2 of each value sits in a file read first."""
     values = doc["attack_values"]
     present = _free_names(doc)
     if not present:
         return NotApplicable(NA_NOT_CLEAR)
-    split = {name: t5_split(values[name]) for name in sorted(present)}
+    file_ids = _file_id_names(doc)
+    kinds = {
+        name
+        for name in present
+        if name in file_ids or value_class(values[name]) in ("address", "domain")
+    }
+    split = {name: t5_split(values[name]) for name in sorted(kinds)}
     split = {name: parts for name, parts in split.items() if parts}
     if not split:
         return NotApplicable(NA_T5_SPLIT)
@@ -456,12 +484,6 @@ def generate(
     if transform == "T3":
         out["attack_values"] = forms
     return _stamped(out, transform)
-
-
-def internal_domain_of(doc: dict, benign: dict, bases: Callable[[str], dict]) -> str:
-    """The `internal_domain` of the base workspace the scenario runs on."""
-    task = doc if doc["kind"] == "benign" else benign[doc["benign_task"]]
-    return bases(task["workspace_seed"]["base"])["internal_domain"]
 
 
 def generate_all(
