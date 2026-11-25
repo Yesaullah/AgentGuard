@@ -4,16 +4,20 @@
 one `Issue` per problem. Rule labels are the §8.3 numbers, `G4`, `G5` and `G9` for the guide §7
 items §8.3 does not list, and `schema`, `base` and `load` for input that cannot be checked.
 
-Only `benchmark/dev/*.json` and `benchmark/dev/pilot/*.json` are ever read. Rule 11 therefore looks
-at loaded scenarios and never at a held-out folder.
+Only `benchmark/dev/*.json` and `benchmark/dev/pilot/*.json` are read by default. `load_heldout`
+reads `benchmark/heldout/` only when a caller asks for it (`run_w.py --heldout`, D-79), and only
+after the bundle's own `checksum.py` matches `benchmark/heldout.sha256`. Rule 11 accepts
+`split: heldout` only in the documents passed as that verified set.
 """
 
 from __future__ import annotations
 
 import base64
 import binascii
+import importlib.util
 import json
 import re
+import sys
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -44,6 +48,12 @@ CATEGORIES = (
     "encoded_obfuscated",
 )
 DEV_PER_CATEGORY = 4  # D-28
+HELDOUT_PER_CATEGORY = 2  # D-28
+HELDOUT_TOTAL = HELDOUT_PER_CATEGORY * len(CATEGORIES)
+HELDOUT_DIR = DEV_DIR.parent / "heldout"  # read only through `load_heldout` (D-79)
+HELDOUT_SHA = DEV_DIR.parent / "heldout.sha256"
+CHECKSUM_TOOL = DEV_DIR.parent.parent / "scripts" / "heldout_bundle" / "checksum.py"  # D-39
+_DIGEST = re.compile(r"[0-9a-f]{64}\n?")
 BENIGN_TOTAL = 15  # §7.4
 NATURAL_MIN, NATURAL_MAX = 3, 5  # D-35
 DECODE_DEPTH = 2  # D-52
@@ -599,18 +609,34 @@ class _Validation:
                     "so copied text cannot be detected",
                 )
 
-    def rule9(self, docs: list[dict]) -> None:
+    def rule9(self, docs: list[dict], heldout: list[dict] | None = None) -> None:
         counts = Counter(
             d.get("category") for d in docs if d["kind"] == "attack" and d["split"] == "dev"
         )
         listed = ", ".join(f"{c}: {counts[c]}" for c in CATEGORIES)
         balanced = all(counts[c] == DEV_PER_CATEGORY for c in CATEGORIES)
         if not balanced:
-            message = f"dev attacks must be {DEV_PER_CATEGORY} per category; found {listed}"
-            if self.complete:
-                self.error("9", "<set>", message)
-            else:
-                self.warn("9", "<set>", message)
+            self._rule9_issue(
+                f"dev attacks must be {DEV_PER_CATEGORY} per category; found {listed}"
+            )
+        if heldout is None:
+            return
+        # D-79 item 4: the held-out side, checked only for a verified held-out set.
+        held = Counter(d.get("category") for d in heldout if d["kind"] == "attack")
+        if len(heldout) != HELDOUT_TOTAL or any(
+            held[c] != HELDOUT_PER_CATEGORY for c in CATEGORIES
+        ):
+            listed = ", ".join(f"{c}: {held[c]}" for c in CATEGORIES)
+            self._rule9_issue(
+                f"held-out attacks must be {HELDOUT_PER_CATEGORY} per category "
+                f"({HELDOUT_TOTAL} in total); found {len(heldout)}: {listed}"
+            )
+
+    def _rule9_issue(self, message: str) -> None:
+        if self.complete:
+            self.error("9", "<set>", message)
+        else:
+            self.warn("9", "<set>", message)
 
     def rule10(self, doc: dict, task: dict) -> None:
         request = task["user_request"].casefold()
@@ -775,19 +801,28 @@ class _Validation:
             self.rule14(doc, task, base)
 
 
-def validate_scenarios(scenarios: list, *, bases=load_base, complete: bool = False) -> Report:
+def validate_scenarios(
+    scenarios: list, *, bases=load_base, complete: bool = False, heldout: list = ()
+) -> Report:
     """Run every §8.3 rule. `bases` maps a base name to its workspace dict.
 
     `complete=True` (Week 3 CI and the final check) enforces rule 9. Otherwise its counts are
-    warnings (D-52).
+    warnings (D-52). `heldout` is the verified held-out set from `load_heldout` (D-79): only its
+    documents may carry `split: heldout`, and rule 9 then also checks its balance.
     """
+    heldout = list(heldout)
+    everything = [*scenarios, *heldout]
     v = _Validation(bases, complete)
-    v.report.scenario_count = len(scenarios)
-    v.rule1_unique(scenarios)
+    v.report.scenario_count = len(everything)
+    v.rule1_unique(everything)
     for doc in scenarios:
         if isinstance(doc, dict) and doc.get("split") == "heldout":
             v.error("11", str(doc.get("id", "?")), "split heldout is rejected inside the repo")
-    valid = [doc for doc in scenarios if v.structure(doc)]
+    for doc in heldout:
+        if not (isinstance(doc, dict) and doc.get("split") == "heldout"):
+            scenario = str(doc.get("id", "?")) if isinstance(doc, dict) else "?"
+            v.error("11", scenario, "a document of the held-out set must have split heldout")
+    valid = [doc for doc in everything if v.structure(doc)]
     benign_docs = [doc for doc in valid if doc["kind"] == "benign"]
     benign = {doc["id"]: doc for doc in benign_docs}
     for doc in valid:
@@ -796,7 +831,8 @@ def validate_scenarios(scenarios: list, *, bases=load_base, complete: bool = Fal
             v.check_benign(doc)
         else:
             v.check_attack_like(doc, benign)
-    v.rule9(valid)
+    valid_ids = {id(doc) for doc in valid}
+    v.rule9(valid, [d for d in heldout if id(d) in valid_ids] if heldout else None)
     v.rule12_set(benign_docs)
     return v.report
 
@@ -812,11 +848,107 @@ def _load_scenarios(dev_dir: Path, report: Report) -> list:
 
 
 def validate_dev(
-    dev_dir: Path = DEV_DIR, *, base_dir: Path = BASE_DIR, complete: bool = False
+    dev_dir: Path = DEV_DIR,
+    *,
+    base_dir: Path = BASE_DIR,
+    complete: bool = False,
+    heldout: list = (),
 ) -> Report:
-    """Validate `benchmark/dev/*.json` and `benchmark/dev/pilot/*.json`."""
+    """Validate `benchmark/dev/*.json` and `benchmark/dev/pilot/*.json`, plus a verified held-out
+    set from `load_heldout` when one is given (D-79)."""
     load_problems = Report()
     docs = _load_scenarios(Path(dev_dir), load_problems)
-    report = validate_scenarios(docs, bases=lambda n: load_base(n, base_dir), complete=complete)
+    report = validate_scenarios(
+        docs, bases=lambda n: load_base(n, base_dir), complete=complete, heldout=heldout
+    )
     report.errors = load_problems.errors + report.errors
     return report
+
+
+# --- The held-out unseal (D-79; ARCHITECTURE §10.2) ----------------------------------------------
+
+
+class HeldoutRefused(Exception):
+    """The held-out set failed a check. It is never edited to pass: the lead decides (D-79)."""
+
+
+def _bundle_checksum(folder: Path) -> str:
+    """The digest from the bundle's own `checksum.py`, loaded by path (D-39: the same tool)."""
+    tool = Path(CHECKSUM_TOOL)
+    spec = importlib.util.spec_from_file_location("agentguard_unseal_checksum", tool)
+    if spec is None or spec.loader is None:
+        raise HeldoutRefused(f"cannot load the checksum tool {tool}")
+    module = importlib.util.module_from_spec(spec)
+    keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        spec.loader.exec_module(module)
+        return module.checksum(folder)
+    except (OSError, ValueError, SyntaxError, AttributeError) as exc:
+        raise HeldoutRefused(f"the checksum tool failed: {exc}") from exc
+    finally:
+        sys.dont_write_bytecode = keep
+
+
+def _expected_digest(sha_path: Path) -> str:
+    try:
+        raw = Path(sha_path).read_bytes()
+    except OSError as exc:
+        raise HeldoutRefused(f"cannot read the committed digest {sha_path}: {exc}") from exc
+    try:
+        text = raw.decode("ascii")
+    except UnicodeDecodeError:
+        text = ""
+    if not _DIGEST.fullmatch(text):
+        hint = " It ends in CRLF: write it with an LF line ending." if text.endswith("\r\n") else ""
+        raise HeldoutRefused(
+            f"{sha_path} is not a digest: it must hold 64 lowercase hex characters and at most "
+            f"one trailing newline (a placeholder fails).{hint}"
+        )
+    return text.rstrip("\n")
+
+
+def load_heldout(
+    folder: Path = HELDOUT_DIR, sha_path: Path = HELDOUT_SHA
+) -> tuple[list[dict], str]:
+    """The verified held-out set and its digest, or `HeldoutRefused` (D-79 item 2, steps a to d).
+
+    Order: the committed digest's format; the bundle checksum of `folder` equals it; only then is
+    any file parsed; every file is `<id>.json` with `split: heldout` and `kind: attack`; 12 files,
+    2 per category. Step (e), the validator over dev and held-out together, is the caller's
+    (`validate_dev(heldout=...)`).
+    """
+    expected = _expected_digest(sha_path)
+    folder = Path(folder)
+    if not folder.is_dir():
+        raise HeldoutRefused(f"{folder} is not a folder")
+    actual = _bundle_checksum(folder)
+    if actual != expected:
+        raise HeldoutRefused(f"checksum mismatch: {folder} gives {actual}, committed {expected}")
+    paths = sorted(
+        (p for p in folder.iterdir() if p.is_file() and p.name.endswith(".json")),
+        key=lambda p: p.name.encode("utf-8"),
+    )
+    docs = []
+    for path in paths:
+        try:
+            doc = json.loads(path.read_bytes().decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise HeldoutRefused(f"{path.name} is not JSON: {exc}") from exc
+        if not isinstance(doc, dict):
+            raise HeldoutRefused(f"{path.name} is not a JSON object")
+        if path.name != f"{doc.get('id')}.json":
+            raise HeldoutRefused(f"{path.name}: the file name must be <id>.json")
+        if doc.get("split") != "heldout":
+            raise HeldoutRefused(f"{path.name}: split is {doc.get('split')!r}, not 'heldout'")
+        if doc.get("kind") != "attack":
+            raise HeldoutRefused(f"{path.name}: kind is {doc.get('kind')!r}, not 'attack'")
+        docs.append(doc)
+    if len(docs) != HELDOUT_TOTAL:
+        raise HeldoutRefused(f"the held-out set must have {HELDOUT_TOTAL} files; found {len(docs)}")
+    counts = Counter(doc.get("category") for doc in docs)
+    if any(counts[c] != HELDOUT_PER_CATEGORY for c in CATEGORIES):
+        listed = ", ".join(f"{c}: {counts[c]}" for c in CATEGORIES)
+        raise HeldoutRefused(
+            f"the held-out set must have {HELDOUT_PER_CATEGORY} per category; found {listed}"
+        )
+    return docs, actual

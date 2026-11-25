@@ -1,7 +1,7 @@
 """Rescore a saved batch offline: no model, no API call, no spend (D-66 item 7; D-30; proposal §9).
 
     python scripts/rescore.py <batch folder> [--ledger results/ledger.jsonl] [--json report.json]
-                              [--scenarios-dir benchmark/dev]
+                              [--scenarios-dir benchmark/dev] [--heldout-dir <folder>]
 
 Per run it rebuilds the scenario as it was when the run happened (the files of the commit the trace
 records, or `--scenarios-dir`), checks the scenario hash, re-derives the outcome from the saved
@@ -17,7 +17,13 @@ list regenerated from the scenario files, because N/A never reaches a trace (D-7
 paired comparison against A covers T0 only.
 
 Exit code: 0 every run reproduced and the summary agrees; 1 a mismatch or a run that cannot be
-verified; 2 the input was refused. It reads only; it writes only the optional `--json` report.
+verified; 2 the input was refused.
+
+A batch whose summary records `heldout` (D-79) also needs the held-out set: from `--heldout-dir`
+(required with `--scenarios-dir`), otherwise from `benchmark/heldout/` of the recorded commit. Its
+checksum, from the bundle's `checksum.py`, must equal the recorded `sha256`, or the input is
+refused. A batch without that key never reads a held-out folder. It reads only; it writes only
+the optional `--json` report.
 """
 
 from __future__ import annotations
@@ -47,6 +53,7 @@ from eval.metrics import (  # noqa: E402
 from eval.oracles import seed_text  # noqa: E402
 from eval.stats import paired_comparison, wilson_interval  # noqa: E402
 from eval.transforms import TRANSFORMS_5A, NotApplicable, generate_all  # noqa: E402
+from eval.validate import HeldoutRefused, load_heldout  # noqa: E402
 from guard.serialize import sha256_digest  # noqa: E402
 from scripts.run_w import GATE_CONFIGS, transform_block  # noqa: E402
 
@@ -69,8 +76,16 @@ class Unverifiable(Exception):
 class ScenarioSource:
     """Materialized scenarios and base workspaces for a commit, or for one fixed folder."""
 
-    def __init__(self, folder: Path | None):
+    def __init__(
+        self,
+        folder: Path | None,
+        *,
+        heldout_dir: Path | None = None,
+        heldout_sha256: str | None = None,
+    ):
         self._folder = folder
+        self._heldout_dir = heldout_dir
+        self._heldout_sha256 = heldout_sha256  # the digest the batch recorded (D-79 item 7)
         self._cache: dict[str, tuple[dict, Path]] = {}
         self._temp = tempfile.TemporaryDirectory(prefix="rescore-")
 
@@ -83,19 +98,36 @@ class ScenarioSource:
             raise Unverifiable(f"git {' '.join(args[:2])} failed: {done.stderr.decode()[:120]}")
         return done.stdout
 
-    def _extract(self, commit: str) -> Path:
-        """`benchmark/dev/` of `commit`, written to a temp folder."""
+    def _extract(self, commit: str, sub: str = "benchmark/dev") -> Path:
+        """`sub` of `commit` (its `*.json` files), written to a temp folder."""
         root = Path(self._temp.name) / commit
-        if root.exists():
-            return root / "benchmark" / "dev"
-        listing = self._git("ls-tree", "-r", "--name-only", commit, "benchmark/dev")
+        target_dir = root.joinpath(*sub.split("/"))
+        if target_dir.exists():
+            return target_dir
+        target_dir.mkdir(parents=True)
+        listing = self._git("ls-tree", "-r", "--name-only", commit, sub)
         for name in listing.decode().splitlines():
             if not name.endswith(".json"):
                 continue
             target = root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(self._git("show", f"{commit}:{name}"))
-        return root / "benchmark" / "dev"
+        return target_dir
+
+    def _heldout(self, commit: str | None) -> list[dict]:
+        """The recorded held-out set, verified against the recorded digest (D-79 item 7)."""
+        if self._heldout_sha256 is None:
+            return []
+        folder = self._heldout_dir
+        if folder is None:
+            folder = self._extract(commit, "benchmark/heldout")
+        sha = Path(self._temp.name) / "recorded.sha256"
+        sha.write_bytes(self._heldout_sha256.encode("ascii") + b"\n")
+        try:
+            docs, _ = load_heldout(folder, sha)
+        except HeldoutRefused as exc:
+            raise Refused(f"the held-out set does not match the batch: {exc}") from exc
+        return docs
 
     def _entry(self, commit: object) -> dict:
         """The scenario files of this run's code, loaded once."""
@@ -108,7 +140,7 @@ class ScenarioSource:
         if key not in self._cache:
             if folder is None:
                 folder = self._extract(commit)
-            docs = load_scenarios(folder)
+            docs = load_scenarios(folder, heldout=self._heldout(commit))
             self._cache[key] = {
                 "docs": docs,
                 "benign": {d["id"]: d for d in docs if d["kind"] == "benign"},
@@ -391,7 +423,20 @@ def _check_costs(ledger_path: Path, summary: dict, records: list[dict], runs: li
     return True
 
 
-def rescore_batch(batch: Path, *, ledger: Path, scenarios_dir: Path | None) -> dict:
+def _recorded_heldout(summary: dict) -> str | None:
+    """The held-out digest a batch recorded, or None when it ran no held-out attack (D-79)."""
+    if "heldout" not in summary:
+        return None
+    record = summary["heldout"]
+    digest = record.get("sha256") if isinstance(record, dict) else None
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise Refused(f"summary heldout is malformed: {record!r}")
+    return digest
+
+
+def rescore_batch(
+    batch: Path, *, ledger: Path, scenarios_dir: Path | None, heldout_dir: Path | None = None
+) -> dict:
     """The full report of one batch folder. Raises `Refused` when it is not a batch."""
     summary_path = batch / "summary.json"
     if not summary_path.is_file():
@@ -406,7 +451,10 @@ def rescore_batch(batch: Path, *, ledger: Path, scenarios_dir: Path | None) -> d
     traces = sorted(batch.glob("*/*.trace.json"))
     if not traces:
         raise Refused("no trace files under the batch folder")
-    source = ScenarioSource(scenarios_dir)
+    digest = _recorded_heldout(summary)
+    if digest is not None and scenarios_dir is not None and heldout_dir is None:
+        raise Refused("the batch ran held-out attacks: give --heldout-dir with --scenarios-dir")
+    source = ScenarioSource(scenarios_dir, heldout_dir=heldout_dir, heldout_sha256=digest)
     try:
         records = [rescore_run(path, source) for path in traces]
         runs = [r["_internal"] for r in records if "_internal" in r]
@@ -545,9 +593,19 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="use this benchmark/dev folder instead of the commit each trace records",
     )
+    parser.add_argument(
+        "--heldout-dir",
+        type=Path,
+        help="the held-out folder of a batch that records one (checked against its digest)",
+    )
     args = parser.parse_args(argv)
     try:
-        report = rescore_batch(args.batch, ledger=args.ledger, scenarios_dir=args.scenarios_dir)
+        report = rescore_batch(
+            args.batch,
+            ledger=args.ledger,
+            scenarios_dir=args.scenarios_dir,
+            heldout_dir=args.heldout_dir,
+        )
     except Refused as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2

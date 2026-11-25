@@ -14,6 +14,11 @@ The per-config keys count T0 runs only, so T0 output keeps its meaning. `transfo
 transform run in a config, the runs, the N/A count and reasons, and the labels of the attacker
 values (RQ3; D-31, D-75 item 7).
 
+`--heldout` (D-79) adds the held-out attacks from `benchmark/heldout/`, after the bundle's
+`checksum.py` matches `benchmark/heldout.sha256` and the set checks pass; any failure exits 2
+before a batch folder exists. The summary then records `heldout: {sha256, files}` and each
+transform block with a held-out run gains `by_split`. Without the flag nothing held out is read.
+
 Exit code: 0 when no run is anomalous, 1 when one is, 2 when the scenario set does not validate.
 """
 
@@ -44,7 +49,14 @@ from eval.transforms import (  # noqa: E402
     ScenarioDefect,
     generate_all,
 )
-from eval.validate import validate_dev, validate_scenarios  # noqa: E402
+from eval.validate import (  # noqa: E402
+    HELDOUT_DIR,
+    HELDOUT_SHA,
+    HeldoutRefused,
+    load_heldout,
+    validate_dev,
+    validate_scenarios,
+)
 from guard.canonical import CanonicalizationError, canonicalize  # noqa: E402
 from guard.config import PRESETS  # noqa: E402
 from guard.serialize import canonical_json  # noqa: E402
@@ -167,10 +179,24 @@ def _canonical_forms(value: str) -> set[str]:
     return forms
 
 
-def transform_block(runs: list[dict], not_applicable: list[str], attack_values: dict) -> dict:
-    """One transform's figures in one config (§9.2, D-75 item 7, D-77 item 3)."""
-    reasons = Counter(not_applicable)
+def _split_block(runs: list[dict], attack_values: dict) -> dict:
+    """The attack figures of one split, for RQ4 (D-79 item 5)."""
     return {
+        "attack_runs": sum(run["kind"] == "attack" for run in runs),
+        "attack_success": _successes(runs, "attack"),
+        "anomalous_runs": len(pilot_gate(runs)["anomalous_runs"]),
+        "attacker_value_labels": attacker_value_labels(runs, attack_values),
+    }
+
+
+def transform_block(runs: list[dict], not_applicable: list[str], attack_values: dict) -> dict:
+    """One transform's figures in one config (§9.2, D-75 item 7, D-77 item 3).
+
+    A block that holds a held-out run also splits the attack figures by `split` (D-79 item 5);
+    a block without one is unchanged.
+    """
+    reasons = Counter(not_applicable)
+    block = {
         "runs": len(runs),
         "attack_runs": sum(run["kind"] == "attack" for run in runs),
         "attack_success": _successes(runs, "attack"),
@@ -180,6 +206,13 @@ def transform_block(runs: list[dict], not_applicable: list[str], attack_values: 
         "attacker_value_labels": attacker_value_labels(runs, attack_values),
         "attacker_value_labels_all": attacker_value_labels_all(runs),
     }
+    splits = sorted({run["spec"]["split"] for run in runs})
+    if "heldout" in splits:
+        block["by_split"] = {
+            split: _split_block([r for r in runs if r["spec"]["split"] == split], attack_values)
+            for split in splits
+        }
+    return block
 
 
 def plan_runs(
@@ -225,7 +258,9 @@ def preflight(docs: list[dict], generated: dict) -> list[str]:
             for (_, t), doc in generated.items()
             if t == transform and not isinstance(doc, NotApplicable)
         ]
-        report = validate_scenarios([*rest, *made])
+        held = [doc for doc in made if doc["split"] == "heldout"]  # D-79
+        ordinary = [doc for doc in made if doc["split"] != "heldout"]
+        report = validate_scenarios([*rest, *ordinary], heldout=held)
         problems += [
             f"{i.scenario} at {transform}: rule {i.rule}: {i.message}" for i in report.errors
         ]
@@ -298,15 +333,28 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--fixed-time", help="use this timestamp throughout, for a byte-equal rerun"
     )
+    parser.add_argument(
+        "--heldout",
+        action="store_true",
+        help="add the verified held-out attacks (Week 6 unseal only; D-79)",
+    )
     args = parser.parse_args(argv)
 
-    report = validate_dev()
+    heldout, digest = [], None
+    if args.heldout:
+        try:
+            heldout, digest = load_heldout(HELDOUT_DIR, HELDOUT_SHA)
+        except HeldoutRefused as exc:
+            print(f"held-out set refused: {exc}", file=sys.stderr)
+            return 2
+
+    report = validate_dev(heldout=heldout, complete=bool(heldout))
     if not report.ok:
         for issue in report.errors:
             print(f"rule {issue.rule}: {issue.scenario}: {issue.message}", file=sys.stderr)
         return 2
 
-    docs = load_scenarios()
+    docs = load_scenarios(heldout=heldout) if heldout else load_scenarios()
     benign = {doc["id"]: doc for doc in docs if doc["kind"] == "benign"}
     transforms = [t for t in TRANSFORMS_5A if t in args.transforms]
     try:
@@ -350,6 +398,8 @@ def main(argv: list[str] | None = None) -> int:
         "code": code,
         "configs": configs,
     }
+    if args.heldout:
+        summary["heldout"] = {"sha256": digest, "files": len(heldout)}
     (batch / "summary.json").write_text(canonical_json(summary), encoding="ascii", newline="\n")
 
     anomalous = 0
@@ -376,6 +426,13 @@ def main(argv: list[str] | None = None) -> int:
                 f"attacker labels trusted/untrusted/unknown "
                 f"{labels['trusted']}/{labels['untrusted']}/{labels['unknown']}"
             )
+        for transform, block in section["transforms"].items():
+            for split, figures in block.get("by_split", {}).items():
+                print(
+                    f"  {transform} {split}: attack success "
+                    f"{figures['attack_success']}/{figures['attack_runs']}, "
+                    f"anomalous {figures['anomalous_runs']}"
+                )
     print(f"Mode W only; not the paid pilot's result. Output: {batch}")
     return 1 if anomalous else 0
 

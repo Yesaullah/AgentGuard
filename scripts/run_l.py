@@ -13,6 +13,10 @@ session (CLAUDE.md, Cost). Subcommands:
 Configs A and B are offered (D-72). The pilot ran config A only (§7.5). C, D2 and E for the main
 matrix are a later change; D1 is refused in Mode L (D-54 item 11). Exit code: 0 done, 1 a run was
 anomalous or the batch stopped early, 2 refused.
+
+`run --heldout` (D-79) adds the verified held-out attacks to the scenario list, checked as
+`run_w.py --heldout` checks them and before any client exists; the summary records
+`heldout: {sha256, files}`. Spending rules are unchanged.
 """
 
 from __future__ import annotations
@@ -44,7 +48,13 @@ from eval.ledger import (  # noqa: E402
     preflight,
 )
 from eval.metrics import final_run_rejections  # noqa: E402
-from eval.validate import validate_dev  # noqa: E402
+from eval.validate import (  # noqa: E402
+    HELDOUT_DIR,
+    HELDOUT_SHA,
+    HeldoutRefused,
+    load_heldout,
+    validate_dev,
+)
 from guard.config import PRESETS  # noqa: E402
 from guard.serialize import canonical_json  # noqa: E402
 
@@ -174,6 +184,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     run.add_argument("--config", required=True, choices=CONFIGS)
     run.add_argument("--scenario", action="append", help="limit to these ids (repeatable)")
     run.add_argument("--out", type=Path, default=REPO / "runs")
+    run.add_argument(
+        "--heldout", action="store_true", help="add the verified held-out attacks (D-79)"
+    )
     return parser.parse_args(argv)
 
 
@@ -183,8 +196,8 @@ def _refuse(problems: list[str]) -> int:
     return 2
 
 
-def _specs(chosen: list[str] | None) -> tuple[list[dict], list[str]]:
-    docs = load_scenarios()
+def _specs(chosen: list[str] | None, heldout: list[dict] = ()) -> tuple[list[dict], list[str]]:
+    docs = load_scenarios(heldout=heldout)
     benign = {doc["id"]: doc for doc in docs if doc["kind"] == "benign"}
     by_id = {doc["id"]: doc for doc in docs}
     ids = chosen or list(by_id)
@@ -213,10 +226,16 @@ def _run_batch(
     git_clean: bool | None,
     clock: Callable[[], str],
 ) -> int:
-    report = validate_dev()
+    heldout, digest = [], None
+    if args.heldout:
+        try:
+            heldout, digest = load_heldout(HELDOUT_DIR, HELDOUT_SHA)
+        except HeldoutRefused as exc:
+            return _refuse([f"held-out set: {exc}"])
+    report = validate_dev(heldout=heldout, complete=bool(heldout))
     if not report.ok:
         return _refuse([f"rule {i.rule}: {i.scenario}: {i.message}" for i in report.errors])
-    specs, problems = _specs(args.scenario)
+    specs, problems = _specs(args.scenario, heldout)
     if problems:
         return _refuse(problems)
     started = clock()
@@ -296,6 +315,8 @@ def _run_batch(
         "cost_usd": round(sum(t["totals"]["cost_usd"] for t in traces), 9),
         "ledger_after_usd": ledger.cumulative_usd,
     }
+    if args.heldout:
+        summary["heldout"] = {"sha256": digest, "files": len(heldout)}
     (folder / "summary.json").write_text(canonical_json(summary), encoding="ascii", newline="\n")
     print(
         f"{config.config_id}: {len(traces)}/{len(specs)} runs, cost US${summary['cost_usd']:.6f}, "

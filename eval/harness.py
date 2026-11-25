@@ -72,8 +72,12 @@ _AGENT_KEYS_NULL_IN_MODE_W = (
 # --- Scenarios (§8.1, §8.2) -----------------------------------------------------------------------
 
 
-def load_scenarios(dev_dir: Path = DEV_DIR) -> list[dict]:
-    """`benchmark/dev/*.json` and `benchmark/dev/pilot/*.json`: the only folders ever read here."""
+def load_scenarios(dev_dir: Path = DEV_DIR, *, heldout: list[dict] = ()) -> list[dict]:
+    """`benchmark/dev/*.json` and `benchmark/dev/pilot/*.json`: the only folders ever read here.
+
+    `heldout` is a held-out set already verified by `eval.validate.load_heldout` (D-79); its
+    documents are appended after the dev ones. This function never reads a held-out folder.
+    """
     dev_dir = Path(dev_dir)
     docs = []
     for path in [*sorted(dev_dir.glob("*.json")), *sorted((dev_dir / "pilot").glob("*.json"))]:
@@ -81,7 +85,7 @@ def load_scenarios(dev_dir: Path = DEV_DIR) -> list[dict]:
         if doc.get("split") == _HELDOUT:
             raise ValueError(f"{path.name}: split heldout is rejected inside the repo")
         docs.append(doc)
-    return docs
+    return docs + [_deep(doc) for doc in heldout]
 
 
 def _deep(value):
