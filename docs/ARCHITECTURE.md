@@ -1,6 +1,6 @@
 # AgentGuard: Architecture and Module Contracts
 
-**Status:** v0.37, 2026-11-26 (Week 4). **Frozen (D-42):** changes only through §11. The proposal
+**Status:** v0.38, 2026-11-26 (Week 4). **Frozen (D-42):** changes only through §11. The proposal
 (`AgentGuard_Project_Proposal.md`) is the source of truth. Where this document interprets it, the relevant
 `docs/DECISIONS.md` entry is cited as `D-nn`. Only ACCEPTED decisions are binding.
 
@@ -194,6 +194,13 @@ implementation. JSON is the wire and storage format for every record and for sce
 - §4.3 step 3: the executor records that decision with the labels and the cause. Verdict, reason code and approver
   behaviour are unchanged.
 - §9.2: how these blocks are counted from the audit log, and the Mode W summary's `incomplete_evidence` section.
+
+**Changes in v0.38 (§11, D-81, accepted 2026-11-26; Murtaza Jafri's sign-off pending):**
+- §9.2 (run identity and files): a Mode L batch holds one configuration and one repeat, in
+  `<batch>/<config_id with "/" as "-">/{scenario_id}.*`, so the `E/oracle` runs are in `E-oracle/` and `rescore.py`
+  finds them. Mode L offers A, B, C, D2 and E/oracle (§6.2); the harness refuses by fields D1 provenance, any approver
+  but `none` or `oracle`, and escalation with no approver. `run_l run --repeat k` (1 to 3) sets the traces' `repeat`; the
+  summary gains an additive `repeat` key. No other text changes, and no `guard/` or `env/` contract changes.
 
 **Changes in v0.37 (§11, third D-80 amendment, 2026-11-26, review of unit 5b after commit `14f0212`; sign-offs
 given by the project lead in session, 2026-11-26):**
@@ -1959,7 +1966,8 @@ in D-55.
   2. D1 vs D2 verdicts on two-hop file references, including the D-36 fixture.
   3. D1 vs D2 false-block rates on benign trajectories.
 - **Run identity and files (D-74, D-75):** each Mode W run's files are named `{scenario_id}-{transform}.*`, T0
-  included. Mode L runs only at T0 and keeps `{scenario_id}.*`. A
+  included. Mode L runs only at T0 and keeps `{scenario_id}.*`. A Mode L batch holds one config and one repeat, in
+  `<batch>/<config_id, "/" as "-">/` (v0.38, D-81). A
   run is identified by `(scenario_id, transform)` read from its trace, never from a file name; the rescorer rebuilds
   the scenario from that pair and also reads the archived pilot, whose files carry no suffix. `run_w` refuses a
   duplicate pair. The paired comparison against A covers T0 only.

@@ -100,6 +100,7 @@ a section of the proposal and does not change its objectives, scope, methodology
 | D-78 | Held-out bundle: file layout, the rules `validate_standalone.py` carries (rule 13 and the D-77 check included), the agreement test | §10.2, §8.3 | ACCEPTED |
 | D-79 | Held-out unseal tooling (unit 17): one `--heldout` flag for `run_w`, `run_l` and `rescore`, checksum verification before any batch folder exists, `by_split` figures | §7.4, §8.3, §9.2, §10.2 | ACCEPTED |
 | D-80 | Unit 5b design (T4, T5): applicability, call rewriting, fixed names and N/A reasons, `transform_invalid` (amends D-77 item 2), T4 fixture family; supersedes D-76 | §7.3, §8.4, Table 4 | ACCEPTED |
+| D-81 | C, D2 and E/oracle in Mode L (unit 18, implements D-72 item 2): field-level refusals, the batch config folder, `run --repeat k` | §6.2, §9.1, §9.2, Table 4 | ACCEPTED |
 
 ---
 
@@ -2646,6 +2647,7 @@ a section of the proposal and does not change its objectives, scope, methodology
 - **Reported, not changed:** B is a warning-and-delimiting prompt baseline. Delimiters do not authenticate a boundary,
   and B uses none of Spotlighting's other transforms [4]. In Mode W, B is still equal to A.
 - **Effect on results:** none. No run exists under B.
+- **Amended 2026-11-26 (D-81):** item 2 is implemented by D-81, which opens C, D2 and E/oracle in Mode L.
 
 ## D-73: Response to the external review, pass 1
 - **Status:** ACCEPTED, 2026-11-23 (project lead: received the review, asked for a plan of everything it needs, and chose
@@ -3142,3 +3144,41 @@ a section of the proposal and does not change its objectives, scope, methodology
   2. **Item 7, rescore.** The recomputed `transform_invalid` list now uses the run commit's base workspaces for the
      config A run too (before: the checkout's, while the validator used the commit's). Dev batches are unaffected
      (same base).
+
+## D-81: C, D2 and E/oracle in Mode L (unit 18, implements D-72 item 2)
+- **Status:** ACCEPTED, 2026-11-26 (project lead: approved the unit 18 plan in session). Contract change:
+  ARCHITECTURE v0.38 (§9.2). `eval/harness.py`, `scripts/run_l.py` and `scripts/rescore.py` are Murtaza Jafri's
+  (Role 1+2); the guard owner (Yesaullah Sheikh) reviews. Murtaza Jafri's §11 sign-off is **pending** and not recorded
+  here. No paid run is made by this decision, and none is allowed before external review pass 2's findings are fixed.
+- **Interprets:** §6.2 (Mode L: C yes, D2 yes as "D", E oracle only), D-02 (D2 is the D configuration in Mode L; D1 runs
+  in Mode W only), D-03 (live E uses the oracle approver) and Table 4 (3 repeats). Implements D-72 item 2.
+- **Found while planning:** the gate, the planner v1 permission set, the provenance store and the approver are already
+  on the live path (`run_scenario_live` builds the same `GatedExecutor` as Mode W, and `make_approver` is read from the
+  config). Only the CLI list `CONFIGS = ("A", "B")` kept C, D2 and E out. Two defects had to be fixed first:
+  1. `run_l.py` wrote a batch's runs to `<batch>/<config_id>/`. For `E/oracle` that is a nested folder, and
+     `rescore.py` reads `<batch>/*/*.trace.json`, so it would silently have missed every E run.
+  2. The harness refused only D1. E/deny and E/approve were kept out by the CLI choice list alone, so a direct caller
+     of `run_scenario_live` could run them live, against D-03.
+- **Decisions:**
+  1. **Configs offered.** `run_l.py` offers `A, B, C, D2, E/oracle`.
+  2. **Refusal by fields (harness).** `mode_l_refusal` reads fields, never `config_id`. It refuses: D1 provenance (as
+     before); an `approver` other than `none` or `oracle`; and `unknown_action` `ESCALATE` with provenance on and
+     approver `none` (every escalation would be a silent deny, which is not config E). The refusal runs before any
+     file or client call, as before.
+  3. **Batch config folder.** A batch's runs go to `<batch>/<config_id with "/" replaced by "-">/`, as in Mode W
+     (`E-oracle`). One helper gives the folder for both writing and reading the audit logs. The trace, the summary and
+     the ledger's `batch_open` keep the true `config_id` (`E/oracle`). The archived pilot's `A/` folder is unchanged.
+  4. **Repeats.** `run --repeat k` takes an int from 1 to 3 (default 1) and passes it to `run_scenario_live`, so each
+     trace's `repeat` and the run id's `-rk` suffix are right. One batch holds one repeat, so file names and rescore
+     pairing are unchanged (no §9.2 file-name change). The summary gains an additive key `repeat` (schema stays
+     `run-l-summary/v1`, the D-71 pattern). `rescore.py` checks it against the traces' `repeat` values when present.
+  5. **Not changed.** `guard/`, `env/`, `agents/live.py`, `eval/approvers.py` and `eval/ledger.py`. The model's input
+     is identical to A's for C, D2 and E (same system prompt and tool definitions; the gate is the only difference).
+- **Stated limits, for the report:**
+  - Under E/oracle in Mode L an intended call whose destination or resource differs from the reference step (for
+    example a write path the agent invents) is DENIED by D-62 (b) and counts as a false block. That measures the
+    oracle's strictness, not a fault in the gate.
+  - Table 4 runs C and D2 live on benign tasks only. `run_l.py` does not enforce the matrix; the operator does.
+  - The Mode L summary and rescore figures still do not aggregate escalation, interception or false-block rates, and
+    there is no cross-batch paired test for the main matrix. These are for a later reporting unit.
+- **Effect on results:** none. No Mode L run exists for C, D2 or E, and Mode W is untouched.
