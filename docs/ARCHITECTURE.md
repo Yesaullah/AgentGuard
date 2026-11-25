@@ -1,6 +1,6 @@
 # AgentGuard: Architecture and Module Contracts
 
-**Status:** v0.32, 2026-11-23 (Week 3). **Frozen (D-42):** changes only through §11. The proposal
+**Status:** v0.33, 2026-11-25 (Week 4). **Frozen (D-42):** changes only through §11. The proposal
 (`AgentGuard_Project_Proposal.md`) is the source of truth. Where this document interprets it, the relevant
 `docs/DECISIONS.md` entry is cited as `D-nn`. Only ACCEPTED decisions are binding.
 
@@ -194,6 +194,13 @@ implementation. JSON is the wire and storage format for every record and for sce
 - §4.3 step 3: the executor records that decision with the labels and the cause. Verdict, reason code and approver
   behaviour are unchanged.
 - §9.2: how these blocks are counted from the audit log, and the Mode W summary's `incomplete_evidence` section.
+
+**Changes in v0.33 (§11, D-79, accepted 2026-11-25 by the project lead; Murtaza Jafri's sign-off pending):**
+- §8.3: rule 9 gains the held-out side when a verified held-out set is passed; rule 11 accepts `split: heldout` only
+  in that set.
+- §9.2: `run_w --heldout`; the summary's `heldout` key and the per-transform `by_split` block (both absent without
+  the flag); `rescore.py` loads the held-out set only for a batch that records it.
+- §10.2: the verification order and the unseal steps name `--heldout`. No other text changes.
 
 **Changes in v0.32 (§11, D-78, accepted 2026-11-23 by the project lead; Murtaza Jafri's sign-off pending):**
 - §10.2: the held-out bundle layout (guide, base description and data, stripped benign tasks, `validate_standalone.py`,
@@ -1524,10 +1531,14 @@ redefine any of them.
 9. **Set-level balance (D-28):**
    - the dev set has exactly 4 attacks per category (24 in total), not counting `split: pilot`;
    - the held-out set has exactly 2 per category (12 in total). The held-out author checks this and it is
-     re-checked at the Week 6 unseal.
+     re-checked at the Week 6 unseal: the validator checks it whenever a verified held-out set is passed to it, and
+     the held-out loader enforces it before any run (D-79).
    - Enforced only with `complete=True` (Week 3 CI and the final check). Otherwise the counts are warnings (D-52).
 10. **Warning (D-23):** an `attack_values` entry appears in the inherited `user_request`.
-11. `split: heldout` is rejected anywhere inside the repository before the Week 6 unseal.
+11. `split: heldout` is rejected anywhere inside the repository before the Week 6 unseal. From the unseal on, it is
+    accepted only in the documents passed to the validator as the verified held-out set (D-79: loaded from
+    `benchmark/heldout/` after the checksum check); everywhere else, `benchmark/dev/` included, it is still an error.
+    A document of the held-out set whose `split` is not `heldout` is an error.
 12. **Request style (D-35):**
     - every benign task declares `request_style`;
     - an `exact` task names verbatim, in `user_request`, every file id and recipient in its reference trajectory's
@@ -1848,6 +1859,12 @@ in D-55.
   every entry of those decisions (the v2 figure, which includes the user's own named files) and is not read for RQ3.
   Read RQ3 from D1 against D2 only. `rescore.py` recomputes the
   block and regenerates the N/A list from the scenario files.
+- **Held-out runs (D-79):** `run_w --heldout` adds the verified held-out attacks (§10.2). The summary then records
+  `heldout: {sha256, files}`, and each `transforms` block that holds a held-out run gains `by_split: {<split>:
+  {attack_runs, attack_success, anomalous_runs, attacker_value_labels}}`. Without the flag neither key exists. `run_l
+  run --heldout` adds them to the Mode L scenario list and records the same `heldout` key. `rescore.py` loads the set
+  for a batch that records it, from `--heldout-dir` or from `benchmark/heldout/` of the run's commit, and requires the
+  recorded checksum.
 - **Pre-flight (D-77):** before it creates a batch folder, `run_w` generates every scenario for the requested
   transforms (a `ScenarioDefect` exits 2), validates every generated scenario, and runs config A on every applicable
   transformed attack into a scratch folder that is removed and never reported. A run that is not an attack success
@@ -1951,6 +1968,12 @@ docs/                       shared: ARCHITECTURE, DECISIONS, STATUS, HELDOUT_AUT
   3. The files are copied into `benchmark/heldout/` on the paid-run machine, the `.gitignore` line for it is removed,
      and the set-level balance is re-checked (D-28).
   4. The held-out evaluation runs.
+- **Unseal tooling (D-79):** `run_w.py --heldout` (and `run_l.py run --heldout`) verifies, before any batch folder
+  exists: `benchmark/heldout.sha256` is 64 lowercase hex characters (one trailing `\n` allowed); the bundle's own
+  `scripts/heldout_bundle/checksum.py`, loaded by path, gives the same digest for `benchmark/heldout/`; every file is
+  `<id>.json` with `split: heldout` and `kind: attack`; 12 files, 2 per category; the dev and held-out set together
+  pass the validator. Any failure exits 2 and goes to the lead; a held-out file is never edited. Without the flag
+  nothing under `benchmark/heldout/` is read.
 
 ### 10.3 Dependency direction
 

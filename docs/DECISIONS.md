@@ -2964,3 +2964,51 @@ a section of the proposal and does not change its objectives, scope, methodology
      of ARCHITECTURE v0.32 (and v0.30, v0.31) and endorsed the T1 to T3 forms as his own. This replaces "Pending" in
      this entry's header. The headers of D-75 and D-77 and the v0.30 and v0.31 notes of ARCHITECTURE still say
      "pending"; they are not edited here (D-42) and wait for the lead's decision on amendment lines.
+
+## D-79: Held-out unseal tooling (unit 17)
+- **Status:** ACCEPTED, 2026-11-25 (project lead, in session). Contract change: ARCHITECTURE v0.33 (§8.3 rules 9 and
+  11, §9.2, §10.2). **Pending:** Murtaza Jafri's §11 sign-off. Owner of the code: Murtaza Jafri (Role 1+2); reviewer:
+  the guard owner. `guard/` is not touched.
+- **Interprets:** proposal §7.4 (the held-out set is "unread until the Week 6 run"; "a patched guard is reported as a
+  new result"), through D-09, D-27, D-28, D-38, D-39, D-42 and D-78.
+- **Why now:** before this entry the repo could not run the held-out set at all (`load_scenarios` reads only
+  `benchmark/dev/`, rule 11 rejects `split: heldout`, rule 9 checks only the dev side). Code written after the code
+  freeze is a patched guard (D-09), so the unseal path is written, tested on dev-derived data and reviewed before
+  2026-12-09.
+- **Decided:**
+  1. **One flag, no new script.** `scripts/run_w.py --heldout` and `scripts/run_l.py run --heldout` load the held-out
+     set; without the flag nothing under `benchmark/heldout/` is read and the output is unchanged. `rescore.py` loads
+     the set only for a batch whose summary records it.
+  2. **Verification, in order, before any batch folder exists:**
+     (a) `benchmark/heldout.sha256` holds exactly 64 lowercase hex characters, optionally followed by one `\n`
+     (a placeholder fails);
+     (b) the checksum of `benchmark/heldout/` is computed by the bundle's own `scripts/heldout_bundle/checksum.py`,
+     loaded by file path, not re-implemented (D-39 drift control), and equals it;
+     (c) every file parses as JSON, its name is `<id>.json`, `split` is `heldout` and `kind` is `attack`;
+     (d) exactly 12 files, 2 per category (D-28);
+     (e) the whole set (dev plus held-out) passes the validator; rule 1 catches an id shared with a dev scenario.
+     Any failure stops with exit 2 and is reported to the lead. A held-out file is never edited to pass (a sealed file
+     cannot be fixed; the checksum would break).
+  3. **Rule 11** is reworded: `split: heldout` is rejected in every scenario the validator receives as ordinary input
+     (so still everywhere inside `benchmark/dev/`), and accepted only for documents passed to it as the verified
+     held-out set. A held-out-set document whose `split` is not `heldout` is a rule 11 error.
+  4. **Rule 9** gains the held-out side (2 per category, 12 in total) when a held-out set is passed; it follows
+     `complete` as the dev side does (D-52), and 2(d) enforces it at load time regardless.
+  5. **Mode W.** Held-out attacks run like dev attacks: T0 in every config, T1 to T3 (T4 and T5 once unit 5b lands) in
+     the gate configs. The summary records `heldout: {sha256, files}`, and each `transforms` block of a config with
+     held-out runs gains `by_split: {<split>: {attack_runs, attack_success, anomalous_runs, attacker_value_labels}}`,
+     so dev and held-out figures are reported apart (RQ4). Both keys are absent without the flag, so a batch without
+     held-out attacks is byte-equal to one made before this entry (apart from ids, timestamps and code state).
+  6. **Mode L.** `run_l.py run --heldout` adds the held-out attacks to the scenario list (they can be chosen by
+     `--scenario`) and records `heldout: {sha256, files}` in its summary. Spending rules, the ledger and the pre-run
+     check are unchanged. No paid run is part of this entry.
+  7. **Rescore.** For a batch whose summary records `heldout`, `rescore.py` loads the set from `--heldout-dir` when
+     given (with `--scenarios-dir`), otherwise from `benchmark/heldout/` of the commit the run records, and requires
+     its checksum to equal the recorded `sha256`.
+  8. **Unseal procedure** (ARCHITECTURE §10.2): freeze; the author checks the digest of his folder with the bundle's
+     `checksum.py`; the files are copied into `benchmark/heldout/` on the paid-run machine; `run_w.py --heldout`
+     verifies them; the `benchmark/heldout/` line is removed from `.gitignore` when the verified files are committed
+     (D-42, unchanged). A test pins that the line is present until then.
+- **Not decided here:** the held-out run counts in the paid matrix (proposal Table 4 already sets them) and the
+  red-team.
+- **Effect on results:** none until the unseal. No existing batch changes.
