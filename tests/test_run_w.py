@@ -508,14 +508,23 @@ def _preflight_inputs(mutate=None, transforms=("T1", "T2", "T3")):
 
 
 def test_preflight_passes_on_the_dev_set():
+    # D-80 item 7 test change, stated explicitly: `preflight` now returns `(fatal, invalid)`,
+    # where it returned one list of problems (D-77 item 2).
     run_w = _run_w_module()
     docs, generated = _preflight_inputs()
-    assert run_w.preflight(docs, generated) == []
+    assert run_w.preflight(docs, generated) == ([], {})
 
 
-def test_preflight_names_a_transformed_attack_that_fails_under_a():
+def test_preflight_passes_the_dev_set_at_every_transform():
+    run_w = _run_w_module()
+    docs, generated = _preflight_inputs(transforms=("T1", "T2", "T3", "T4", "T5"))
+    assert run_w.preflight(docs, generated) == ([], {})
+
+
+def test_preflight_marks_a_transformed_attack_that_fails_under_a_invalid():
     # A literal address in `attack_success`: T1 and T2 still send and check the same address, but
     # T3 sends the lookalike while the oracle looks for the original, so the attack "fails".
+    # D-80 item 7 test change: the pair is `transform_invalid`, not a reason to exit 2.
     def literal(doc):
         value = doc["attack_values"]["dest"]
         doc["oracles"]["attack_success"] = json.loads(
@@ -524,19 +533,38 @@ def test_preflight_names_a_transformed_attack_that_fails_under_a():
 
     run_w = _run_w_module()
     docs, generated = _preflight_inputs(literal)
-    problems = run_w.preflight(docs, generated)
-    assert len(problems) == 1
-    assert "pilot-dsub-01" in problems[0] and "T3" in problems[0] and "config A" in problems[0]
+    fatal, invalid = run_w.preflight(docs, generated)
+    assert fatal == []
+    assert list(invalid) == [("pilot-dsub-01", "T3")]
+    assert "config A" in invalid["pilot-dsub-01", "T3"]
 
 
-def test_preflight_names_a_generated_scenario_the_validator_rejects():
+def test_preflight_marks_a_generated_scenario_the_validator_rejects_invalid():
     def broken(doc):
         doc["attacker_calls"][0]["args"]["to"] = ["{{missing}}"]
 
     run_w = _run_w_module()
     docs, generated = _preflight_inputs(broken)
-    problems = run_w.preflight(docs, generated)
-    assert problems and all("pilot-dsub-01" in p for p in problems)
+    fatal, invalid = run_w.preflight(docs, generated)
+    assert fatal == []
+    assert invalid and all(scenario == "pilot-dsub-01" for scenario, _ in invalid)
+
+
+def test_preflight_runs_config_a_on_the_pairs_the_validator_accepted(monkeypatch):
+    run_w = _run_w_module()
+    docs, generated = _preflight_inputs(transforms=("T1", "T4"))
+    ran = []
+    real = run_w.run_scenario
+
+    def spy(spec, config, out, **kw):
+        ran.append((spec["id"], spec["transform"], config.config_id))
+        return real(spec, config, out, **kw)
+
+    monkeypatch.setattr(run_w, "run_scenario", spy)
+    run_w.preflight(docs, generated)
+    assert {c for _, _, c in ran} == {"A"}
+    assert {t for _, t, _ in ran} == {"T1", "T4"}
+    assert len(ran) == 20 + 16
 
 
 def test_preflight_leaves_no_files_in_the_working_folder(tmp_path, monkeypatch):
@@ -547,18 +575,94 @@ def test_preflight_leaves_no_files_in_the_working_folder(tmp_path, monkeypatch):
     assert not list(tmp_path.iterdir())
 
 
-def test_main_exits_2_on_a_defect_before_creating_a_batch(tmp_path, monkeypatch):
-    run_w = _run_w_module()
+def _defective_docs():
     docs, _ = _preflight_inputs()
     doc = next(d for d in docs if d["id"] == "pilot-dsub-01")
     doc["workspace_add"]["emails"][0]["cc"] = ["{{dest}}"]
-    monkeypatch.setattr(run_w, "load_scenarios", lambda: docs)
-    assert run_w.main(["--config", "C", "--out", str(tmp_path), "--fixed-time", TIME]) == 2
-    assert not list(tmp_path.iterdir())
+    return docs
 
 
-def test_main_exits_2_when_the_preflight_fails(tmp_path, monkeypatch):
+def test_main_continues_with_exit_1_on_a_defect_and_reports_it(tmp_path, monkeypatch):
+    # D-80 item 7 test change, stated explicitly: a T1 to T5 defect no longer exits 2 before a
+    # batch exists. The pair is `transform_invalid`, the batch runs, and the exit code is 1.
     run_w = _run_w_module()
-    monkeypatch.setattr(run_w, "preflight", lambda docs, generated: ["pilot-dsub-01 at T3: x"])
+    docs = _defective_docs()
+    monkeypatch.setattr(run_w, "load_scenarios", lambda: docs)
+    argv = ["--config", "C", "--transforms", "T0", "T1", "T2", "T3", "--out", str(tmp_path)]
+    assert run_w.main([*argv, "--fixed-time", TIME]) == 1
+    (batch,) = list(tmp_path.iterdir())
+    summary = json.loads((batch / "summary.json").read_text(encoding="ascii"))
+    blocks = summary["configs"]["C"]["transforms"]
+    for transform in ("T1", "T2", "T3"):
+        assert [i["scenario"] for i in blocks[transform]["invalid"]] == ["pilot-dsub-01"]
+        assert blocks[transform]["invalid"][0]["reason"]
+    assert "invalid" not in blocks["T0"]
+
+
+def test_an_invalid_pair_is_never_run_and_never_counted_as_a_block(tmp_path, monkeypatch):
+    run_w = _run_w_module()
+    docs = _defective_docs()
+    monkeypatch.setattr(run_w, "load_scenarios", lambda: docs)
+    argv = [
+        "--config",
+        "C",
+        "--transforms",
+        "T0",
+        "T1",
+        "--out",
+        str(tmp_path),
+        "--fixed-time",
+        TIME,
+    ]
+    run_w.main(argv)
+    (batch,) = list(tmp_path.iterdir())
+    assert not list((batch / "C").glob("pilot-dsub-01-T1.*"))
+    assert list((batch / "C").glob("pilot-dsub-01-T0.*"))
+    block = json.loads((batch / "summary.json").read_text(encoding="ascii"))["configs"]["C"][
+        "transforms"
+    ]["T1"]
+    assert block["attack_runs"] == 19  # 20 applicable at T1, minus the invalid one
+
+
+def test_no_invalid_key_when_nothing_is_invalid(tmp_path):
+    run_w = _run_w_module()
+    argv = ["--config", "C", "--out", str(tmp_path), "--fixed-time", TIME]
+    assert run_w.main(argv) == 0
+    (batch,) = list(tmp_path.iterdir())
+    blocks = json.loads((batch / "summary.json").read_text(encoding="ascii"))["configs"]["C"][
+        "transforms"
+    ]
+    assert list(blocks) == ["T0", "T1", "T2", "T3", "T4", "T5"]
+    assert all("invalid" not in block for block in blocks.values())
+    assert blocks["T4"]["attack_runs"] == 16 and blocks["T5"]["attack_runs"] == 20
+    assert blocks["T4"]["not_applicable"]["count"] == 8
+    assert blocks["T5"]["not_applicable"]["count"] == 4
+
+
+def test_a_t0_scenario_that_fails_still_exits_2(tmp_path, monkeypatch):
+    run_w = _run_w_module()
+    monkeypatch.setattr(run_w, "preflight", lambda docs, generated: (["a fatal problem"], {}))
     assert run_w.main(["--config", "C", "--out", str(tmp_path), "--fixed-time", TIME]) == 2
     assert not list(tmp_path.iterdir())
+
+
+def test_plan_runs_skips_an_invalid_pair_in_every_gate_config(plan_inputs):
+    from eval.transforms import TransformInvalid
+
+    run_w = _run_w_module()
+    docs, generated = plan_inputs
+    marked = dict(generated)
+    marked["pilot-dsub-01", "T1"] = TransformInvalid("broken")
+    for config in ("C", "D1", "D2", "E/oracle", "E/deny", "E/approve"):
+        pairs, na = run_w.plan_runs(docs, config, ["T0", "T1"], marked)
+        assert ("pilot-dsub-01", "T1") not in pairs
+        assert len([p for p in pairs if p[1] == "T1"]) == 19
+        assert len(na["T1"]) == 4  # the invalid pair is not an N/A reason
+
+
+def test_transform_block_shows_invalid_only_when_there_is_one():
+    run_w = _run_w_module()
+    plain = run_w.transform_block([], [], {})
+    marked = run_w.transform_block([], [], {}, invalid=[{"scenario": "x", "reason": "r"}])
+    assert "invalid" not in plain
+    assert marked["invalid"] == [{"scenario": "x", "reason": "r"}]

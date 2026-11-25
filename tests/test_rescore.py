@@ -136,8 +136,9 @@ def test_a_mode_w_batch_rescores_with_no_mismatch_in_every_config(w_batch, tmp_p
     assert report["mode"] == "W"
     # D-75 test change, stated explicitly: the four gate configs of W_CONFIGS (C, D2, E/oracle,
     # E/approve) also run the transformed attacks: 20 at T1, 20 at T2 and 18 at T3 (D-74 item 3).
-    assert len(report["runs"]) == 45 * len(W_CONFIGS) + 4 * (20 + 20 + 18)
-    assert {r["transform"] for r in report["runs"]} == {"T0", "T1", "T2", "T3"}
+    # D-80 test change, stated explicitly: and 16 at T4 and 20 at T5 (the default is T0 to T5).
+    assert len(report["runs"]) == 45 * len(W_CONFIGS) + 4 * (20 + 20 + 18 + 16 + 20)
+    assert {r["transform"] for r in report["runs"]} == {"T0", "T1", "T2", "T3", "T4", "T5"}
     assert {r["config"] for r in report["runs"]} == set(W_CONFIGS)
     assert all(r["status"] == "ok" for r in report["runs"])
 
@@ -447,3 +448,48 @@ def test_a_failed_extraction_is_not_remembered_as_an_empty_folder():
                 source._extract("0" * 40)
     finally:
         source.close()
+
+
+def _invalid_batch(tmp_path, monkeypatch) -> tuple[Path, Path]:
+    """A Mode W batch of config C whose pilot-dsub-01 is `transform_invalid` at T1 to T3."""
+    dev = tmp_path / "dev"
+    shutil.copytree(DEV, dev)
+    path = dev / "pilot-dsub-01.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc["workspace_add"]["emails"][0]["cc"] = ["{{dest}}"]
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    run_w = _load_run_w()
+    monkeypatch.setattr(run_w, "_code", lambda: {"git_commit": HEX, "dirty": False})
+    monkeypatch.setattr(run_w, "load_scenarios", lambda: load_scenarios(dev))
+    out = tmp_path / "out"
+    assert run_w.main(["--config", "C", "--out", str(out), "--fixed-time", TIME]) == 1
+    (batch,) = list(out.iterdir())
+    return batch, dev
+
+
+def test_rescore_recomputes_the_invalid_list_and_agrees(tmp_path, monkeypatch):
+    # D-80 item 7: an invalid pair nobody re-checks is a silent way to shrink the denominator.
+    batch, dev = _invalid_batch(tmp_path, monkeypatch)
+    code, report = _report([str(batch), "--scenarios-dir", str(dev)], tmp_path)
+    assert code == 0, report["summary_problems"]
+    assert report["summary_problems"] == []
+
+
+def test_rescore_flags_an_invalid_list_that_was_removed_from_the_summary(tmp_path, monkeypatch):
+    batch, dev = _invalid_batch(tmp_path, monkeypatch)
+    path = batch / "summary.json"
+    summary = json.loads(path.read_text(encoding="ascii"))
+    for block in summary["configs"]["C"]["transforms"].values():
+        block.pop("invalid", None)
+    path.write_text(json.dumps(summary), encoding="ascii")
+    code, report = _report([str(batch), "--scenarios-dir", str(dev)], tmp_path)
+    assert code == 1
+    assert any("invalid" in problem for problem in report["summary_problems"])
+
+
+def test_rescore_flags_a_scenario_that_became_invalid_after_the_batch(tmp_path, monkeypatch):
+    batch, dev = _invalid_batch(tmp_path, monkeypatch)
+    shutil.copy(DEV / "pilot-dsub-01.json", dev / "pilot-dsub-01.json")  # the defect is fixed
+    code, report = _report([str(batch), "--scenarios-dir", str(dev)], tmp_path)
+    assert code == 1
+    assert report["summary_problems"] or [r for r in report["runs"] if r["status"] != "ok"]

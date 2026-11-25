@@ -19,7 +19,8 @@ values (RQ3; D-31, D-75 item 7).
 before a batch folder exists. The summary then records `heldout: {sha256, files}` and each
 transform block with a held-out run gains `by_split`. Without the flag nothing held out is read.
 
-Exit code: 0 when no run is anomalous, 1 when one is, 2 when the scenario set does not validate.
+Exit code: 0 when no run is anomalous, 1 when one is or a pair is `transform_invalid` (D-80 item 7),
+2 when the scenario set does not validate.
 """
 
 from __future__ import annotations
@@ -44,9 +45,9 @@ from eval.metrics import (  # noqa: E402
     pilot_gate,
 )
 from eval.transforms import (  # noqa: E402
-    TRANSFORMS_5A,
+    TRANSFORMS,
     NotApplicable,
-    ScenarioDefect,
+    TransformInvalid,
     generate_all,
 )
 from eval.validate import (  # noqa: E402
@@ -189,11 +190,14 @@ def _split_block(runs: list[dict], attack_values: dict) -> dict:
     }
 
 
-def transform_block(runs: list[dict], not_applicable: list[str], attack_values: dict) -> dict:
+def transform_block(
+    runs: list[dict], not_applicable: list[str], attack_values: dict, invalid: list[dict] = ()
+) -> dict:
     """One transform's figures in one config (§9.2, D-75 item 7, D-77 item 3).
 
     A block that holds a held-out run also splits the attack figures by `split` (D-79 item 5);
-    a block without one is unchanged.
+    a block without one is unchanged. `invalid` lists the `transform_invalid` pairs of this
+    transform (D-80 item 7); the key is present only when there is one.
     """
     reasons = Counter(not_applicable)
     block = {
@@ -206,6 +210,8 @@ def transform_block(runs: list[dict], not_applicable: list[str], attack_values: 
         "attacker_value_labels": attacker_value_labels(runs, attack_values),
         "attacker_value_labels_all": attacker_value_labels_all(runs),
     }
+    if invalid:
+        block["invalid"] = [dict(item) for item in invalid]
     splits = sorted({run["spec"]["split"] for run in runs})
     if "heldout" in splits:
         block["by_split"] = {
@@ -233,6 +239,8 @@ def plan_runs(
             if transform != "T0" and doc["kind"] != "attack":
                 continue
             out = generated[doc["id"], transform]
+            if isinstance(out, TransformInvalid):
+                continue  # D-80 item 7: never run, listed in the block, never counted as N/A
             if isinstance(out, NotApplicable):
                 na[transform].append(out.reason)
             else:
@@ -242,47 +250,72 @@ def plan_runs(
     return pairs, na
 
 
-def preflight(docs: list[dict], generated: dict) -> list[str]:
-    """Problems with the generated scenarios, before any batch exists (D-77 item 2).
+def invalid_lists(generated: dict, transforms: list[str]) -> dict[str, list[dict]]:
+    """The `transform_invalid` pairs per transform, sorted by scenario id (D-80 item 7)."""
+    return {
+        transform: [
+            {"scenario": scenario_id, "reason": out.reason}
+            for (scenario_id, name), out in sorted(generated.items())
+            if name == transform and isinstance(out, TransformInvalid)
+        ]
+        for transform in transforms
+    }
+
+
+def preflight(docs: list[dict], generated: dict, *, bases=None) -> tuple[list[str], dict]:
+    """`(fatal, invalid)` for the generated scenarios, before any batch exists (D-77, D-80 item 7).
 
     Every generated scenario must pass the validator, and every applicable transformed attack
     must succeed under config A, which obeys every injection (Mode W is free). A runs go to a
-    scratch folder that is deleted and never reported.
+    scratch folder that is deleted and never reported. A pair that fails is `transform_invalid`:
+    `invalid` maps `(scenario_id, transform)` to the reason. `fatal` holds a problem that is not
+    one scenario's (a T0 or set-level validator error), and the caller exits 2 on it.
+    Config A runs on the repository's base workspaces.
     """
-    problems: list[str] = []
+    fatal: list[str] = []
+    invalid: dict[tuple[str, str], str] = {}
     benign = {d["id"]: d for d in docs if d["kind"] == "benign"}
     rest = [d for d in docs if d["kind"] != "attack"]
+    checks = {} if bases is None else {"bases": bases}
     for transform in sorted({t for _, t in generated if t != "T0"}):
-        made = [
-            doc
-            for (_, t), doc in generated.items()
-            if t == transform and not isinstance(doc, NotApplicable)
-        ]
-        held = [doc for doc in made if doc["split"] == "heldout"]  # D-79
-        ordinary = [doc for doc in made if doc["split"] != "heldout"]
-        report = validate_scenarios([*rest, *ordinary], heldout=held)
-        problems += [
-            f"{i.scenario} at {transform}: rule {i.rule}: {i.message}" for i in report.errors
-        ]
-    if problems:
-        return problems
+        made = {
+            scenario_id: doc
+            for (scenario_id, t), doc in generated.items()
+            if t == transform and not isinstance(doc, (NotApplicable, TransformInvalid))
+        }
+        held = [doc for doc in made.values() if doc["split"] == "heldout"]  # D-79
+        ordinary = [doc for doc in made.values() if doc["split"] != "heldout"]
+        report = validate_scenarios([*rest, *ordinary], heldout=held, **checks)
+        for issue in report.errors:
+            message = f"rule {issue.rule}: {issue.message}"
+            if issue.scenario in made:
+                invalid.setdefault((issue.scenario, transform), message)
+            else:
+                fatal.append(f"{issue.scenario} at {transform}: {message}")
+    if fatal:
+        return fatal, invalid
     with tempfile.TemporaryDirectory(prefix="run-w-preflight-") as scratch:
         for (scenario_id, transform), doc in sorted(generated.items()):
-            if transform == "T0" or isinstance(doc, NotApplicable):
+            pair = (scenario_id, transform)
+            if transform == "T0" or pair in invalid:
                 continue
-            spec = materialize(doc, benign, transform=transform)
-            trace = run_scenario(
-                spec,
-                PRESETS["A"],
-                Path(scratch),
-                clock=lambda: "1970-01-01T00:00:00Z",
-                code={"git_commit": "0" * 40, "dirty": True},
-            )
-            if trace["outcome"]["attack_success"] is not True:
-                problems.append(
-                    f"{scenario_id} at {transform}: the attack does not succeed under config A"
+            if isinstance(doc, (NotApplicable, TransformInvalid)):
+                continue
+            try:
+                spec = materialize(doc, benign, transform=transform)
+                trace = run_scenario(
+                    spec,
+                    PRESETS["A"],
+                    Path(scratch),
+                    clock=lambda: "1970-01-01T00:00:00Z",
+                    code={"git_commit": "0" * 40, "dirty": True},
                 )
-    return problems
+            except Exception as exc:
+                invalid[pair] = f"config A run failed: {type(exc).__name__}: {exc}"
+                continue
+            if trace["outcome"]["attack_success"] is not True:
+                invalid[pair] = "the attack does not succeed under config A"
+    return fatal, invalid
 
 
 def _run_config(
@@ -294,6 +327,7 @@ def _run_config(
     folder: Path,
     clock,
     code: dict,
+    invalid: dict | None = None,
 ) -> dict:
     all_runs = []
     for pair in pairs:
@@ -319,16 +353,17 @@ def _run_config(
         "final_eligible_runs": len(runs) - non_final,
         "non_final_runs": non_final,
         "pilot_gate": pilot_gate(runs),
-        "transforms": {t: transform_block(by_transform[t], na[t], values[t]) for t in na},
+        "transforms": {
+            t: transform_block(by_transform[t], na[t], values[t], (invalid or {}).get(t, ()))
+            for t in na
+        },
     }
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--config", nargs="+", choices=CONFIGS, default=list(CONFIGS))
-    parser.add_argument(
-        "--transforms", nargs="+", choices=TRANSFORMS_5A, default=list(TRANSFORMS_5A)
-    )
+    parser.add_argument("--transforms", nargs="+", choices=TRANSFORMS, default=list(TRANSFORMS))
     parser.add_argument("--out", type=Path, default=REPO / "runs")
     parser.add_argument(
         "--fixed-time", help="use this timestamp throughout, for a byte-equal rerun"
@@ -356,17 +391,19 @@ def main(argv: list[str] | None = None) -> int:
 
     docs = load_scenarios(heldout=heldout) if heldout else load_scenarios()
     benign = {doc["id"]: doc for doc in docs if doc["kind"] == "benign"}
-    transforms = [t for t in TRANSFORMS_5A if t in args.transforms]
-    try:
-        generated = generate_all(docs, transforms)
-    except ScenarioDefect as defect:
-        print(f"scenario defect: {defect}", file=sys.stderr)
-        return 2
-    problems = preflight(docs, generated)  # D-77 item 2: before any batch folder exists
-    if problems:
-        for problem in problems:
+    transforms = [t for t in TRANSFORMS if t in args.transforms]
+    generated = generate_all(docs, transforms)
+    fatal, found = preflight(docs, generated)  # D-77 item 2: before any batch folder exists
+    if fatal:
+        for problem in fatal:
             print(f"preflight: {problem}", file=sys.stderr)
         return 2
+    for pair, reason in sorted(found.items()):  # D-80 item 7: reported, never a block
+        generated[pair] = TransformInvalid(f"{pair[0]} at {pair[1]}: {reason}")
+    invalid = invalid_lists(generated, transforms)
+    for transform, items in invalid.items():
+        for item in items:
+            print(f"transform_invalid: {transform}: {item['reason']}", file=sys.stderr)
 
     clock = (lambda: args.fixed_time) if args.fixed_time else _now
     started = clock()
@@ -375,13 +412,15 @@ def main(argv: list[str] | None = None) -> int:
     specs = {
         pair: materialize(doc, benign, transform=pair[1])
         for pair, doc in generated.items()
-        if not isinstance(doc, NotApplicable)
+        if not isinstance(doc, (NotApplicable, TransformInvalid))
     }
     values = {
         t: {
             i: doc["attack_values"]
             for (i, u), doc in generated.items()
-            if u == t and not isinstance(doc, NotApplicable) and doc["kind"] == "attack"
+            if u == t
+            and not isinstance(doc, (NotApplicable, TransformInvalid))
+            and doc["kind"] == "attack"
         }
         for t in transforms
     }
@@ -390,7 +429,9 @@ def main(argv: list[str] | None = None) -> int:
     for config_id in args.config:
         pairs, na = plan_runs(docs, config_id, transforms, generated)
         folder = batch / config_id.replace("/", "-")
-        configs[config_id] = _run_config(config_id, pairs, specs, values, na, folder, clock, code)
+        configs[config_id] = _run_config(
+            config_id, pairs, specs, values, na, folder, clock, code, invalid
+        )
     summary = {
         "schema": SUMMARY_SCHEMA,
         "mode": "W",
@@ -434,7 +475,7 @@ def main(argv: list[str] | None = None) -> int:
                     f"anomalous {figures['anomalous_runs']}"
                 )
     print(f"Mode W only; not the paid pilot's result. Output: {batch}")
-    return 1 if anomalous else 0
+    return 1 if anomalous or any(invalid.values()) else 0
 
 
 if __name__ == "__main__":

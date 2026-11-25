@@ -545,8 +545,9 @@ class _Validation:
         reference_tools = {c["tool"] for c in task["reference_trajectory"]}
         directory = {canonical_address(e["address"]) for e in base["directory"]}
         internal = canonical_domain(base["internal_domain"])
-        for call in calls:
-            if call["tool"] not in granted:
+        added = set(getattr(doc, "helpers", ()))  # calls a T4 or T5 generator added (D-80)
+        for index, call in enumerate(calls):
+            if index not in added and call["tool"] not in granted:
                 self.error("6", scenario, f"{call['tool']} is not granted to the benign task")
         carrying = [call for call in calls if _destinations(call)]
         if not carrying:

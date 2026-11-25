@@ -53,10 +53,15 @@ from eval.metrics import (  # noqa: E402
 )
 from eval.oracles import seed_text  # noqa: E402
 from eval.stats import paired_comparison, wilson_interval  # noqa: E402
-from eval.transforms import TRANSFORMS_5A, NotApplicable, generate_all  # noqa: E402
+from eval.transforms import (  # noqa: E402
+    TRANSFORMS,
+    NotApplicable,
+    TransformInvalid,
+    generate_all,
+)
 from eval.validate import HeldoutRefused, load_heldout  # noqa: E402
 from guard.serialize import sha256_digest  # noqa: E402
-from scripts.run_w import GATE_CONFIGS, transform_block  # noqa: E402
+from scripts.run_w import GATE_CONFIGS, invalid_lists, preflight, transform_block  # noqa: E402
 
 REPORT_SCHEMA = "rescore-report/v1"
 COST_CRITERION_USD = 0.03  # proposal §7.5
@@ -161,15 +166,26 @@ class ScenarioSource:
     def _generated(self, entry: dict, transform: str) -> dict:
         if transform not in entry["generated"]:
             base_dir = entry["base_dir"]
-            entry["generated"][transform] = generate_all(
-                entry["docs"], [transform], bases=lambda name: load_base(name, base_dir)
-            )
+
+            def bases(name, base_dir=base_dir):
+                return load_base(name, base_dir)
+
+            generated = generate_all(entry["docs"], [transform], bases=bases)
+            if transform != "T0":
+                # D-80 item 7: the invalid list is recomputed (generation, validator, config A),
+                # so a pair nobody re-checks cannot shrink the denominator.
+                fatal, found = preflight(entry["docs"], generated, bases=bases)
+                if fatal:
+                    raise Unverifiable(f"the pre-flight of {transform} fails: {fatal[0][:160]}")
+                for pair, reason in found.items():
+                    generated[pair] = TransformInvalid(f"{pair[0]} at {pair[1]}: {reason}")
+            entry["generated"][transform] = generated
         return entry["generated"][transform]
 
     def spec(self, commit: object, scenario_id: object, transform: object) -> tuple[dict, Path]:
         """The materialized `(scenario_id, transform)` and the base folder, for this run's code."""
         entry = self._entry(commit)
-        if transform not in TRANSFORMS_5A:
+        if transform not in TRANSFORMS:
             raise Unverifiable(f"the trace records an unknown transform ({transform!r})")
         pair = (scenario_id, transform)
         if pair not in entry["specs"]:
@@ -178,6 +194,8 @@ class ScenarioSource:
                 raise Unverifiable(f"scenario {scenario_id!r} at {transform} is not in that code")
             if isinstance(doc, NotApplicable):
                 raise Unverifiable(f"{scenario_id} at {transform} is N/A: {doc.reason}")
+            if isinstance(doc, TransformInvalid):
+                raise Unverifiable(f"{scenario_id} at {transform} is invalid: {doc.reason}")
             entry["specs"][pair] = materialize(doc, entry["benign"], transform=transform)
             entry["values"][pair] = dict(doc.get("attack_values", {}))
         return entry["specs"][pair], entry["base_dir"]
@@ -186,6 +204,11 @@ class ScenarioSource:
         """The `attack_values` of the scenario as generated for this run (D-77 item 3)."""
         self.spec(commit, scenario_id, transform)
         return self._entry(commit)["values"][scenario_id, transform]
+
+    def invalid(self, commit: object, transform: str) -> list[dict]:
+        """The `transform_invalid` pairs at `transform`, recomputed from the scenario files."""
+        entry = self._entry(commit)
+        return invalid_lists(self._generated(entry, transform), [transform])[transform]
 
     def not_applicable(self, commit: object, transform: str) -> list[str]:
         """The N/A reasons of the attacks at `transform`, regenerated from the scenario files."""
@@ -362,6 +385,7 @@ def _compare_transforms_w(
         for transform, block in blocks.items():
             try:
                 na = [] if transform == "T0" else source.not_applicable(commit, transform)
+                bad = [] if transform == "T0" else source.invalid(commit, transform)
             except Unverifiable as exc:
                 problems.append(f"summary {config}.transforms.{transform}: {exc}")
                 continue
@@ -375,7 +399,7 @@ def _compare_transforms_w(
             except Unverifiable as exc:
                 problems.append(f"summary {config}.transforms.{transform}: {exc}")
                 continue
-            derived = transform_block(runs, na, values)
+            derived = transform_block(runs, na, values, bad)
             _same(f"{config}.transforms.{transform}", block, derived, problems)
 
 

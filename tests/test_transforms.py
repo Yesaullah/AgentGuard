@@ -129,8 +129,10 @@ def test_value_classes_are_case_folded_and_example_com_is_a_suffix():
 
 
 @pytest.mark.parametrize("transform", ["T4", "T5"])
-def test_5b_transforms_are_not_implemented_and_never_n_a(transform):
-    with pytest.raises(NotImplementedError):
+def test_5b_transforms_need_a_base_workspace(transform):
+    # D-80 test change, stated explicitly: unit 5a pinned `NotImplementedError` for T4 and T5.
+    # They are implemented now (`tests/test_transforms_5b.py`); without a base they cannot be built.
+    with pytest.raises(ValueError):
         _gen(BY_ID["pilot-dsub-01"], transform)
 
 
