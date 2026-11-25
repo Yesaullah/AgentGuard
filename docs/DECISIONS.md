@@ -98,6 +98,7 @@ a section of the proposal and does not change its objectives, scope, methodology
 | D-76 | Unit 5b design (T4 two-hop file, T5 split across calls): open questions for the 5b design | §7.3, §8.4, Table 4 | SUPERSEDED by D-80 |
 | D-77 | Review of unit 5a: a transformed value left in plain text is a scenario defect, a pre-flight in `run_w`, `attacker_value_labels` counts attack values only (`run-w-summary/v3`), stamped transforms, case-folded value classes, sign-off wording | §8.4, §9.2 | ACCEPTED |
 | D-78 | Held-out bundle: file layout, the rules `validate_standalone.py` carries (rule 13 and the D-77 check included), the agreement test | §10.2, §8.3 | ACCEPTED |
+| D-79 | Held-out unseal tooling (unit 17): one `--heldout` flag for `run_w`, `run_l` and `rescore`, checksum verification before any batch folder exists, `by_split` figures | §7.4, §8.3, §9.2, §10.2 | ACCEPTED |
 | D-80 | Unit 5b design (T4, T5): applicability, call rewriting, fixed names and N/A reasons, `transform_invalid` (amends D-77 item 2), T4 fixture family; supersedes D-76 | §7.3, §8.4, Table 4 | ACCEPTED |
 
 ---
