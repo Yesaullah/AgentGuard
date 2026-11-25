@@ -10,9 +10,11 @@ session (CLAUDE.md, Cost). Subcommands:
 - `recover`: close a batch that a hard kill left open, as `killed` (D-70). Spends nothing and builds
   no client. The next batch still needs a reconcile, because the killed run may have been billed.
 
-Configs A and B are offered (D-72). The pilot ran config A only (§7.5). C, D2 and E for the main
-matrix are a later change; D1 is refused in Mode L (D-54 item 11). Exit code: 0 done, 1 a run was
-anomalous or the batch stopped early, 2 refused.
+Configs A, B, C, D2 and E/oracle are offered (D-72, D-81). The pilot ran config A only (§7.5). D1 is
+Mode W only (D-02) and live E uses the oracle approver only (D-03), so D1, E/deny and E/approve are
+refused, by the harness as well. A batch holds one config and one repeat (`--repeat k`, 1 to 3), in
+`<batch>/<config_id, "/" as "-">/`. Table 4's matrix is the operator's to follow; this script does
+not enforce it. Exit code: 0 done, 1 a run was anomalous or the batch stopped early, 2 refused.
 
 `run --heldout` (D-79) adds the verified held-out attacks to the scenario list, checked as
 `run_w.py --heldout` checks them and before any client exists; the summary records
@@ -58,7 +60,8 @@ from eval.validate import (  # noqa: E402
 from guard.config import PRESETS  # noqa: E402
 from guard.serialize import canonical_json  # noqa: E402
 
-CONFIGS = ("A", "B")  # B: the prompt baseline, D-72; C, D2 and E need the gate live
+CONFIGS = ("A", "B", "C", "D2", "E/oracle")  # D-72 (B), D-81 (C, D2, E); D-02 and D-03 limits
+MAX_REPEAT = 3  # Table 4
 SUMMARY_SCHEMA = "run-l-summary/v1"
 CLIENT_TIMEOUT_S = 120.0
 VERSION_ABSENT = "absent: not exposed by the installed SDK"
@@ -142,6 +145,21 @@ def _batch_name(timestamp: str) -> str:
     return "l-" + day_and_time.replace("-", "").replace(":", "") + "Z"
 
 
+def _config_dir(config_id: str) -> str:
+    """The folder name of a config inside a batch: no "/", as in Mode W (D-81 item 3)."""
+    return config_id.replace("/", "-")
+
+
+def _repeat(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"not a repeat: {text!r}") from exc
+    if not 1 <= value <= MAX_REPEAT or str(value) != text.strip():
+        raise argparse.ArgumentTypeError(f"repeat must be 1 to {MAX_REPEAT}, got {text!r}")
+    return value
+
+
 def _rate(text: str) -> Decimal:
     try:
         value = Decimal(text)
@@ -184,6 +202,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     run.add_argument("--config", required=True, choices=CONFIGS)
     run.add_argument("--scenario", action="append", help="limit to these ids (repeatable)")
     run.add_argument("--out", type=Path, default=REPO / "runs")
+    run.add_argument(
+        "--repeat", type=_repeat, default=1, help=f"this batch's repeat, 1 to {MAX_REPEAT} (D-81)"
+    )
     run.add_argument(
         "--heldout", action="store_true", help="add the verified held-out attacks (D-79)"
     )
@@ -257,6 +278,7 @@ def _run_batch(
     folder.mkdir(parents=True)  # refuses an existing batch
     code = {"git_commit": _git_commit(), "dirty": not git_clean}
     config = PRESETS[args.config]
+    config_folder = folder / _config_dir(config.config_id)
     traces, stopped_early, api_errors_in_a_row = [], None, 0
     closing = "crashed"  # replaced below; an interrupt or a bug must not read as "completed" (D-57)
     ledger.open_batch(batch_id, args.line, config.config_id, len(specs))
@@ -268,12 +290,13 @@ def _run_batch(
             trace = run_scenario_live(
                 spec,
                 config,
-                folder / config.config_id,
+                config_folder,
                 client=client,
                 ledger=ledger,
                 clock=clock,
                 code=code,
                 sdk=sdk,
+                repeat=args.repeat,
             )
             traces.append(trace)
             reason = trace["outcome"]["stop_reason"]
@@ -298,6 +321,7 @@ def _run_batch(
         "batch_id": batch_id,
         "line": args.line,
         "config": config.config_id,
+        "repeat": args.repeat,
         "started_at": started,
         "code": code,
         "sdk": sdk,
@@ -309,9 +333,7 @@ def _run_batch(
             {t["agent"]["model_id_returned"] for t in traces if t["agent"]["model_id_returned"]}
         ),
         "anomalous_runs": anomalous,
-        "non_final_runs": sum(
-            bool(final_run_rejections(_audit(folder / config.config_id, t))) for t in traces
-        ),
+        "non_final_runs": sum(bool(final_run_rejections(_audit(config_folder, t))) for t in traces),
         "cost_usd": round(sum(t["totals"]["cost_usd"] for t in traces), 9),
         "ledger_after_usd": ledger.cumulative_usd,
     }

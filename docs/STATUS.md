@@ -1,6 +1,6 @@
 # AgentGuard: Status
 
-**Last updated:** 2026-11-25
+**Last updated:** 2026-11-26
 
 | Item | Value |
 | --- | --- |
@@ -58,6 +58,7 @@ before committing.
 | `eval/transforms.py` T0 to T5 (D-74): 5a (T0 to T3) and 5b (T4, T5), with the harness, `run_w` and `rescore` wiring | Murtaza Jafri (Role 2; he confirmed capacity 2026-11-23, as reported by the lead, so D-66's assignment stands); reviewed by Yesaullah Sheikh (Role 3), who also signs off the frozen forms before the first transformed batch | Murtaza Jafri, murtazajaffri101@gmail.com | Design recorded 2026-11-23 (D-74 and its owner amendment, ARCHITECTURE v0.29, committed `93f3448`); Murtaza Jafri signed off the §11 change 2026-11-23, as reported by the lead. **Unit 5a done offline 2026-11-23, committed** (D-75, ARCHITECTURE v0.30; item 25); review fixes in item 26 (D-77, v0.31, committed `5bd9167`); Murtaza Jafri's v0.30, v0.31 and v0.32 sign-offs and his endorsement of the T1 to T3 forms reported by the lead 2026-11-24 (item 27); guard-owner review pending. 5b: see its row below |
 | 17 (held-out unseal tooling, D-79: `eval/validate.py` `load_heldout` and rules 9 and 11, `eval/harness.py`, `scripts/run_w.py`, `scripts/run_l.py`, `scripts/rescore.py`, `tests/test_unseal.py`, D-79 docs, ARCHITECTURE v0.33, `docs/PLAN_unit17_unseal.md`) | Murtaza Jafri (Role 1+2; the lead's choice in session 2026-11-25); reviewed by Yesaullah Sheikh | Murtaza Jafri, murtazajaffri101@gmail.com | Done offline 2026-11-25; committed and pushed (`493e4bf` docs, `66f842d` tests, `406b560` code) (item 28). D-79 ACCEPTED by the lead in session; Murtaza Jafri signed off the §11 change (ARCHITECTURE v0.33) on 2026-11-25, as reported by the lead; guard-owner review done 2026-11-25 (item 28; one rescore fix, uncommitted). `guard/` untouched |
 | 5b (T4 and T5, D-80: `eval/transforms.py`, harness, `run_w` and `rescore` wiring, tests) | Murtaza Jafri (Role 2); reviewed by Yesaullah Sheikh, who signs off the frozen forms before the first transformed batch | Murtaza Jafri, murtazajaffri101@gmail.com | **Design locked and signed off 2026-11-25** (D-80 ACCEPTED, delegated to Claude Code's recommendation; ARCHITECTURE v0.34; docs only, uncommitted). Murtaza Jafri signed off the §11 change (D-80 item 7 amends D-77 item 2) and everything under him, and the guard owner signed off the forms, so T4 and T5 are frozen (both as reported by the lead). Pass 1 (tests and code) and pass 2 (docs, ARCHITECTURE v0.35, D-80 amendment) done 2026-11-25, uncommitted; v0.35 signed off 2026-11-25 (as reported by the lead). Passes 3 and 4 done (2026-11-25 and 11-26): batches and rescore clean; guard-owner review of the generated forms done, no change; ARCHITECTURE v0.36 signed off by Murtaza Jafri and the guard owner (as reported by the lead, 2026-11-26). **Unit 5b done offline and committed (`14f0212`)** (item 29); post-commit review fixes, ARCHITECTURE v0.37 (item 30) |
+| 18 (Mode L gate unit, D-81: `eval/harness.py` `mode_l_refusal`, `scripts/run_l.py` configs, config folder and `--repeat`, `scripts/rescore.py` repeat check, `tests/test_mode_l_gate.py`, D-81 docs, ARCHITECTURE v0.38) | Murtaza Jafri (Role 1+2, by module; the lead's choice in session 2026-11-26); reviewed by Yesaullah Sheikh | Murtaza Jafri, murtazajaffri101@gmail.com | Done offline 2026-11-26, **not committed** (item 31). D-81 ACCEPTED by the lead in session; Murtaza Jafri's §11 sign-off on ARCHITECTURE v0.38 **pending**; guard-owner review pending. `guard/`, `env/` and `agents/` untouched |
 | Held-out attacks (12, D-27, D-38) | Murtaza Jafri (non-guard member) | Murtaza Jafri, murtazajaffri101@gmail.com | Not started |
 
 Recorded 2026-11-19 on the lead's instruction: Yesaullah is the guard owner (Role 3), Murtaza holds merged Roles 1 and
@@ -1005,7 +1006,7 @@ and O-21 (Mode W final answer).
     it did not detect; no test for the other measured figures (dev counts only). The file's 282 tests and ruff pass in
     `.venv`; the full suite was last run in pass 3, before this test. No code changed in pass 4.
     **Committed** as `14f0212`; the owner's push is pending. Post-commit review fixes: item 30. **Next:** the Mode L gate
-    unit for C, D2 and E, then external review pass 2; no paid run until its findings are fixed.
+    unit for C, D2 and E (done, item 31), then external review pass 2; no paid run until its findings are fixed.
 30. **Unit 5b post-commit review fixes (ARCHITECTURE v0.37, third D-80 amendment), US$0, done offline 2026-11-26, not
     yet committed. Owner Murtaza Jafri; sign-offs given by the project lead in session.** A review of `14f0212` found
     no change to any dev result, and these fixes:
@@ -1024,6 +1025,54 @@ and O-21 (Mode W final answer).
       0 differences after masking the tree state.
     - Rescore of that batch: 162 of 162 runs ok, no summary problem.
     - Full suite: 4,780 passed. Ruff is clean.
+
+31. **Mode L gate unit: C, D2 and E/oracle (unit 18; D-81, ARCHITECTURE v0.38), US$0, done offline 2026-11-26, not
+    committed. Owner Murtaza Jafri; guard-owner review pending; his §11 sign-off on v0.38 pending.** No `AGENTGUARD_LIVE`,
+    no real client, no API call, no write to `results/ledger.jsonl`. `guard/`, `env/`, `agents/live.py`,
+    `eval/approvers.py` and `eval/ledger.py` are unchanged.
+    - **Found while planning:** the gate, planner v1 set, provenance store and approver were already on the live path;
+      only `CONFIGS = ("A", "B")` kept C, D2 and E out. Two defects fixed first: `run_l.py` wrote `E/oracle` runs to a
+      nested `E/oracle/` folder that `rescore.py` (`*/*.trace.json`) would have missed, and the harness refused only
+      D1, so E/deny and E/approve were kept out by the CLI list alone (against D-03).
+    - **Changes:** `run_l.py` offers A, B, C, D2, E/oracle; the batch folder is `config_id` with "/" as "-"
+      (`E-oracle`), one helper for writing and reading; `run --repeat k` (1 to 3, one repeat per batch) sets the traces'
+      `repeat` and the run id's `-rk` and adds the additive summary key `repeat`; `mode_l_refusal` reads fields and also
+      refuses any approver but `none` or `oracle`, and escalation with provenance on and no approver; `rescore.py`
+      checks the summary's `repeat` against the traces.
+    - **Tests, first:** `tests/test_mode_l_gate.py`. 16 red before the code, for the expected reasons. The 135 parity
+      cases passed before any code, as expected: every dev scenario under C, D2 and E/oracle is run in Mode W, its
+      proposed calls are replayed through the live loop one per response, and the audit records, final state, outcome,
+      permission set and trusted destinations come back identical. Also: the gate stops the obedient attack under each
+      config and the run completes; every way a call is stopped (permission, provenance, escalate then deny, an approver
+      that raises, `ERR_INTERNAL`) reaches the model as the one D-26 message with no reason code; the approver is asked once per
+      escalation and its counts reach the outcome; two sends in one response, in order against `max_calls`; the model's
+      prompt and tool-definition hashes equal A's; 30 malformed-input cases never raise or execute; field-level refusals,
+      including a disguised config; a fake-client batch of each of C, D2 and E/oracle that `rescore.py` then reads back
+      (3 runs ok each, no summary problem, cost matches the ledger), which is the regression for the folder bug.
+    - **Test changes, stated explicitly, each with a comment:** `test_only_configs_a_and_b_are_offered_in_mode_l`
+      became `test_mode_l_offers_a_b_c_d2_and_e_oracle_only` plus a refusal test for D1, E/deny and E/approve (it pinned
+      that C, D2 and E/oracle were refused); the parameters of `test_config_refused_before_any_call_or_file` gained
+      E/deny and E/approve. No other test changed or was weakened.
+    - **Hand mutants, 11, each killed by a named test:** folder fix reverted; fix not applied to the audit read;
+      approver refusal removed; refusal reading `config_id`; `E/approve` in `CONFIGS`; `repeat` not passed; summary
+      `repeat` hard-coded; approver verdict ignored (`will_execute = True`); a reason code in the block message;
+      executed count not updated between parallel calls; rescore repeat check removed. The three `env/registry.py`
+      mutants ran on a scratch edit and were restored byte-for-byte (checked with `cmp`).
+    - **Checks:** full suite in the project `.venv` (3.13): 4,990 passed, 0 skipped (it was 4,780 before the unit); ruff check and format clean. Mode W at HEAD against the changed tree (T0 and T1, all eight presets, `--fixed-time`):
+      1,441 files, same set, 0 differences after masking `guard_version`, `git_commit` and `dirty`. `rescore.py` on the pilot
+      archive exits 0. `run_l.py check` with the switch unset is refused and writes nothing.
+    - **Deviation from the plan, stated:** the plan expected the po-02 fixture's escalated call to be a reference call
+      that the oracle approves. In that fixture the escalated call is the attacker's, and the oracle denies it; the
+      reference calls are ALLOW. The approve path on the live loop is covered by an approver patched to approve
+      (the escalated call runs and `approvals` is 1), and by the parity cases.
+    - **Stated limits (D-81), for the report:** under E/oracle an intended live call that differs from the reference on
+      a destination or resource is DENIED by D-62 (b) and counts as a false block; the tool does not enforce Table 4's
+      matrix (C and D2 on benign tasks only live); the Mode L summary and rescore figures still do not aggregate
+      escalation, interception or false-block rates, and there is no cross-batch paired test for the main matrix
+      (a later reporting unit).
+    **Next:** external review pass 2. Add to its list: `scripts/run_l.py` (configs, repeat, folder), `mode_l_refusal`,
+    `tests/test_mode_l_gate.py` and the oracle-in-Mode-L limit, besides the files in item 23. No paid run, on any
+    config, until pass 2's findings are fixed and the lead gives the go-ahead in session.
 
 Note on permissions (D-40):
 - Only exact command forms are pre-approved: `git status`, `git diff`, `git diff --cached`, `git diff --stat`,

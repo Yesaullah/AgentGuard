@@ -426,6 +426,13 @@ def _compare_summary_l(summary: dict, records: list[dict], runs: list[dict], pro
         round(sum(r["trace"]["totals"]["cost_usd"] for r in runs), 9),
         problems,
     )
+    if "repeat" in summary:  # D-81 item 4: one repeat per batch, read back from the traces
+        _same(
+            "repeat",
+            [summary["repeat"]],
+            sorted({r["trace"]["repeat"] for r in runs}),
+            problems,
+        )
 
 
 def _check_costs(ledger_path: Path, summary: dict, records: list[dict], runs: list[dict]) -> bool:

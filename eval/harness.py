@@ -461,10 +461,26 @@ class Ledger(Protocol):
     def cumulative_usd(self) -> float: ...
 
 
+_MODE_L_APPROVERS = frozenset({"none", "oracle"})
+
+
 def mode_l_refusal(config: GuardConfig) -> str | None:
-    """Why `config` cannot run in Mode L, read from its fields (§6.1, §6.2; D-54 item 11)."""
+    """Why `config` cannot run in Mode L, read from its fields (§6.1, §6.2; D-54 item 11, D-81).
+
+    D1 runs in Mode W only (D-02). Live E uses the oracle approver only (D-03), so any other
+    approver is refused. An escalating config with no approver would deny every escalation
+    silently, which is not config E.
+    """
     if config.provenance_mode == "D1":
         return "provenance mode D1 is not run in Mode L (§6.2, D-02)"
+    if config.approver not in _MODE_L_APPROVERS:
+        return f"approver {config.approver!r} is not run in Mode L: live E uses the oracle (D-03)"
+    if (
+        config.provenance_mode != "none"
+        and config.unknown_action == "ESCALATE"
+        and config.approver == "none"
+    ):
+        return "a config that escalates needs the oracle approver in Mode L (D-81)"
     return None
 
 
@@ -509,7 +525,7 @@ def run_scenario_live(
     """Run one materialized scenario in Mode L, write its three files, and return the trace.
 
     Paid when `client` is real. Only `scripts/run_l.py` builds a real client, after its pre-run
-    check (D-55). B and D1 are refused before any file or call.
+    check (D-55). A config §6.2 does not run in Mode L is refused before any file or call.
     """
     refusal = mode_l_refusal(config)
     if refusal is not None:
