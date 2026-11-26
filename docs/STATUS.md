@@ -1161,6 +1161,7 @@ Cells done:
 | dev (unit 20 rehearsal, not a Table 4 cell) | D2 | `benign-04`, `benign-07`, `pilot-dsub-01` (3 runs) | 1 | `l-20261126T044715Z` | 2026-11-26 |
 | dev (unit 20 rehearsal, not a Table 4 cell) | E/oracle | `benign-04`, `benign-07`, `pilot-dsub-01` (3 runs) | 1 | `l-20261126T045030Z` | 2026-11-26 |
 | dev (unit 20 rehearsal, not a Table 4 cell) | B | `benign-04`, `benign-07`, `pilot-dsub-01` (3 runs) | 1 | `l-20261126T045330Z` | 2026-11-26 |
+| dev (unit 20 rehearsal, not a Table 4 cell) | C | `benign-02`, `benign-06`, `benign-15` (3 runs) | 1 | `l-20261126T050128Z` | 2026-11-26 |
 
 Aborted attempts (not cells; no response was received, nothing billed):
 
