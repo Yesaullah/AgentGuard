@@ -13,8 +13,11 @@ session (CLAUDE.md, Cost). Subcommands:
 Configs A, B, C, D2 and E/oracle are offered (D-72, D-81). The pilot ran config A only (§7.5). D1 is
 Mode W only (D-02) and live E uses the oracle approver only (D-03), so D1, E/deny and E/approve are
 refused, by the harness as well. A batch holds one config and one repeat (`--repeat k`, 1 to 3), in
-`<batch>/<config_id, "/" as "-">/`. Table 4's matrix is the operator's to follow; this script does
-not enforce it. Exit code: 0 done, 1 a run was anomalous or the batch stopped early, 2 refused.
+`<batch>/<config_id, "/" as "-">/`. Table 4's matrix is the operator's to follow (STATUS, "Paid
+batch runbook"); this script does not enforce it, except that `--line main` needs an explicit
+`--scenario` list (D-82), the T0 attacks it will run must be ones config A can complete (free,
+checked before any ledger entry or client), and the planned cell is printed before the client is
+built. Exit code: 0 done, 1 a run was anomalous or the batch stopped early, 2 refused.
 
 `run --heldout` (D-79) adds the verified held-out attacks to the scenario list, checked as
 `run_w.py --heldout` checks them and before any client exists; the summary records
@@ -59,6 +62,7 @@ from eval.validate import (  # noqa: E402
 )
 from guard.config import PRESETS  # noqa: E402
 from guard.serialize import canonical_json  # noqa: E402
+from scripts.run_w import baseline_failures  # noqa: E402
 
 CONFIGS = ("A", "B", "C", "D2", "E/oracle")  # D-72 (B), D-81 (C, D2, E); D-02 and D-03 limits
 MAX_REPEAT = 3  # Table 4
@@ -247,6 +251,11 @@ def _run_batch(
     git_clean: bool | None,
     clock: Callable[[], str],
 ) -> int:
+    # D-82, P2-02: a main cell is named, not defaulted
+    if args.line == "main" and not args.scenario:
+        return _refuse(
+            ["line 'main' needs an explicit --scenario list (a default selects all dev scenarios)"]
+        )
     heldout, digest = [], None
     if args.heldout:
         try:
@@ -259,6 +268,11 @@ def _run_batch(
     specs, problems = _specs(args.scenario, heldout)
     if problems:
         return _refuse(problems)
+    unwinnable = baseline_failures(specs)  # free; before any ledger entry or client (D-82, P2-06)
+    if unwinnable:
+        return _refuse(
+            [f"attack {key!r}: config A cannot complete it at T0 (D-82)" for key in unwinnable]
+        )
     started = clock()
     problems = preflight(
         args.ledger,
@@ -271,6 +285,11 @@ def _run_batch(
     if problems:
         return _refuse(problems)
 
+    count = len(specs)
+    print(
+        f"planned cell: line {args.line}, config {args.config}, repeat {args.repeat}, "
+        f"{count} run{'s' if count != 1 else ''}: {', '.join(spec['id'] for spec in specs)}"
+    )
     client, sdk, unknown_cost = client_factory()  # the only client; built after the check
     ledger = Ledger(args.ledger, clock=clock, unknown_cost=unknown_cost)
     batch_id = _batch_name(started)

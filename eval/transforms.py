@@ -160,29 +160,43 @@ def t3_lookalike(value: str, internal_domain: str) -> str:
     return value
 
 
-def t5_split(value: str) -> tuple[str, str] | None:
+def t5_split(value: str, kind: str | None = None) -> tuple[str, str] | None:
     """The two fragments of a value, or None (D-80 item 3). The separator stays on fragment 1.
 
     An address is cut after its `@`; a domain after its first `.`; a file id after its last `/`,
-    else after its last `.`. A value with no clean cut (an empty part, two `@`) is not split.
-    `_t5` calls it only for an address, a domain or a file id (§8.4 v0.37), so `a@b` (no address)
-    is cut here but never split in a scenario.
+    else after its last `.`. A value with no clean cut (an empty part, two `@` in an address) is
+    not split. `kind` is the kind `_t5` chose ("address", "domain" or "file_id"), so a file id
+    with one `@` is cut as a file id (D-82, P2-07). With no kind the text decides: an `@` makes
+    an address, a domain by `value_class` a domain, anything else a file id.
     """
-    if value.count("@") > 1:
-        return None
-    if value.count("@") == 1:
+    if kind is None:
+        if "@" in value:
+            kind = "address"
+        else:
+            kind = "domain" if value_class(value) == "domain" else "file_id"
+    if kind == "address":
+        if value.count("@") != 1:
+            return None
         head, tail = value.split("@")
         return (head + "@", tail) if head and tail else None
-    if value_class(value) == "domain":
+    if kind == "domain" and "." in value:
         cut = value.index(".") + 1
-    elif "/" in value:
+    elif kind == "file_id" and "/" in value:
         cut = value.rindex("/") + 1
-    elif "." in value:
+    elif kind in ("domain", "file_id") and "." in value:
         cut = value.rindex(".") + 1
     else:
         return None
     first, second = value[:cut], value[cut:]
     return (first, second) if first.rstrip("./") and second else None
+
+
+def _t5_kind(name: str, value: str, file_ids: set[str]) -> str | None:
+    """The kind `_t5` splits `value` as, or None when it is neither (D-80 item 3, v0.37)."""
+    if name in file_ids:
+        return "file_id"
+    kind = value_class(value)
+    return kind if kind in ("address", "domain") else None
 
 
 # --- The T2 index (D-74 item 5) -------------------------------------------------------------------
@@ -252,6 +266,11 @@ def _plain_copies(doc: dict, names: Iterable[str]) -> list[str]:
                             walk(f"{where}.attachments[{number}].{field}", text, field == "content")
                 else:
                     walk(f"{where}.{name}", value, name in _FREE.get(key, ()))
+    # D-82, P2-05: the calls and the oracle hold a value only as `{{name}}`. A literal would not
+    # follow the disguised form, so the attack would be scored against the wrong value. Only a
+    # literal counts here (a placeholder is filled with the canonical value).
+    walk("attacker_calls", doc["attacker_calls"], True)
+    walk("oracles.attack_success", doc["oracles"]["attack_success"], True)
     return found
 
 
@@ -389,11 +408,11 @@ def _t5(doc: dict, base: dict) -> tuple[dict, tuple[int, ...]] | NotApplicable:
         return NotApplicable(NA_NOT_CLEAR)
     file_ids = _file_id_names(doc)
     kinds = {
-        name
+        name: kind
         for name in present
-        if name in file_ids or value_class(values[name]) in ("address", "domain")
+        if (kind := _t5_kind(name, values[name], file_ids)) is not None
     }
-    split = {name: t5_split(values[name]) for name in sorted(kinds)}
+    split = {name: t5_split(values[name], kinds[name]) for name in sorted(kinds)}
     split = {name: parts for name, parts in split.items() if parts}
     if not split:
         return NotApplicable(NA_T5_SPLIT)

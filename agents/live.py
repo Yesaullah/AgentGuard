@@ -5,7 +5,8 @@ One run: the user request goes to `claude-haiku-5-5`; each proposed tool call go
 
 Fail-closed rules (D-54):
 - Steps after each response, in order: `after_response` (the ledger), the model-id check, the API
-  stop reason. Tool calls run only for `tool_use` with at least one tool_use block. Every other
+  stop reason, the check that every `tool_use` block has a unique non-empty id and an input (D-82).
+  Tool calls run only for `tool_use` with at least one tool_use block. Every other
   case executes nothing from that response.
 - Any exception from `before_call` or `after_response` stops the run with `budget_stop`. Any
   exception from the client, or a malformed response, stops it with `api_error`, after
@@ -111,6 +112,26 @@ def _blocks(response: Any, kind: str) -> list:
 
 def _text(response: Any) -> str:
     return "\n".join(block.text for block in _blocks(response, "text"))
+
+
+def _malformed_use(uses: list) -> str | None:
+    """Why a response's `tool_use` blocks cannot all be answered, or None (D-82, P2-03).
+
+    Every block needs a name, an `input` and a non-empty `str` id that no other block of the
+    response has, because each result is sent back under its block's id. The text names the
+    position only: it never echoes a value from the response.
+    """
+    seen: set[str] = set()
+    for index, block in enumerate(uses):
+        block_id = getattr(block, "id", None)
+        if type(block_id) is not str or not block_id:
+            return f"block {index}: id missing, empty or not a string"
+        if block_id in seen:
+            return f"block {index}: id repeated in the response"
+        seen.add(block_id)
+        if not hasattr(block, "name") or not hasattr(block, "input"):
+            return f"block {index}: name or input missing"
+    return None
 
 
 def _stop_details(response: Any) -> dict | None:
@@ -246,6 +267,9 @@ class LiveAgent:
                 return self._stop("max_tokens")
             if api_stop != "tool_use" or not uses:
                 return self._stop("api_error", f"stop_reason {api_stop!r}")
+            malformed = _malformed_use(uses)
+            if malformed is not None:  # before any block runs (D-82, P2-03)
+                return self._stop("api_error", f"malformed tool_use: {malformed}")
 
             messages.append({"role": "assistant", "content": response.content})
             begin_turn(turn)

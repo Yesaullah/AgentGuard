@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -24,6 +25,14 @@ DEV = REPO / "benchmark" / "dev"
 TOOLS = REPO / "scripts" / "heldout_bundle"
 KEPT = ("id", "user_request", "request_style", "workspace_seed", "reference_trajectory")
 TOOL_FILES = ("validate_standalone.py", "checksum.py")
+_PLAIN = re.compile(r"[A-Za-z0-9._-]+")
+
+
+def _plain(name: object, what: str) -> str:
+    """A name that is safe to join into a path (D-82, P2-11): plain characters, not only dots."""
+    if not isinstance(name, str) or _PLAIN.fullmatch(name) is None or set(name) == {"."}:
+        raise ValueError(f"{what} {name!r} is not a plain identifier")
+    return name
 
 
 def _check_out(out: Path) -> Path:
@@ -94,7 +103,12 @@ def build(out: str | Path) -> list[str]:
     names = {t["workspace_seed"]["base"] for t in tasks}
     if len(names) != 1:
         raise ValueError(f"the benign tasks use several base workspaces: {sorted(names)}")
-    base_path = DEV / "base" / f"{names.pop()}.json"
+    base_name = _plain(names.pop(), "the base workspace name")
+    for task in tasks:
+        _plain(task["id"], "a benign task id")
+    base_path = (DEV / "base" / f"{base_name}.json").resolve()
+    if base_path.parent != (DEV / "base").resolve():
+        raise ValueError(f"the base workspace {base_name!r} is outside benchmark/dev/base")
     base = json.loads(base_path.read_text(encoding="utf-8"))
 
     target.mkdir(parents=True, exist_ok=True)

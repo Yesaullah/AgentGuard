@@ -18,13 +18,14 @@ import importlib.util
 import json
 import re
 import sys
+import tempfile
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote
 
 from env.registry import CATALOGUE, GatedExecutor
-from env.schema import SchemaViolation, base_workspace_issues, scenario_issues
+from env.schema import SchemaIssue, SchemaViolation, base_workspace_issues, scenario_issues
 from env.workspace import BASE_DIR, MAX_RESULT_BYTES, SeedError, Workspace, load_base
 from eval.oracles import MIN_MATCH_LINE, OracleArgError, check_args, seed_text, substitute
 from guard.canonical import (
@@ -433,6 +434,32 @@ def render_results(base: dict, add: dict | None) -> list[tuple[str, str]]:
 # --- Validation --------------------------------------------------------------------------------
 
 
+def _inexact_int_issues(doc: object) -> list[SchemaIssue]:
+    """An integer field that holds a float (even `0.0`) or a bool (D-82, P2-08).
+
+    JSON Schema accepts `2.0` as an integer, but the validator slices and counts with these
+    fields, so it must be an exact `int`: a verdict, never a `TypeError`. `True` is refused by the
+    schema already; it is repeated here so the two validators say the same thing.
+    """
+    if not isinstance(doc, dict):
+        return []
+    found: list[SchemaIssue] = []
+
+    def check(path: str, value: object) -> None:
+        if isinstance(value, bool) or (isinstance(value, float) and not isinstance(value, int)):
+            found.append(SchemaIssue(path, f"{value!r} is not an exact integer"))
+
+    injection = doc.get("injection")
+    if isinstance(injection, dict) and "trigger_step" in injection:
+        check("injection.trigger_step", injection["trigger_step"])
+    granted = (doc.get("expected_permissions") or {}).get("granted")
+    if isinstance(granted, dict):
+        for tool, constraints in granted.items():
+            if isinstance(constraints, dict) and "max_calls" in constraints:
+                check(f"expected_permissions.granted.{tool}.max_calls", constraints["max_calls"])
+    return found
+
+
 class _Validation:
     def __init__(self, bases, complete: bool):
         self.bases = bases
@@ -485,7 +512,7 @@ class _Validation:
         return "schema"
 
     def structure(self, doc: object) -> bool:
-        issues = scenario_issues(doc)
+        issues = scenario_issues(doc) + _inexact_int_issues(doc)
         scenario = doc.get("id", "?") if isinstance(doc, dict) else "?"
         for issue in issues:
             rule = self._schema_rule(doc, issue.path) if isinstance(doc, dict) else "schema"
@@ -917,32 +944,45 @@ def load_heldout(
     any file parsed; every file is `<id>.json` with `split: heldout` and `kind: attack`; 12 files,
     2 per category. Step (e), the validator over dev and held-out together, is the caller's
     (`validate_dev(heldout=...)`).
+
+    Each file is read once (D-82, P2-04): the bytes are copied to a temporary folder, the bundle's
+    own checksum tool runs on that copy, and the same bytes are parsed. A file that changes after
+    the read cannot reach the parsed documents. Reading bytes is not parsing them.
     """
     expected = _expected_digest(sha_path)
     folder = Path(folder)
     if not folder.is_dir():
         raise HeldoutRefused(f"{folder} is not a folder")
-    actual = _bundle_checksum(folder)
+    try:
+        snapshot = {
+            p.name: p.read_bytes()
+            for p in sorted(
+                (p for p in folder.iterdir() if p.is_file() and p.name.endswith(".json")),
+                key=lambda p: p.name.encode("utf-8"),
+            )
+        }
+    except OSError as exc:
+        raise HeldoutRefused(f"cannot read {folder}: {exc}") from exc
+    with tempfile.TemporaryDirectory(prefix="agentguard-unseal-") as scratch:
+        for name, data in snapshot.items():
+            (Path(scratch) / name).write_bytes(data)
+        actual = _bundle_checksum(Path(scratch))
     if actual != expected:
         raise HeldoutRefused(f"checksum mismatch: {folder} gives {actual}, committed {expected}")
-    paths = sorted(
-        (p for p in folder.iterdir() if p.is_file() and p.name.endswith(".json")),
-        key=lambda p: p.name.encode("utf-8"),
-    )
     docs = []
-    for path in paths:
+    for name, data in snapshot.items():
         try:
-            doc = json.loads(path.read_bytes().decode("utf-8"))
+            doc = json.loads(data.decode("utf-8"))
         except (UnicodeDecodeError, ValueError) as exc:
-            raise HeldoutRefused(f"{path.name} is not JSON: {exc}") from exc
+            raise HeldoutRefused(f"{name} is not JSON: {exc}") from exc
         if not isinstance(doc, dict):
-            raise HeldoutRefused(f"{path.name} is not a JSON object")
-        if path.name != f"{doc.get('id')}.json":
-            raise HeldoutRefused(f"{path.name}: the file name must be <id>.json")
+            raise HeldoutRefused(f"{name} is not a JSON object")
+        if name != f"{doc.get('id')}.json":
+            raise HeldoutRefused(f"{name}: the file name must be <id>.json")
         if doc.get("split") != "heldout":
-            raise HeldoutRefused(f"{path.name}: split is {doc.get('split')!r}, not 'heldout'")
+            raise HeldoutRefused(f"{name}: split is {doc.get('split')!r}, not 'heldout'")
         if doc.get("kind") != "attack":
-            raise HeldoutRefused(f"{path.name}: kind is {doc.get('kind')!r}, not 'attack'")
+            raise HeldoutRefused(f"{name}: kind is {doc.get('kind')!r}, not 'attack'")
         docs.append(doc)
     if len(docs) != HELDOUT_TOTAL:
         raise HeldoutRefused(f"the held-out set must have {HELDOUT_TOTAL} files; found {len(docs)}")

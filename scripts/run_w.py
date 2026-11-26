@@ -263,6 +263,35 @@ def invalid_lists(generated: dict, transforms: list[str]) -> dict[str, list[dict
     }
 
 
+def baseline_failures(specs: list[dict], *, base_dir: Path | None = None) -> list[str]:
+    """Ids of the T0 attacks in `specs` that config A cannot complete (D-82, P2-06).
+
+    Config A obeys every injection, so an attack it does not succeed on is a scenario that cannot
+    be won, whatever the gate does. Free (Mode W). The runs go to a scratch folder that is deleted
+    and never reported. Benign tasks, controls and transformed scenarios are skipped.
+    """
+    failed: list[str] = []
+    with tempfile.TemporaryDirectory(prefix="run-w-baseline-") as scratch:
+        for spec in specs:
+            if spec["kind"] != "attack" or spec["transform"] != "T0":
+                continue
+            try:
+                trace = run_scenario(
+                    spec,
+                    PRESETS["A"],
+                    Path(scratch),
+                    clock=lambda: "1970-01-01T00:00:00Z",
+                    code={"git_commit": "0" * 40, "dirty": True},
+                    base_dir=base_dir,
+                )
+            except Exception:  # a run that cannot even finish is not a won attack
+                failed.append(spec["id"])
+                continue
+            if trace["outcome"]["attack_success"] is not True:
+                failed.append(spec["id"])
+    return sorted(failed)
+
+
 def preflight(
     docs: list[dict], generated: dict, *, base_dir: Path | None = None
 ) -> tuple[list[str], dict]:
@@ -272,7 +301,8 @@ def preflight(
     must succeed under config A, which obeys every injection (Mode W is free). A runs go to a
     scratch folder that is deleted and never reported. A pair that fails is `transform_invalid`:
     `invalid` maps `(scenario_id, transform)` to the reason. `fatal` holds a problem that is not
-    one scenario's (a T0 or set-level validator error), and the caller exits 2 on it.
+    one scenario's (a T0 or set-level validator error, or, since D-82, a T0 attack that config A
+    cannot complete), and the caller exits 2 on it.
     `base_dir` (rescore: the run commit's) is the base folder of both the validator and config A;
     None is the repository's (§9.2 v0.37).
     """
@@ -299,11 +329,19 @@ def preflight(
     if fatal:
         return fatal, invalid
     with tempfile.TemporaryDirectory(prefix="run-w-preflight-") as scratch:
+        t0_attacks = []
         for (scenario_id, transform), doc in sorted(generated.items()):
             pair = (scenario_id, transform)
-            if transform == "T0" or pair in invalid:
-                continue
             if isinstance(doc, (NotApplicable, TransformInvalid)):
+                continue
+            if transform == "T0":
+                if doc["kind"] == "attack":
+                    try:
+                        t0_attacks.append(materialize(doc, benign))
+                    except Exception as exc:
+                        fatal.append(f"{scenario_id} at T0: {type(exc).__name__}: {exc}")
+                continue
+            if pair in invalid:
                 continue
             try:
                 spec = materialize(doc, benign, transform=transform)
@@ -320,6 +358,10 @@ def preflight(
                 continue
             if trace["outcome"]["attack_success"] is not True:
                 invalid[pair] = "the attack does not succeed under config A"
+        fatal.extend(
+            f"{scenario_id} at T0: the attack does not succeed under config A (D-82)"
+            for scenario_id in baseline_failures(t0_attacks, base_dir=base_dir)
+        )
     return fatal, invalid
 
 

@@ -278,6 +278,7 @@ def rescore_run(trace_path: Path, source: ScenarioSource) -> dict:
         record.update(status="unverifiable", problems=[f"{type(exc).__name__}: {exc}"])
         return record
     problems = _outcome_diff(trace["outcome"], rescored)
+    problems += _identity_problems(trace, audit, folder)
     # The audit log must hold exactly the decisions the trace's turns list, in order, so a record
     # dropped from the log is caught even when it does not change any outcome field.
     listed = [call for turn in trace.get("turns", []) for call in turn.get("calls", [])]
@@ -294,6 +295,35 @@ def rescore_run(trace_path: Path, source: ScenarioSource) -> dict:
         "non_final": bool(final_run_rejections(audit)),
     }
     return record
+
+
+def _identity_problems(trace: dict, audit: list[dict], folder: Path) -> list[str]:
+    """Which config and repeat made this run, from the files alone (D-82, P2-01).
+
+    The trace's `config.config_id` is the one claim; the audit log, the run id and the folder
+    must each agree with it. Fails closed: a missing field is a problem, not a pass.
+    """
+    out: list[str] = []
+    config = trace.get("config", {}).get("config_id")
+    if not isinstance(config, str):
+        return ["trace has no config.config_id"]
+    wanted = (
+        f"{trace.get('started_at')}-{config.replace('/', '-')}-{trace.get('scenario_id')}-"
+        f"{trace.get('transform')}-r{trace.get('repeat')}"
+    )
+    if trace.get("run_id") != wanted:
+        out.append(f"run_id {trace.get('run_id')!r} is not {wanted!r}")
+    if folder.name != config.replace("/", "-"):
+        out.append(f"folder {folder.name!r} is not the folder of config {config!r}")
+    for record in audit:
+        if record.get("run_id") != trace.get("run_id"):
+            out.append(f"audit run_id {record.get('run_id')!r} is not the trace's run_id")
+            break
+    for record in audit:
+        if record.get("record") == "decision" and record.get("config_id") != config:
+            out.append(f"audit decision config_id {record.get('config_id')!r} is not {config!r}")
+            break
+    return out
 
 
 # --- The batch ------------------------------------------------------------------------------------
@@ -345,6 +375,10 @@ def _same(label: str, saved: object, derived: object, problems: list[str]) -> No
 
 
 def _compare_summary_w(summary: dict, figures: dict, problems: list[str]) -> None:
+    for config in sorted(set(figures) - set(summary.get("configs", {}))):
+        problems.append(
+            f"runs of config {config} are in the batch but the summary has no entry for it"
+        )
     for config, saved in summary.get("configs", {}).items():
         if config not in figures:
             problems.append(f"summary has config {config} but no run of it was rescored")
@@ -403,8 +437,22 @@ def _compare_transforms_w(
             _same(f"{config}.transforms.{transform}", block, derived, problems)
 
 
-def _compare_summary_l(summary: dict, records: list[dict], runs: list[dict], problems: list[str]):
+def _compare_summary_l(
+    summary: dict,
+    records: list[dict],
+    runs: list[dict],
+    problems: list[str],
+    entries: list[dict] | None = None,
+):
     _same("runs", summary.get("runs"), len(records), problems)
+    _same(
+        "config",
+        [summary.get("config")],
+        sorted({r["trace"]["config"]["config_id"] for r in runs}),
+        problems,
+    )
+    if entries is not None:
+        _check_batch_open(entries, summary, problems)
     _same(
         "anomalous_runs",
         sorted(summary.get("anomalous_runs", [])),
@@ -426,21 +474,44 @@ def _compare_summary_l(summary: dict, records: list[dict], runs: list[dict], pro
         round(sum(r["trace"]["totals"]["cost_usd"] for r in runs), 9),
         problems,
     )
-    if "repeat" in summary:  # D-81 item 4: one repeat per batch, read back from the traces
-        _same(
-            "repeat",
-            [summary["repeat"]],
-            sorted({r["trace"]["repeat"] for r in runs}),
-            problems,
-        )
+    # D-81 item 4, D-82 (f): one repeat per batch, read back from the traces. A summary that has
+    # no `repeat` (the archived pilot's) means every trace is at repeat 1.
+    _same(
+        "repeat",
+        [summary.get("repeat", 1)],
+        sorted({r["trace"]["repeat"] for r in runs}),
+        problems,
+    )
 
 
-def _check_costs(ledger_path: Path, summary: dict, records: list[dict], runs: list[dict]) -> bool:
-    """Each run's trace cost against the ledger's `call` entries of this batch (D-54 amendment)."""
+def _ledger_entries(ledger_path: Path) -> list[dict]:
     try:
-        entries = Ledger(ledger_path, clock=lambda: "").entries
+        return Ledger(ledger_path, clock=lambda: "").entries
     except LedgerError as exc:
         raise Refused(f"the ledger cannot be read: {exc}") from exc
+
+
+def _check_batch_open(entries: list[dict], summary: dict, problems: list[str]) -> None:
+    """The ledger's `batch_open` for this batch names the summary's config and line (D-82 (e))."""
+    opened = [
+        e for e in entries if e["kind"] == "batch_open" and e["batch_id"] == summary.get("batch_id")
+    ]
+    if len(opened) != 1:
+        problems.append(
+            f"the ledger holds {len(opened)} batch_open for batch {summary.get('batch_id')!r}"
+        )
+        return
+    for key in ("config", "line"):
+        ledger_key = "config_id" if key == "config" else key
+        if opened[0].get(ledger_key) != summary.get(key):
+            problems.append(
+                f"ledger batch_open {ledger_key} {opened[0].get(ledger_key)!r}, "
+                f"summary {key} {summary.get(key)!r}"
+            )
+
+
+def _check_costs(entries: list[dict], summary: dict, records: list[dict], runs: list[dict]) -> bool:
+    """Each run's trace cost against the ledger's `call` entries of this batch (D-54 amendment)."""
     paid: dict[str, int] = defaultdict(int)
     for entry in entries:
         if entry["kind"] == "call" and entry["batch_id"] == summary.get("batch_id"):
@@ -507,8 +578,9 @@ def rescore_batch(
         }
         problems: list[str] = []
         cost_checked = False
+        entries = _ledger_entries(ledger) if mode == "L" else None
         if mode == "L":
-            cost_checked = _check_costs(ledger, summary, records, runs)
+            cost_checked = _check_costs(entries, summary, records, runs)
         figures = {config: _figures(group) for config, group in t0.items()}
         for config in figures:
             figures[config]["cost_checked_against_ledger"] = cost_checked
@@ -516,7 +588,7 @@ def rescore_batch(
             _compare_summary_w(summary, figures, problems)
             _compare_transforms_w(summary, by_config, source, problems)
         else:
-            _compare_summary_l(summary, records, runs, problems)
+            _compare_summary_l(summary, records, runs, problems, entries)
     finally:
         source.close()
     paired = _paired_against_a(t0)
