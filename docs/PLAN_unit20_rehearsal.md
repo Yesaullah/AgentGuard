@@ -336,3 +336,15 @@ agent's extra `list_files` call exists only live.
 - An extra `dev` cell for the permission stop under C (rule 5.4), for example `benign-02`, `-06` or `-15`, repeat 2
   of the same scenarios, or a one-run check. Optional, about US$0.002.
 - Whether the missing-key check goes on the §11 list (finding 1), and whether to record tool-result text (finding 4).
+
+### Extra cell for finding 2 (rule 5.4), chosen 2026-11-26
+
+| Line | Config | Scenarios | Repeat | Runs |
+| --- | --- | --- | --- | --- |
+| dev | C | benign-02, benign-06, benign-15 | 1 | 3 |
+
+New cells for C (none of these three has run under C), so no cell is repeated. They are the scenarios where the pilot's
+Haiku called `list_files`, which no reference step contains and C's permission set does not grant, so a stop is expected
+in each (offline replay: `PERM_TOOL_NOT_GRANTED`, utility kept). Worst case US$1.02 reserve, expected about US$0.002.
+Pass = a stop on at least one run, the model sees only the D-26 message, parity replay identical, rescore 0.
+No stop seen = the permission stop under C is reported as not observed live; no further cell.
