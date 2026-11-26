@@ -104,7 +104,7 @@ pass. Handle it with rule 5.4.
 8. **Interpreter.** Use `.venv\Scripts\python.exe`. The system Python has no `anthropic`, so a run with it would fail
    at `_real_client` after the ledger opens the batch.
 9. **Mode W comparison at HEAD** (free; writes only to the gitignored `runs/`):
-   `.venv\Scripts\python.exe scripts/run_w.py --config B C D2 E/oracle --transforms T0 --fixed-time`.
+   `.venv\Scripts\python.exe scripts/run_w.py --config B C D2 E/oracle --transforms T0`.
    Record its batch id. Utility and stops are compared per scenario against this batch, not against
    `w-20261125T183322Z` (dirty tree at `0456b32`).
 10. **Go-ahead.** The lead gives the go-ahead in session for each batch, or once for all four with the stop rules
@@ -124,7 +124,7 @@ git commit -am "STATUS: unit 19 committed; unit 20 rehearsal plan" --author "<ow
 .venv\Scripts\python.exe scripts/run_l.py prices --input <r> --output <r> --cache-read <r> --cache-write <r> --long-input <r> --long-output <r>
 .venv\Scripts\python.exe scripts/run_l.py reconcile --console-total <usd> --on <YYYY-MM-DD UTC>
 git add results/ledger.jsonl; git commit -m "results: ledger prices and reconcile before the unit 20 rehearsal" --author "<owner>"
-.venv\Scripts\python.exe scripts/run_w.py --config B C D2 E/oracle --transforms T0 --fixed-time   # free, precondition 9
+.venv\Scripts\python.exe scripts/run_w.py --config B C D2 E/oracle --transforms T0   # free, precondition 9
 ```
 
 For each config `<cfg>` in C, D2, E/oracle, B, run one batch, in order:
