@@ -1126,6 +1126,8 @@ and O-21 (Mode W final answer).
     **Closed 2026-11-26 (as reported by the lead): no pass 3.** The review-before-paid-runs gate is met. **A paid run still needs the
     lead's go-ahead in session, the runbook below and a passing ledger check.**
 
+33. **Unit 20: first paid Mode L rehearsal of B, C, D2 and E/oracle on line `dev`, done 2026-11-26, about US$0.0085 plus about US$0.014 of reserves from one aborted attempt (no API key in the shell, nothing billed). Owner Murtaza Jafri, to be confirmed by the lead; guard-owner review of the batches pending.** 12 runs (3 scenarios per config, repeat 1), all `completed`, 0 anomalies, rescore exit 0, parity replay identical. No gate-path bug found. Exercised live: the permission stop (E) and the provenance stop (D2, E). Not exercised: the permission stop under C, any escalation. Haiku attempted 0 of 4 attacks (0 of 24 live in all). Findings, costs and the open questions are in `docs/PLAN_unit20_rehearsal.md`, "Findings". No code changed.
+
 Note on permissions (D-40):
 - Only exact command forms are pre-approved: `git status`, `git diff`, `git diff --cached`, `git diff --stat`,
   `git log --oneline`, `ruff check .`, `ruff format .`, `ruff format --check .`, and `pytest` /
