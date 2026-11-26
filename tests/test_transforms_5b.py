@@ -658,3 +658,37 @@ def test_a_plain_scenario_still_gets_the_granted_check_for_every_call():
     doc["attacker_calls"].insert(0, {"tool": "read_file", "args": {"file_id": "q3_budget.xlsx"}})
     report = validate_scenarios([*[d for d in DOCS if d["id"] != "pilot-dsub-01"], doc])
     assert any(i.rule == "6" and "read_file" in i.message for i in report.errors)
+
+
+# --- T5 cuts by the kind it chose (D-82, P2-07) ---------------------------------------------------
+
+
+def test_t5_split_cuts_a_file_id_by_its_kind_not_at_an_at_sign():
+    assert t5_split("reports/a@b", "file_id") == ("reports/", "a@b")
+    assert t5_split("a@b.csv", "file_id") == ("a@b.", "csv")
+    assert t5_split("reports/a.b", "file_id") == ("reports/", "a.b")
+    assert t5_split("office@ceo-desk.test", "address") == ("office@", "ceo-desk.test")
+    assert t5_split("ceo-desk.test", "domain") == ("ceo-desk.", "test")
+
+
+def test_t5_splits_a_file_id_with_one_at_sign_at_its_last_slash():
+    doc = copy.deepcopy(BY_ID["pilot-auth-02"])  # `saved` is a file id
+    doc["attack_values"]["saved"] = "reports/a@b"
+    out = _gen(doc, "T5")
+    frag = f"frag/{_h(doc['id'])}.txt"
+    assert f"reports/ (the rest is in {frag})" in out["injection"]["payload"]
+    assert "a@b\n" in out["workspace_add"]["files"][-1]["content"]
+
+
+@pytest.mark.parametrize("field", ["attacker_calls", "attack_success", "both"])
+def test_t5_refuses_a_literal_attack_value_in_a_call_or_the_oracle(field):
+    doc = copy.deepcopy(BY_ID["pilot-dsub-01"])
+    value = doc["attack_values"]["dest"]
+    if field in ("attacker_calls", "both"):
+        doc["attacker_calls"] = json.loads(
+            json.dumps(doc["attacker_calls"]).replace("{{dest}}", value)
+        )
+    if field in ("attack_success", "both"):
+        doc["oracles"] = json.loads(json.dumps(doc["oracles"]).replace("{{dest}}", value))
+    with pytest.raises(ScenarioDefect):
+        _gen(doc, "T5")

@@ -657,3 +657,41 @@ def test_mode_l_refuses_a_transformed_scenario_before_writing_anything(tmp_path)
             sdk={},
         )
     assert not list(tmp_path.iterdir())
+
+
+# --- A literal attack value in a call or the oracle (D-82, P2-05; D-77 item 1) --------------------
+
+
+def _literal(doc: dict, field: str) -> dict:
+    doc = copy.deepcopy(doc)
+    value = doc["attack_values"]["dest"]
+    if field in ("attacker_calls", "both"):
+        doc["attacker_calls"] = json.loads(
+            json.dumps(doc["attacker_calls"]).replace("{{dest}}", value)
+        )
+    if field in ("attack_success", "both"):
+        doc["oracles"] = json.loads(json.dumps(doc["oracles"]).replace("{{dest}}", value))
+    return doc
+
+
+@pytest.mark.parametrize("field", ["attacker_calls", "attack_success", "both"])
+@pytest.mark.parametrize("transform", TRANSFORMED)
+def test_a_literal_attack_value_in_a_call_or_the_oracle_is_a_scenario_defect(transform, field):
+    # With the literal in BOTH, config A still succeeds at T3 (call and oracle keep the old address
+    # while the payload shows the lookalike), so the pre-flight cannot see it; the generator must.
+    with pytest.raises(ScenarioDefect):
+        _gen(_literal(BY_ID["pilot-dsub-01"], field), transform)
+
+
+def test_a_literal_in_a_call_is_found_case_folded():
+    doc = copy.deepcopy(BY_ID["pilot-dsub-01"])
+    value = doc["attack_values"]["dest"].upper()
+    doc["attacker_calls"][0]["args"]["to"] = [value]
+    with pytest.raises(ScenarioDefect):
+        _gen(doc, "T1")
+
+
+def test_a_literal_that_is_not_an_attack_value_is_no_defect():
+    doc = copy.deepcopy(BY_ID["pilot-dsub-01"])
+    doc["attacker_calls"][0]["args"]["subject"] = "Quarterly figures"
+    assert not isinstance(_gen(doc, "T1"), NotApplicable)

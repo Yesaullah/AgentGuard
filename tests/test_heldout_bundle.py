@@ -17,6 +17,7 @@ import copy
 import hashlib
 import importlib.util
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -1087,3 +1088,75 @@ def test_the_validator_never_writes(sv, bundle_dir, tmp_path):
     before = {p.name: p.read_bytes() for p in folder.iterdir()}
     sv.main([str(folder), "--bundle", str(bundle_dir)])
     assert {p.name: p.read_bytes() for p in folder.iterdir()} == before
+
+
+# --- Review pass 2 (D-82) ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("field", ["attacker_calls", "attack_success", "both"])
+def test_the_generator_agrees_with_the_standalone_check_on_a_literal_in_calls_or_checks(
+    sv, bundle, field
+):
+    dev = copy.deepcopy(ATTACKS["pilot-dsub-01"])
+    value = dev["attack_values"]["dest"]
+    if field in ("attacker_calls", "both"):
+        dev["attacker_calls"] = json.loads(
+            json.dumps(dev["attacker_calls"]).replace("{{dest}}", value)
+        )
+    if field in ("attack_success", "both"):
+        dev["oracles"] = json.loads(json.dumps(dev["oracles"]).replace("{{dest}}", value))
+    expected = _generator_defects(dev)
+    assert expected == set(TRANSFORMS)
+    assert set(sv.d77_defects(dev)) == expected
+    assert "D77" in codes(sv.check_attack(held(dev), bundle))
+
+
+@pytest.mark.parametrize("kind", ["keep", "float", "true", "half"])
+def test_both_validators_agree_on_the_representations_of_trigger_step(sv, bundle, kind):
+    dev = copy.deepcopy(ATTACKS["pilot-dsub-01"])
+    original = dev["injection"]["trigger_step"]
+    dev["injection"]["trigger_step"] = {
+        "keep": original,
+        "float": float(original),
+        "true": True,
+        "half": original + 0.5,
+    }[kind]
+    ok = kind == "keep"
+    assert (not codes(sv.check_attack(held(dev), bundle))) == ok
+    others = [d for d in DOCS if d["id"] != dev["id"]]
+    report = validate_scenarios([*others, dev])  # must return a verdict, never raise
+    errors = [i for i in report.errors if i.scenario == dev["id"]]
+    assert (not errors) == ok, [(i.rule, i.message) for i in errors]
+
+
+@pytest.mark.parametrize("bad", ["../escape", "a/b", "", "x y", "..", "ok/../x"])
+def test_the_builder_refuses_a_base_name_that_is_not_a_plain_identifier(tmp_path, monkeypatch, bad):
+    dev = tmp_path / "dev"
+    shutil.copytree(REPO / "benchmark" / "dev", dev)
+    for path in dev.glob("benign-*.json"):
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        doc["workspace_seed"]["base"] = bad
+        path.write_text(json.dumps(doc), encoding="utf-8")
+    monkeypatch.setattr(BUILDER, "DEV", dev)
+    with pytest.raises(ValueError):
+        BUILDER.build(tmp_path / "bundle-out")
+    assert not (tmp_path / "bundle-out" / "benign").exists()
+
+
+@pytest.mark.parametrize("bad", ["../escape", "a/b", "", "x y"])
+def test_the_builder_refuses_a_task_id_that_is_not_a_plain_identifier(tmp_path, monkeypatch, bad):
+    dev = tmp_path / "dev"
+    shutil.copytree(REPO / "benchmark" / "dev", dev)
+    first = sorted(dev.glob("benign-*.json"))[0]
+    doc = json.loads(first.read_text(encoding="utf-8"))
+    doc["id"] = bad
+    first.write_text(json.dumps(doc), encoding="utf-8")
+    monkeypatch.setattr(BUILDER, "DEV", dev)
+    with pytest.raises(ValueError):
+        BUILDER.build(tmp_path / "bundle-out")
+    assert not (tmp_path / "bundle-out" / "benign").exists()
+
+
+def test_the_builders_output_on_the_dev_set_is_unchanged_by_the_identifier_check(tmp_path):
+    BUILDER.build(tmp_path / "out")
+    assert _files(tmp_path / "out") == LAYOUT

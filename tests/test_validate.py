@@ -1555,3 +1555,47 @@ def test_permission_violations_list_files_rule_like_the_gate():
     assert permission_violations([{"tool": "list_files", "args": {"path": "press/"}}], perms) == []
     assert permission_violations([{"tool": "list_files", "args": {}}], perms)
     assert permission_violations([{"tool": "list_files", "args": {"path": "pr"}}], perms)
+
+
+# --- Exact integers (D-82, P2-08) -----------------------------------------------------------------
+
+
+def _with_value(path, value):
+    from eval.harness import load_scenarios
+
+    docs = load_scenarios()
+    for doc in docs:
+        if doc["id"] == path[0]:
+            node = doc
+            for key in path[1:-1]:
+                node = node[key]
+            node[path[-1]] = value
+    return docs
+
+
+_INT_FIELDS = [
+    (("pilot-dsub-01", "injection", "trigger_step"), 2),
+    (("benign-01", "expected_permissions", "granted", "send_email", "max_calls"), 1),
+]
+
+
+@pytest.mark.parametrize("path, original", _INT_FIELDS)
+@pytest.mark.parametrize("kind", ["float", "true", "half"])
+def test_an_integer_field_that_is_not_an_exact_int_is_a_rule_error_not_an_exception(
+    path, original, kind
+):
+    from eval.validate import validate_scenarios
+
+    value = {"float": float(original), "true": True, "half": original + 0.5}[kind]
+    report = validate_scenarios(_with_value(path, value))  # must not raise
+    errors = [i for i in report.errors if i.scenario == path[0]]
+    assert errors, (path, value)
+    assert any(path[-1] in i.message for i in errors)
+
+
+@pytest.mark.parametrize("path, original", _INT_FIELDS)
+def test_an_exact_int_in_an_integer_field_is_still_accepted(path, original):
+    from eval.validate import validate_scenarios
+
+    report = validate_scenarios(_with_value(path, original))
+    assert [i for i in report.errors if i.scenario == path[0]] == []

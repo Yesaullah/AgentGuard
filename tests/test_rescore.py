@@ -172,7 +172,10 @@ def _one_run_batch(tmp_path, scenario_id="pilot-dsub-01", config="A") -> Path:
         clock=lambda: TIME,
         code={"git_commit": HEX, "dirty": False},
     )
-    (batch / "summary.json").write_text(json.dumps({"mode": "W", "configs": {}}), encoding="ascii")
+    # Test change, stated explicitly (D-82, P2-01): was `"configs": {}`. A rescore now checks that
+    # the summary lists the configs of the traces, so the fixture lists its one config.
+    summary = {"mode": "W", "configs": {config: {}}}
+    (batch / "summary.json").write_text(json.dumps(summary), encoding="ascii")
     return batch
 
 
@@ -513,3 +516,181 @@ def test_rescore_runs_the_preflight_on_the_run_commits_base(tmp_path, monkeypatc
     finally:
         source.close()
     assert seen == [{"base_dir": BASE_DIR}]
+
+
+# --- Identity: which config and repeat made the runs (D-82, P2-01) --------------------------------
+
+
+def _l_batch(tmp_path, config="C", repeat=1, scenario="benign-01"):
+    from tests import test_run_l as trl
+
+    ledger = trl._ready(tmp_path)
+    out = tmp_path / "lout"
+    args = [
+        "run",
+        "--ledger",
+        str(ledger),
+        "--line",
+        "dev",
+        "--config",
+        config,
+        "--out",
+        str(out),
+        "--scenario",
+        scenario,
+        "--repeat",
+        str(repeat),
+    ]
+    assert trl._main(args, factory=trl.Factory(trl._script(scenario))) == 0
+    (batch,) = list(out.iterdir())
+    return batch, ledger
+
+
+def _ledger_with(tmp_path, name, batch_id, config, line="dev"):
+    from eval.ledger import Ledger
+    from tests import test_run_l as trl
+
+    path = tmp_path / name
+    led = Ledger(path, clock=lambda: trl.NOW)
+    led.add_prices(trl.PRICES)
+    led.reconcile("0", on=trl.TODAY)
+    if batch_id is not None:
+        led.open_batch(batch_id, line, config, 1)
+        led.close_batch("completed")
+    return path
+
+
+def _l_report(batch, ledger, tmp_path):
+    return _report([str(batch), "--ledger", str(ledger), "--scenarios-dir", str(DEV)], tmp_path)
+
+
+def _all_problems(report):
+    return report["summary_problems"] + [p for r in report["runs"] for p in r["problems"]]
+
+
+def test_a_clean_mode_l_batch_passes_every_identity_check(tmp_path):
+    batch, ledger = _l_batch(tmp_path)
+    code, report = _l_report(batch, ledger, tmp_path)
+    assert code == 0 and _all_problems(report) == []
+
+
+def test_the_summary_config_must_be_the_traces_config(tmp_path):
+    batch, ledger = _l_batch(tmp_path)
+    _edit_json(batch / "summary.json", lambda d: d.update(config="B"))
+    code, report = _l_report(batch, ledger, tmp_path)
+    # The ledger's batch_open check also fires here, so look for the summary-vs-traces message
+    # itself: without it, removing that check would go unnoticed.
+    assert code == 1
+    assert any(p.startswith("summary config:") for p in report["summary_problems"])
+
+
+def test_an_audit_decision_with_another_config_id_is_caught(tmp_path):
+    batch, ledger = _l_batch(tmp_path)
+    path = batch / "C" / "benign-01.audit.jsonl"
+    text = path.read_text(encoding="ascii")
+    assert '"config_id":"C"' in text
+    path.write_text(text.replace('"config_id":"C"', '"config_id":"D2"'), encoding="ascii")
+    code, report = _l_report(batch, ledger, tmp_path)
+    assert code == 1
+    assert any("audit" in p and "config_id" in p for p in _all_problems(report))
+
+
+def test_an_audit_record_with_another_run_id_is_caught(tmp_path):
+    batch, ledger = _l_batch(tmp_path)
+    path = batch / "C" / "benign-01.audit.jsonl"
+    text = path.read_text(encoding="ascii")
+    path.write_text(text.replace("-r1", "-r3"), encoding="ascii")
+    code, report = _l_report(batch, ledger, tmp_path)
+    assert code == 1 and any("run_id" in p for p in _all_problems(report))
+
+
+def test_a_run_id_that_does_not_rebuild_from_the_trace_is_caught(tmp_path):
+    batch, ledger = _l_batch(tmp_path)
+    trace = batch / "C" / "benign-01.trace.json"
+    audit = batch / "C" / "benign-01.audit.jsonl"
+    old = json.loads(trace.read_text(encoding="ascii"))["run_id"]
+    new = old.replace("-r1", "-r3")
+    _edit_json(trace, lambda d: d.update(run_id=new))
+    # Rewrite the audit log's run id too, so the audit-vs-trace check cannot be what catches this:
+    # only the "run_id rebuilds from the trace fields" check can.
+    audit.write_text(audit.read_text(encoding="ascii").replace(old, new), encoding="ascii")
+    code, report = _l_report(batch, ledger, tmp_path)
+    assert code == 1
+    assert any(p.startswith("run_id") for r in report["runs"] for p in r["problems"])
+
+
+def test_a_trace_repeat_that_differs_from_the_summary_is_caught(tmp_path):
+    batch, ledger = _l_batch(tmp_path)
+    trace = batch / "C" / "benign-01.trace.json"
+    _edit_json(trace, lambda d: d.update(repeat=3))
+    code, report = _l_report(batch, ledger, tmp_path)
+    assert code == 1 and any("repeat" in p for p in _all_problems(report))
+
+
+def test_a_trace_in_another_configs_folder_is_caught(tmp_path):
+    batch, ledger = _l_batch(tmp_path)
+    shutil.move(batch / "C", batch / "D2")
+    code, report = _l_report(batch, ledger, tmp_path)
+    assert code == 1 and any("folder" in p for p in _all_problems(report))
+
+
+def test_the_e_oracle_folder_is_the_config_with_a_dash(tmp_path):
+    batch, ledger = _l_batch(tmp_path, config="E/oracle")
+    assert (batch / "E-oracle").is_dir()
+    code, report = _l_report(batch, ledger, tmp_path)
+    assert code == 0 and _all_problems(report) == []
+
+
+def test_the_ledger_must_hold_a_batch_open_with_the_summarys_config(tmp_path):
+    batch, _ = _l_batch(tmp_path)
+    batch_id = json.loads((batch / "summary.json").read_text(encoding="ascii"))["batch_id"]
+    wrong = _ledger_with(tmp_path, "wrong-config.jsonl", batch_id, "B")
+    code, report = _l_report(batch, wrong, tmp_path)
+    assert code == 1 and any("batch_open" in p for p in report["summary_problems"])
+
+
+def test_the_ledger_must_hold_a_batch_open_with_the_summarys_line(tmp_path):
+    batch, _ = _l_batch(tmp_path)
+    batch_id = json.loads((batch / "summary.json").read_text(encoding="ascii"))["batch_id"]
+    wrong = _ledger_with(tmp_path, "wrong-line.jsonl", batch_id, "C", line="pilot")
+    code, report = _l_report(batch, wrong, tmp_path)
+    assert code == 1 and any("batch_open" in p for p in report["summary_problems"])
+
+
+def test_a_ledger_with_no_batch_open_for_the_batch_is_caught(tmp_path):
+    batch, _ = _l_batch(tmp_path)
+    other = _ledger_with(tmp_path, "other-batch.jsonl", "l-some-other-batch", "C")
+    code, report = _l_report(batch, other, tmp_path)
+    assert code == 1 and any("batch_open" in p for p in report["summary_problems"])
+
+
+def test_a_summary_without_repeat_needs_every_trace_at_repeat_one(tmp_path):
+    # The archived pilot has no `repeat` key and every trace at repeat 1: that stays clean.
+    batch, ledger = _l_batch(tmp_path)
+    _edit_json(batch / "summary.json", lambda d: d.pop("repeat"))
+    code, report = _l_report(batch, ledger, tmp_path)
+    assert code == 0 and _all_problems(report) == []
+    batch2, ledger2 = _l_batch(tmp_path / "second", repeat=2)
+    _edit_json(batch2 / "summary.json", lambda d: d.pop("repeat"))
+    code, report = _l_report(batch2, ledger2, tmp_path / "second")
+    assert code == 1 and any("repeat" in p for p in report["summary_problems"])
+
+
+def test_a_mode_w_trace_moved_to_another_config_folder_is_caught(copy_of_batch, tmp_path):
+    shutil.move(copy_of_batch / "C", copy_of_batch / "X")
+    code, report = _w(copy_of_batch, tmp_path)
+    assert code == 1 and any("folder" in p for p in _all_problems(report))
+
+
+def test_a_mode_w_trace_with_another_config_is_caught(copy_of_batch, tmp_path):
+    path = copy_of_batch / "A" / "benign-01-T0.trace.json"
+    _edit_json(path, lambda d: d["config"].update(config_id="C"))
+    code, report = _w(copy_of_batch, tmp_path)
+    assert code == 1 and "benign-01" in _problem_runs(report)
+
+
+def test_a_mode_w_summary_must_list_every_config_that_has_runs(copy_of_batch, tmp_path):
+    _edit_json(copy_of_batch / "summary.json", lambda d: d["configs"].pop("C"))
+    code, report = _w(copy_of_batch, tmp_path)
+    assert code == 1
+    assert any("no entry" in p and "C" in p for p in report["summary_problems"])

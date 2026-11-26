@@ -539,3 +539,42 @@ def test_run_l_refuses_a_bad_held_out_set_before_building_a_client(tmp_path, mon
 def test_the_held_out_folder_is_gitignored():
     lines = (REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
     assert "benchmark/heldout/" in lines
+
+
+# --- One read of the set (D-82, P2-04) ----------------------------------------------------------
+
+
+def test_the_set_that_is_parsed_is_the_set_that_was_verified(tmp_path, monkeypatch):
+    """A file rewritten after its digest was computed must not reach the parsed documents."""
+    folder, sha = _make_set(tmp_path)
+    victim = folder / f"{_new_id('pilot-dsub-01')}.json"
+    original = victim.read_bytes()
+    real = validate._bundle_checksum
+
+    def digest_then_swap(path):
+        digest = real(path)
+        doc = json.loads(original.decode("utf-8"))
+        doc["injection"]["payload"] += " SWAPPED-AFTER-THE-DIGEST"
+        victim.write_bytes((json.dumps(doc, indent=2) + "\n").encode("utf-8"))
+        return digest
+
+    monkeypatch.setattr(validate, "_bundle_checksum", digest_then_swap)
+    docs, digest = load_heldout(folder, sha)
+    assert digest == sha.read_text(encoding="ascii").strip()
+    assert all("SWAPPED" not in json.dumps(d) for d in docs)
+
+
+def test_the_checksum_is_computed_on_a_snapshot_not_on_the_live_folder(tmp_path, monkeypatch):
+    folder, sha = _make_set(tmp_path)
+    seen = []
+    real = validate._bundle_checksum
+
+    def record(path):
+        seen.append(Path(path))
+        return real(path)
+
+    monkeypatch.setattr(validate, "_bundle_checksum", record)
+    load_heldout(folder, sha)
+    (checked,) = seen
+    assert checked.resolve() != folder.resolve()
+    assert not checked.exists()  # the temporary snapshot is removed again

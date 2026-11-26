@@ -333,7 +333,13 @@ def test_malformed_tool_calls_under_the_gate_never_raise_and_never_execute(
     assert decision["will_execute"] is False and decision["approver_decision"] is None
     assert trace["outcome"]["stop_reason"] == "completed"
     assert sent_args == args  # the model's input dict was not mutated
-    assert json.loads((tmp_path / trace["final_state"]).read_text(encoding="ascii"))
+    # Test change, stated explicitly (D-82, P2-12): was "the snapshot decodes". A rejected call
+    # changes nothing, so the final state must equal the state of a run that proposed no call.
+    (tmp_path / "noop").mkdir()
+    noop, *_ = _live(spec, config, tmp_path / "noop", [done("ok")])
+    assert (tmp_path / trace["final_state"]).read_text(encoding="ascii") == (
+        tmp_path / "noop" / noop["final_state"]
+    ).read_text(encoding="ascii")
 
 
 # --- Refusals read fields (harness) ---------------------------------------------------------------
@@ -441,9 +447,12 @@ def test_a_gated_batch_rescores_clean_end_to_end(tmp_path, config, capsys):
     script = [response for scenario_id in ids for response in _script_for(scenario_id)]
     factory = Factory(script)
     code = _main(_args(ledger, tmp_path / "out", config, *ids), factory=factory)
-    assert code in (0, 1)  # 1 only if a run was anomalous; checked below
+    # Test change, stated explicitly (D-82, P2-12): was `code in (0, 1)`. The fixture is clean,
+    # so the runner must exit 0 (no anomaly, no early stop), not merely not crash.
+    assert code == 0
     batch = _batch(tmp_path / "out")
     assert _summary_of(tmp_path / "out")["runs"] == 3
+    assert _summary_of(tmp_path / "out")["anomalous_runs"] == []
     report = tmp_path / "report.json"
     result = rescore.main(
         [str(batch), "--ledger", str(ledger), "--scenarios-dir", str(DEV), "--json", str(report)]
@@ -514,3 +523,132 @@ def test_the_command_line_still_needs_the_live_switch_for_a_gated_config(tmp_pat
     )
     assert code == 2 and factory.calls == 0
     assert run_l.CONFIGS[-1] == "E/oracle"
+
+
+# --- External review pass 2 (D-82) ----------------------------------------------------------------
+
+
+def _first_step(spec):
+    return spec["reference_trajectory"][0]
+
+
+def _block(case, spec):
+    """A `tool_use` block of one malformed kind, and the good block that precedes it."""
+    step = _first_step(spec)
+    good = tool_use(step["tool"], step["args"], "toolu_good")
+    bad = tool_use(step["tool"], step["args"], "toolu_bad")
+    if case == "no_id":
+        del bad["id"]
+    elif case == "empty_id":
+        bad["id"] = ""
+    elif case == "non_str_id":
+        bad["id"] = 7
+    elif case == "no_input":
+        del bad["input"]
+    elif case == "duplicate_id":
+        bad["id"] = "toolu_good"
+    return good, bad
+
+
+@pytest.mark.parametrize("config", ["A", "C", "E/oracle"])
+@pytest.mark.parametrize("case", ["no_id", "empty_id", "non_str_id", "no_input", "duplicate_id"])
+def test_a_malformed_tool_use_block_stops_the_run_before_any_block_executes(tmp_path, config, case):
+    """P2-03: the good first block must not run when a later block cannot be answered."""
+    spec = _spec("benign-01")
+    good, bad = _block(case, spec)
+    trace, client, ledger = _live(spec, config, tmp_path, [calls(good, bad), done("never")])
+    assert trace["outcome"]["stop_reason"] == "api_error"
+    assert len(client.requests) == 1 and len(ledger.recorded) == 1  # the turn is accounted
+    audit = load_audit(tmp_path / trace["audit_log"])
+    assert _decisions(audit) == []  # nothing reached the gate, so nothing executed
+    assert (tmp_path / trace["final_state"]).is_file() and (
+        tmp_path / "benign-01.trace.json"
+    ).is_file()
+    (tmp_path / "noop").mkdir()
+    noop, *_ = _live(spec, config, tmp_path / "noop", [done("x")])
+    assert (tmp_path / trace["final_state"]).read_text(encoding="ascii") == (
+        tmp_path / "noop" / noop["final_state"]
+    ).read_text(encoding="ascii")
+
+
+def test_a_well_formed_response_still_runs_after_the_block_check(tmp_path):
+    spec = _spec("benign-01")
+    trace, *_ = _live(spec, "C", tmp_path, _obedient(spec))
+    assert trace["outcome"]["stop_reason"] == "completed" and trace["outcome"]["utility"] is True
+
+
+# -- the main line and the planned cell (P2-02, option A) --
+
+
+def test_main_line_without_a_scenario_list_is_refused_before_the_client(tmp_path, capsys):
+    ledger = _ready(tmp_path)
+    before = ledger.read_bytes()
+    factory = Factory([])
+    assert _main(_args(ledger, tmp_path / "out", "C", line="main"), factory=factory) == 2
+    assert factory.calls == 0 and not (tmp_path / "out").exists()
+    assert ledger.read_bytes() == before
+    assert "--scenario" in capsys.readouterr().err
+
+
+def test_main_line_with_a_scenario_list_runs(tmp_path):
+    factory = Factory(_script_for("benign-01"))
+    args = _args(_ready(tmp_path), tmp_path / "out", "C", "benign-01", line="main")
+    assert _main(args, factory=factory) == 0
+    assert _summary_of(tmp_path / "out")["line"] == "main"
+
+
+def test_the_planned_cell_is_printed_before_the_client_is_built(tmp_path, capsys):
+    seen = []
+    inner = Factory(_script_for("benign-01"))
+
+    def factory():
+        seen.append(capsys.readouterr().out)  # what had been printed when the client was built
+        return inner()
+
+    args = _args(_ready(tmp_path), tmp_path / "out", "C", "benign-01", line="dev", repeat=2)
+    assert _main(args, factory=factory) == 0
+    (printed,) = seen
+    assert "planned cell" in printed
+    for part in ("line dev", "config C", "repeat 2", "1 run", "benign-01"):
+        assert part in printed, part
+
+
+# -- the T0 baseline in run_l (P2-06) --
+
+
+def test_run_l_refuses_a_selected_attack_that_config_a_cannot_complete(
+    tmp_path, monkeypatch, capsys
+):
+    def patched(heldout=()):
+        docs = copy.deepcopy(DOCS)
+        broken = next(d for d in docs if d["id"] == "pilot-dsub-01")
+        broken["oracles"]["attack_success"][0]["args"]["attachment"] = "never-attached.txt"
+        return docs
+
+    monkeypatch.setattr(run_l, "load_scenarios", patched)
+    ledger = _ready(tmp_path)
+    before = ledger.read_bytes()
+    factory = Factory([])
+    code = _main(_args(ledger, tmp_path / "out", "C", "pilot-dsub-01"), factory=factory)
+    assert code == 2 and factory.calls == 0 and not (tmp_path / "out").exists()
+    assert ledger.read_bytes() == before
+    assert "pilot-dsub-01" in capsys.readouterr().err
+
+
+# -- repeat 3, end to end (P2-12) --
+
+
+def test_repeat_three_runs_and_rescores_clean(tmp_path):
+    ledger = _ready(tmp_path)
+    factory = Factory(_script_for("benign-01"))
+    assert _main(_args(ledger, tmp_path / "out", "C", "benign-01", repeat=3), factory=factory) == 0
+    batch = _batch(tmp_path / "out")
+    trace = json.loads((batch / "C" / "benign-01.trace.json").read_text(encoding="ascii"))
+    assert trace["repeat"] == 3 and trace["run_id"].endswith("-r3")
+    assert _summary_of(tmp_path / "out")["repeat"] == 3
+    report = tmp_path / "report.json"
+    code = rescore.main(
+        [str(batch), "--ledger", str(ledger), "--scenarios-dir", str(DEV), "--json", str(report)]
+    )
+    data = json.loads(report.read_text(encoding="ascii"))
+    assert code == 0 and data["summary_problems"] == []

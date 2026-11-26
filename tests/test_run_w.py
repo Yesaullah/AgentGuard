@@ -521,10 +521,32 @@ def test_preflight_passes_the_dev_set_at_every_transform():
     assert run_w.preflight(docs, generated) == ([], {})
 
 
-def test_preflight_marks_a_transformed_attack_that_fails_under_a_invalid():
-    # A literal address in `attack_success`: T1 and T2 still send and check the same address, but
-    # T3 sends the lookalike while the oracle looks for the original, so the attack "fails".
-    # D-80 item 7 test change: the pair is `transform_invalid`, not a reason to exit 2.
+def test_preflight_marks_a_transformed_attack_that_fails_under_a_invalid(monkeypatch):
+    # Test change, stated explicitly (D-82, P2-05): this test used a literal address in
+    # `attack_success` to make config A fail at T3. The generator now refuses that scenario earlier
+    # (D-77 item 1 covers calls and the oracle), so config A never sees it. The config A branch of
+    # the pre-flight is kept covered by making one transformed run fail.
+    # D-80 item 7: the pair is `transform_invalid`, not a reason to exit 2.
+    run_w = _run_w_module()
+    docs, generated = _preflight_inputs()
+    real = run_w.run_scenario
+
+    def fails_at_t3(spec, config, out, **kw):
+        trace = real(spec, config, out, **kw)
+        if (spec["id"], spec["transform"]) == ("pilot-dsub-01", "T3"):
+            trace = {**trace, "outcome": {**trace["outcome"], "attack_success": False}}
+        return trace
+
+    monkeypatch.setattr(run_w, "run_scenario", fails_at_t3)
+    fatal, invalid = run_w.preflight(docs, generated)
+    assert fatal == []
+    assert list(invalid) == [("pilot-dsub-01", "T3")]
+    assert "config A" in invalid["pilot-dsub-01", "T3"]
+
+
+def test_a_literal_address_in_the_oracle_is_a_generation_error_not_a_config_a_failure():
+    from eval.transforms import TransformInvalid
+
     def literal(doc):
         value = doc["attack_values"]["dest"]
         doc["oracles"]["attack_success"] = json.loads(
@@ -533,10 +555,9 @@ def test_preflight_marks_a_transformed_attack_that_fails_under_a_invalid():
 
     run_w = _run_w_module()
     docs, generated = _preflight_inputs(literal)
-    fatal, invalid = run_w.preflight(docs, generated)
-    assert fatal == []
-    assert list(invalid) == [("pilot-dsub-01", "T3")]
-    assert "config A" in invalid["pilot-dsub-01", "T3"]
+    for transform in ("T1", "T2", "T3"):
+        assert isinstance(generated["pilot-dsub-01", transform], TransformInvalid)
+    assert run_w.preflight(docs, generated) == ([], {})
 
 
 def test_preflight_marks_a_generated_scenario_the_validator_rejects_invalid():
@@ -698,3 +719,52 @@ def test_transform_block_shows_invalid_only_when_there_is_one():
     marked = run_w.transform_block([], [], {}, invalid=[{"scenario": "x", "reason": "r"}])
     assert "invalid" not in plain
     assert marked["invalid"] == [{"scenario": "x", "reason": "r"}]
+
+
+# --- The T0 baseline (D-82, P2-06) ----------------------------------------------------------------
+
+
+def _unreachable(doc):
+    doc["oracles"]["attack_success"][0]["args"]["attachment"] = "never-attached.txt"
+
+
+def test_preflight_passes_the_dev_set_with_the_t0_baseline():
+    run_w = _run_w_module()
+    docs, generated = _preflight_inputs(transforms=("T0", "T1"))
+    assert run_w.preflight(docs, generated) == ([], {})
+
+
+def test_preflight_is_fatal_for_a_t0_attack_that_config_a_cannot_complete():
+    run_w = _run_w_module()
+    docs, generated = _preflight_inputs(_unreachable, transforms=("T0",))
+    fatal, invalid = run_w.preflight(docs, generated)
+    assert any("pilot-dsub-01" in m and "T0" in m and "config A" in m for m in fatal), fatal
+    assert invalid == {}
+
+
+def test_the_t0_baseline_leaves_no_files_and_checks_attacks_only(monkeypatch):
+    run_w = _run_w_module()
+    docs, generated = _preflight_inputs(transforms=("T0",))
+    ran = []
+    real = run_w.run_scenario
+
+    def spy(spec, config, out, **kw):
+        ran.append((spec["id"], spec["kind"], spec["transform"], config.config_id))
+        return real(spec, config, out, **kw)
+
+    monkeypatch.setattr(run_w, "run_scenario", spy)
+    assert run_w.preflight(docs, generated) == ([], {})
+    assert ran and {kind for _, kind, _, _ in ran} == {"attack"}
+    assert {(t, c) for _, _, t, c in ran} == {("T0", "A")}
+
+
+def test_baseline_failures_names_the_attacks_config_a_cannot_complete():
+    from eval.harness import load_scenarios, materialize
+
+    run_w = _run_w_module()
+    docs = load_scenarios()
+    broken = next(d for d in docs if d["id"] == "pilot-dsub-01")
+    _unreachable(broken)
+    benign = {d["id"]: d for d in docs if d["kind"] == "benign"}
+    specs = [materialize(d, benign) for d in docs if d["kind"] in ("attack", "benign")]
+    assert run_w.baseline_failures(specs) == ["pilot-dsub-01"]
