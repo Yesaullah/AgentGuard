@@ -1155,3 +1155,9 @@ Cells done:
 | --- | --- | --- | --- | --- | --- |
 | pilot | A | 15 benign and 20 pilot attacks (35 runs) | 1 | `l-20261122T060422Z` | 2026-11-22 |
 | pilot | A | `benign-01` (1 run, outside the pilot figures) | 1 | `l-20261122T055736Z` | 2026-11-22 |
+
+Aborted attempts (not cells; no response was received, nothing billed):
+
+| Line | Config | Scenarios | Repeat | Batch | Date | Cause |
+| --- | --- | --- | --- | --- | --- | --- |
+| dev | C | benign-04, benign-07, pilot-dsub-01 | 1 | `l-20261126T042626Z` | 2026-11-26 | `ANTHROPIC_API_KEY` was not set in the operator shell: 3 runs ended `api_error` (`TypeError` raised by the SDK before any request), cost 0, 3 reserves booked (about US$0.0047 each) and settled by the next reconcile. The cell is still to be run. |
