@@ -1155,6 +1155,7 @@ Cells done:
 | --- | --- | --- | --- | --- | --- |
 | pilot | A | 15 benign and 20 pilot attacks (35 runs) | 1 | `l-20261122T060422Z` | 2026-11-22 |
 | pilot | A | `benign-01` (1 run, outside the pilot figures) | 1 | `l-20261122T055736Z` | 2026-11-22 |
+| dev (unit 20 rehearsal, not a Table 4 cell) | C | `benign-04`, `benign-07`, `pilot-dsub-01` (3 runs) | 1 | `l-20261126T043252Z` | 2026-11-26 |
 
 Aborted attempts (not cells; no response was received, nothing billed):
 
