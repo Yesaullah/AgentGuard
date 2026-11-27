@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
@@ -76,6 +77,7 @@ def test_a_clean_c_batch_replays_exact_and_counts_the_block_message(tmp_path, le
     assert got["batch_id"] == batch.name and got["status"] == "exact"
     assert got["runs_replayed"] == 1 and got["not_replayed"] == [] and got["mismatches"] == []
     assert got["tool_results"] == 3 and got["block_messages"] == 1
+    assert got["error_messages"] == 0  # v0.43: handler errors are counted apart
     assert got["truncated_results"] == 0
 
 
@@ -176,8 +178,12 @@ def test_a_changed_wrapper_under_b_is_a_replay_mismatch(tmp_path, led, exact, mo
 def test_a_reason_code_in_a_tool_result_is_a_replay_mismatch(
     tmp_path, led, exact, monkeypatch, capsys
 ):
+    # CHANGED in v0.43 (D-86), not weakened: a stopped call now has to read exactly as the D-26
+    # message, so the check cannot see a code there. The wiring is shown on an `ok` result instead:
+    # "2026" stands for a code, and the run's own data is emptied so that nothing is exempt.
     batch = _make(tmp_path, led, "c", "dev", "C", ["benign-04"], script=_STOPPED)
-    monkeypatch.setattr(rescore, "_LEAK_CODES", ("This action",))  # the block message itself
+    monkeypatch.setattr(rescore, "_LEAK_CODES", ("2026",))
+    monkeypatch.setattr(rescore, "_run_data", lambda spec, state: "")
     capsys.readouterr()
     assert _report(tmp_path, [batch], led)[0] == 1
     assert "reason code" in capsys.readouterr().err
@@ -213,6 +219,8 @@ _AUDIT = [
     {"record": "decision", "call_id": "c1", "will_execute": True},
     {"record": "decision", "call_id": "c2", "will_execute": False},
     {"record": "decision", "call_id": "c3", "will_execute": True},
+    {"record": "result", "call_id": "c1", "executed": True, "error": None},
+    {"record": "result", "call_id": "c3", "executed": True, "error": None},
 ]
 
 
@@ -224,8 +232,10 @@ def _wrap(text):
     return f"{rescore.RESULT_OPEN}\n{text}\n{rescore.RESULT_CLOSE}"
 
 
-def _check(groups, defense=False):
-    return rescore._result_problems(groups, _TRACE, _AUDIT, defense)
+def _check(groups, defense=False, data="", audit=None):
+    return rescore._result_problems(
+        groups, _TRACE, _AUDIT if audit is None else audit, defense, data
+    )
 
 
 def test_clean_results_have_no_problem_and_are_counted():
@@ -233,7 +243,8 @@ def test_clean_results_have_no_problem_and_are_counted():
         [_block("c1", "ok"), _block("c2", rescore.BLOCKED_MESSAGE)],
         [_block("c3", "fine")],
     ]
-    assert _check(groups) == ([], 3, 1)
+    # CHANGED in v0.43 (D-86): a fourth count, the errored calls, is returned.
+    assert _check(groups) == ([], 3, 1, 0)
 
 
 def test_a_turn_with_the_wrong_number_of_results_is_a_problem():
@@ -290,7 +301,6 @@ def test_the_live_path_check_is_exact_for_head_and_drifted_for_an_unknown_commit
     head = subprocess.run(
         ["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
     ).stdout.strip()
-    assert rescore._live_path_exact(head) in (True, False)  # False only if the tree differs
     # An exact answer must agree with git itself.
     diff = subprocess.run(
         ["git", "-C", str(REPO), "diff", "--quiet", head, "--", *rescore.LIVE_PATHS], check=False
@@ -349,6 +359,10 @@ def test_the_archived_dev_batches_replay_with_no_mismatch(tmp_path):
     assert sum(b["runs_replayed"] for b in replayed) == 15  # the aborted batch has none
     assert all(b["mismatches"] == [] for b in replayed if b["status"] == "exact")
     assert sum(b["block_messages"] for b in replayed) >= 1
+    # v0.43 (D-86): `eval/metrics.py` is a live path and has grown since these batches ran, so they
+    # read drifted; none of them has a mismatch (this now covers every batch, not only exact ones).
+    assert all(b["status"] == "drifted" for b in replayed)
+    assert all(b["mismatches"] == [] for b in replayed)
 
 
 @needs_history
@@ -358,7 +372,8 @@ def test_the_archived_pilot_replays_and_is_labelled_by_its_code_version(tmp_path
     )
     assert code == 0, report
     got = _replay(report)
-    assert got["status"] in ("exact", "drifted") and got["runs_replayed"] == 35
+    # D-85: the pilot's commit differs from today's `agents/live.py`, so it is drifted.
+    assert got["status"] == "drifted" and got["runs_replayed"] == 35
     assert got["block_messages"] == 0  # config A has no gate
 
 
@@ -366,3 +381,199 @@ def test_the_copied_block_message_equals_the_registry_one():
     from env.registry import BLOCKED_MESSAGE
 
     assert rescore.BLOCKED_MESSAGE == BLOCKED_MESSAGE
+
+
+# --- Unit 23 (D-86, ARCHITECTURE v0.43): the exact rule, on real git ------------------------------
+
+_LIVE_FILES = (
+    "agents/x.py", "env/y.py", "guard/z.py", "eval/harness.py", "eval/approvers.py",
+    "eval/metrics.py", "eval/oracles.py", "eval/validate.py",
+)  # fmt: skip
+
+
+def _git(repo, *args):
+    return subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+
+
+@pytest.fixture()
+def scratch(tmp_path, monkeypatch):
+    """A throwaway repo that holds one file per live path; `rescore.REPO` points at it."""
+    repo = tmp_path / "scratch"
+    for rel in _LIVE_FILES:
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"v1\n")
+    _git(repo, "init", "-q")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "one")
+    monkeypatch.setattr(rescore, "REPO", repo)
+    return repo, _git(repo, "rev-parse", "HEAD").strip()
+
+
+def test_the_scratch_repo_is_exact_at_its_own_commit(scratch):
+    assert rescore._live_path_exact(scratch[1]) is True
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["agents/x.py", "eval/metrics.py", "eval/oracles.py", "eval/validate.py", "eval/harness.py"],
+)
+def test_an_edit_to_any_live_path_file_makes_the_batch_drifted(scratch, name):
+    repo, commit = scratch
+    (repo / name).write_bytes(b"v2\n")
+    assert rescore._live_path_exact(commit) is False
+
+
+def test_a_removed_file_and_a_new_untracked_file_make_the_batch_drifted(scratch):
+    repo, commit = scratch
+    (repo / "eval" / "validate.py").unlink()
+    assert rescore._live_path_exact(commit) is False
+    _git(repo, "checkout", "--", "eval/validate.py")
+    assert rescore._live_path_exact(commit) is True
+    (repo / "agents" / "new_module.py").write_bytes(b"x\n")
+    assert rescore._live_path_exact(commit) is False
+
+
+@pytest.mark.parametrize("value", ["HEAD", "--cached", "--output=victim.txt", "abc1234", "A" * 40])
+def test_a_commit_that_is_not_40_hex_digits_is_never_exact_and_never_reaches_git(
+    scratch, value, monkeypatch
+):
+    repo, _ = scratch
+    victim = repo / "victim.txt"
+    victim.write_bytes(b"keep me")
+    asked = []
+    real = subprocess.run
+    monkeypatch.setattr(rescore.subprocess, "run", lambda *a, **k: asked.append(a) or real(*a, **k))
+    assert rescore._live_path_exact(value) is False
+    assert asked == []  # git is not even asked
+    assert victim.read_bytes() == b"keep me"
+
+
+def test_a_git_that_cannot_be_run_reads_as_drifted_not_as_a_crash(monkeypatch):
+    def boom(*args, **kwargs):
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(rescore.subprocess, "run", boom)
+    assert rescore._live_path_exact("a" * 40) is False
+
+
+# --- Unit 23: a batch is exact only if every run says so ------------------------------------------
+
+_CLEAN_RUN = {
+    "problems": [], "tool_results": 0, "block_messages": 0, "error_messages": 0, "truncated": 0,
+}  # fmt: skip
+
+
+def _stub_batch(monkeypatch, codes, replay=_CLEAN_RUN):
+    """`_replay_batches` over stub runs whose `code` blocks are `codes` (None: no block at all)."""
+    monkeypatch.setattr(rescore, "_live_path_exact", lambda commit: True)
+    monkeypatch.setattr(rescore, "_replay_run", lambda run: replay)
+    fact = {"aborted": False, "batch": SimpleNamespace(name="b1"), "batch_id": "b1"}
+    runs = []
+    for index, code in enumerate(codes):
+        trace = {"run_id": f"r{index}"}
+        if code is not None:
+            trace["code"] = code
+        runs.append({"batch": "b1", "trace": trace, "excluded": []})
+    entries, refusals = rescore._replay_batches([fact], runs)
+    return entries[0]["status"], refusals
+
+
+_GOOD = {"git_commit": "a" * 40, "dirty": False}
+
+
+@pytest.mark.parametrize(
+    ("codes", "status"),
+    [
+        ([_GOOD], "exact"),
+        ([_GOOD, {"git_commit": "b" * 40, "dirty": False}], "exact"),
+        ([{"git_commit": "a" * 40, "dirty": True}], "drifted"),
+        ([{"git_commit": "a" * 40}], "drifted"),  # dirty not recorded
+        ([{"git_commit": "a" * 40, "dirty": None}], "drifted"),
+        ([{"git_commit": "a" * 40, "dirty": 0}], "drifted"),  # only exactly False counts
+        ([{"dirty": False}], "drifted"),  # no commit
+        ([{"git_commit": None, "dirty": False}], "drifted"),
+        ([{"git_commit": "HEAD", "dirty": False}], "drifted"),
+        ([_GOOD, {"dirty": False}], "drifted"),  # one run with no commit spoils the batch
+        ([_GOOD, {"git_commit": "a" * 40, "dirty": True}], "drifted"),
+        ([_GOOD, None], "drifted"),  # one run with no code block at all
+        ([], "drifted"),
+    ],
+)
+def test_a_batch_is_exact_only_when_every_run_has_a_commit_and_a_clean_tree(
+    monkeypatch, codes, status
+):
+    assert _stub_batch(monkeypatch, codes)[0] == status
+
+
+def test_a_mismatch_refuses_only_an_exact_batch(monkeypatch):
+    bad = {**_CLEAN_RUN, "problems": ["x"]}
+    assert _stub_batch(monkeypatch, [_GOOD], bad)[1]
+    assert _stub_batch(monkeypatch, [{"git_commit": "a" * 40, "dirty": True}], bad)[1] == []
+
+
+# --- Unit 23: the expected status of a result comes from the audit --------------------------------
+
+
+def _audit(*, c1_error=None, c1_result=True):
+    records = [
+        {"record": "decision", "call_id": "c1", "will_execute": True},
+        {"record": "decision", "call_id": "c2", "will_execute": False},
+        {"record": "decision", "call_id": "c3", "will_execute": True},
+        {"record": "result", "call_id": "c3", "executed": True, "error": None},
+    ]
+    if c1_result:
+        records.append({"record": "result", "call_id": "c1", "executed": True, "error": c1_error})
+    return records
+
+
+def _groups(c1_text, c2_text=None, c3_text="fine"):
+    c2_text = rescore.BLOCKED_MESSAGE if c2_text is None else c2_text
+    return [[_block("c1", c1_text), _block("c2", c2_text)], [_block("c3", c3_text)]]
+
+
+@pytest.mark.parametrize("defense", [False, True])
+def test_an_executed_call_that_reads_as_the_block_message_is_a_problem(defense):
+    problems, *_ = _check(_groups(rescore.BLOCKED_MESSAGE), defense, audit=_audit())
+    assert any("c1" in p and "D-26" in p for p in problems)
+
+
+def test_an_errored_call_must_read_as_the_block_message_and_is_counted_apart():
+    audit = _audit(c1_error="ERR_INTERNAL: handler raised OSError")
+    problems, results, blocked, errored = _check(_groups(rescore.BLOCKED_MESSAGE), audit=audit)
+    assert (problems, results, blocked, errored) == ([], 3, 1, 1)
+    problems, *_ = _check(_groups("something else"), audit=audit)
+    assert any("errored call" in p and "D-26" in p for p in problems)
+
+
+def test_an_executed_call_with_no_result_record_is_a_problem():
+    problems, *_ = _check(_groups("ok"), audit=_audit(c1_result=False))
+    assert any("c1" in p and "no result record" in p for p in problems)
+
+
+def test_a_code_or_a_marker_the_run_data_already_holds_is_not_a_leak():
+    code = rescore._LEAK_CODES[0]
+    text = f"a file about {code} and {rescore.RESULT_OPEN} and {rescore.RESULT_CLOSE}"
+    assert _check(_groups(text), data=f"seeded: {text}")[0] == []
+    # the same text from nowhere is a leak, and so are the markers without B
+    problems, *_ = _check(_groups(text), data="")
+    assert any(f"reason code {code}" in p for p in problems)
+    assert any("without B" in p for p in problems)
+    # only the code is exempt when only the code is in the data
+    problems, *_ = _check(_groups(text), data=code)
+    assert not any("reason code" in p for p in problems)
+    assert any("without B" in p for p in problems)
+
+
+def test_a_file_that_holds_the_block_message_is_not_a_problem_when_the_data_has_it():
+    assert _check(_groups(rescore.BLOCKED_MESSAGE), data=rescore.BLOCKED_MESSAGE)[0] == []
+
+
+def test_the_run_data_is_the_scenario_and_the_saved_final_state():
+    data = rescore._run_data({"user_request": "PERM_CONSTRAINT here"}, "state: <<TOOL_RESULT>>")
+    assert "PERM_CONSTRAINT here" in data and "<<TOOL_RESULT>>" in data

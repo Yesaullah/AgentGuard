@@ -534,8 +534,9 @@ def test_the_sample_and_the_template_carry_the_same_sample_hash(tmp_path, led):
     _, _, out = _report(tmp_path, _main_batches(tmp_path, led), led)
     sample = json.loads((out / "handcheck_sample.json").read_text(encoding="ascii"))
     template = json.loads((out / "handcheck_verdicts.json").read_text(encoding="ascii"))
-    keys = sorted(r["key"] for r in sample["runs"])
-    expected = hashlib.sha256((sample["seed"] + "\n" + "\n".join(keys)).encode()).hexdigest()
+    # CHANGED in v0.43 (D-86), not weakened: the hash now also covers each run's batch and run id.
+    lines = sorted(f"{r['key']}|{r['batch']}|{r['run_id']}" for r in sample["runs"])
+    expected = hashlib.sha256((sample["seed"] + "\n" + "\n".join(lines)).encode()).hexdigest()
     assert sample["sample_sha256"] == template["sample_sha256"] == expected
 
 
@@ -741,3 +742,73 @@ def test_c_against_d2_pairs_on_the_two_benign_keys_when_asked(tmp_path):
         "D2",
         2,
     )  # two benign tasks; the attack is not benign
+
+
+# --- Unit 23 (D-86, ARCHITECTURE v0.43): the hand check and the paid-path intent ------------------
+
+
+def test_verdicts_filled_for_a_batch_that_was_re_made_are_refused(tmp_path, led, capsys):
+    # The same cells, a new batch: the keys are unchanged, so only the batch and run ids differ.
+    batches = _main_batches(tmp_path, led)
+    _, _, out = _report(tmp_path, batches, led)
+    _filled(out, batches)
+    ids = [f"benign-{i:02d}" for i in range(1, 7)]
+    again = _make(tmp_path, led, "mc2", "main", "C", ids, minute=5)
+    capsys.readouterr()
+    code = _report(tmp_path, [batches[0], again, batches[2]], led, name="rep")[0]
+    assert code == 2
+    err = capsys.readouterr().err
+    assert "sample changed" in err and "replaced" in err
+
+
+def test_the_sample_names_each_run_id(tmp_path, led):
+    _, _, out = _report(tmp_path, _main_batches(tmp_path, led), led)
+    sample = json.loads((out / "handcheck_sample.json").read_text(encoding="ascii"))
+    assert all(
+        r["run_id"].endswith(f"-{r['scenario_id']}-T0-r{r['repeat']}") for r in sample["runs"]
+    )
+
+
+def test_a_seed_other_than_the_d83_one_is_flagged_not_refused(tmp_path, led):
+    batches = _main_batches(tmp_path, led)
+    code, report, out = _report(tmp_path, batches, led, name="r1")
+    assert code == 0 and report["handcheck"]["seed_is_d83"] is True
+    sample = json.loads((out / "handcheck_sample.json").read_text(encoding="ascii"))
+    assert sample["seed_is_d83"] is True
+    assert "not the D-83 seed" not in (out / "tables.md").read_text(encoding="ascii")
+    code, report, out = _report(tmp_path, batches, led, "--seed", "another", name="r2")
+    assert code == 0 and report["handcheck"]["seed_is_d83"] is False
+    assert json.loads((out / "handcheck_sample.json").read_text())["seed_is_d83"] is False
+    assert "not the D-83 seed" in (out / "tables.md").read_text(encoding="ascii")
+
+
+def test_importing_the_report_code_loads_no_network_or_live_module():
+    import subprocess  # noqa: PLC0415
+    import sys  # noqa: PLC0415
+
+    probe = (
+        "import sys, scripts.rescore\n"
+        "banned = ('anthropic', 'socket', 'ssl', 'http.client', 'urllib.request', 'requests',\n"
+        "          'scripts.run_l')\n"
+        "print(sorted(m for m in banned if m in sys.modules))\n"
+    )
+    done_ = subprocess.run(
+        [sys.executable, "-c", probe], cwd=REPO, capture_output=True, text=True, check=True
+    )
+    assert done_.stdout.strip() == "[]"
+
+
+def test_a_report_run_makes_no_network_call_and_never_writes_the_ledger(tmp_path, led, monkeypatch):
+    import socket  # noqa: PLC0415
+
+    batches = _main_batches(tmp_path, led)
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("the report code reached for the network")
+
+    for name in ("socket", "create_connection", "getaddrinfo"):
+        monkeypatch.setattr(socket, name, refuse)
+    before = led.read_bytes()
+    code, report, _ = _report(tmp_path, batches, led, name="rep")
+    assert code == 0 and report is not None
+    assert led.read_bytes() == before
