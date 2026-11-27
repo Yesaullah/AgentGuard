@@ -1,6 +1,6 @@
 # AgentGuard: Architecture and Module Contracts
 
-**Status:** v0.41, 2026-11-27 (Week 4). **Frozen (D-42):** changes only through §11. The proposal
+**Status:** v0.42, 2026-11-27 (Week 4). **Frozen (D-42):** changes only through §11. The proposal
 (`AgentGuard_Project_Proposal.md`) is the source of truth. Where this document interprets it, the relevant
 `docs/DECISIONS.md` entry is cited as `D-nn`. Only ACCEPTED decisions are binding.
 
@@ -194,6 +194,13 @@ implementation. JSON is the wire and storage format for every record and for sce
 - §4.3 step 3: the executor records that decision with the labels and the cause. Verdict, reason code and approver
   behaviour are unchanged.
 - §9.2: how these blocks are counted from the audit log, and the Mode W summary's `incomplete_evidence` section.
+
+**Changes in v0.42 (§11, D-85, unit 22, the tool-result replay; written before the code; Murtaza Jafri's sign-off pending):**
+- §9.2, Mode L report: every non-excluded run is replayed offline through `run_scenario_live` from its saved calls, and the
+  regenerated tool results, audit, final state, truncation counts and outcome are checked against the batch. A batch made
+  at the code it is replayed with is *exact* and a mismatch refuses the report; any other batch is *drifted* and its
+  mismatches are only reported. The report gains a `replay` block and a section in `tables.md`. Stated limit 1 now cites
+  the replay. No `guard/`, `env/`, `agents/`, `eval/harness.py` or trace-schema change.
 
 **Changes in v0.41 (§11, D-84, unit 21 review fixes; written before the code; Murtaza Jafri signed off 2026-11-27, as reported by the lead):**
 - §9.2, Mode L report: the hand-check evidence is a sanitized copy per sampled run (`handcheck_evidence/`), never the
@@ -2085,7 +2092,27 @@ in D-55.
     `sample_sha256` (sha256 of the seed and the sorted sample keys) differs from the current sample, with the reason that
     batches were added or removed; a key is listed twice; a key is not in the sample; or a value is not true, false or
     null. The sample depends on every batch given, so it is drawn and filled once, after the last main batch is archived.
-  - **Stated limits** (printed in `report.json` and `tables.md`): the tool-result text is not recorded; the context cap
+  - **Tool-result replay (v0.42, D-85).** The trace does not store the tool-result text, so the report regenerates it.
+    For each run that is not excluded, it feeds the run's recorded responses, rebuilt from the trace's `turns` (calls per
+    turn, token counts, `stop_reason`, `stop_details`) and the audit's `tool` and `args_raw`, with the last turn carrying
+    `final_answer` and the recorded model id, through `run_scenario_live` with an in-memory client and ledger, under the
+    run's own config, at the trace's `started_at`. Nothing is written to the ledger or to the batch. A **replay mismatch**
+    is any of: the replayed audit records differ from the saved ones (apart from `run_id` and `ts`); the final state is
+    not byte-identical; a turn's `tool_results_truncated` or its number of tool results differs; the replayed `outcome`,
+    `config`, `permission_set_hash` or `planner_version` differ; the client is asked for more or fewer responses than the
+    trace has turns; a stopped call's tool result is not exactly the D-26 message; a reason code appears in a tool result
+    the model was sent; under B (`prompt_defense`) an `ok` result is not wrapped in the D-72 markers, or any other result
+    is; the replay raises. A run that is excluded (anomaly, `api_error`, `budget_stop`) is listed as not replayed with its
+    reasons. **Exact or drifted:** a batch is *exact* when `git diff --quiet <its commit> -- agents env guard
+    eval/harness.py eval/approvers.py` finds the working tree equal to the commit its traces record, and *drifted*
+    otherwise or when that cannot be checked. A mismatch in an exact batch is a problem: the report is refused (exit 1,
+    nothing written). A drifted batch is reported with its mismatches and the label "live-path code changed since this
+    batch", and is never refused. The `replay` block of `report.json` holds, per batch: `status`, `runs_replayed`,
+    `not_replayed` (run id and reasons), `tool_results` (regenerated and sent), `block_messages`, `truncated_results` and
+    `mismatches` (run id and problems); `tables.md` has one line per batch. The replay shows what the harness code sends,
+    not what went over the wire; the unit 18 tests pin the sending code.
+  - **Stated limits** (printed in `report.json` and `tables.md`): the tool-result text is not stored (the replay
+    regenerates it and shows what the harness code sends, not what went over the wire); the context cap
     is checked after each response; an E/oracle denial measures the oracle's strictness; Mode L attack success cannot be
     compared at near-zero attempts; repeats are not independent pairs; a live-only stop reflects the model's habits;
     traces keep no thinking summaries.

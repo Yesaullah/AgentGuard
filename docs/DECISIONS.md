@@ -104,6 +104,7 @@ a section of the proposal and does not change its objectives, scope, methodology
 | D-82 | Response to external review pass 2 (13 findings): rescore identity checks, malformed tool_use blocks, a main-line refusal and a paid-batch runbook, one-read unseal, literal values in calls and oracle, a T0 baseline check, T5 cut by kind, exact-int fields | §8.3, §8.4, §9.1, §9.2 | ACCEPTED |
 | D-83 | Mode L reporting (unit 21): the cell key, exclusions, stopped-call buckets, keyed pairing, the seeded hand check, the report files | §7.5, §9.2, Table 4 | ACCEPTED |
 | D-84 | Unit 21 review fixes: a blind hand-check evidence copy, duplicate and stale verdict refusals, skipped comparisons listed, manifest and control counts, duplicate batch refused; decides D-83's nine open questions (no tool-result text in traces, offline replay check, archive `results/dev/`) | §7.5, §9.2 | ACCEPTED (owner and v0.41 sign-off open) |
+| D-85 | Unit 22, the tool-result replay: each non-excluded Mode L run is replayed offline and checked against the batch; exact batches refuse the report on a mismatch, drifted ones only report it | §7.3, §9.2 | ACCEPTED |
 
 ---
 
@@ -3327,8 +3328,8 @@ a section of the proposal and does not change its objectives, scope, methodology
      does it make the Week 6 results easier for a stranger to trust and re-check, at the least risk to code the paid
      runs already depend on? The lead may change any of them by a later entry.
      - **(a) Q1, tool-result text: not recorded in live traces; an offline replay check is added instead.** Recording
-       it, or a hash of it, is new code on the paid path (`agents/live.py`) and a trace-schema change 12 days before
-       the freeze: the review-before-paid-runs rule would open again after pass 2 was closed, and the rescore readers
+       it, or a hash of it, is new code on the paid path (`agents/live.py`) and a trace-schema change on code that
+       already passed review: the review-before-paid-runs rule would open again after pass 2 was closed, and the rescore readers
        would have to accept two trace versions. A hash alone proves little without a replay anyway. The replay needs
        nothing new in the traces, so it can be built any time before the Week 6 report. Evidence it works: the unit 20
        parity replay fed each batch's live calls back through `run_scenario_live` with a fake client and matched the
@@ -3362,5 +3363,41 @@ a section of the proposal and does not change its objectives, scope, methodology
   was still marked pending: ARCHITECTURE v0.31, v0.32, v0.33, v0.38, v0.40 and v0.41 (v0.30 and v0.39 were already
   recorded), and this entry. That supersedes the lines "§11 sign-off is **pending**" in D-78, D-79, D-81, D-83 and
   D-84's status line, and the open item for v0.38 in item 6. His sign-off is on the contract and does not replace the
-  guard-owner reviews of units 18 and 21, which are still pending. The unit 21 owner is recorded as Murtaza Jafri by
-  module; the lead has not separately confirmed it.
+  guard-owner reviews of units 18 and 21, which were still pending then. The unit 21 owner is recorded as Murtaza Jafri
+  by module.
+- **Amended 2026-11-27 (later, reported by the lead in session).** The guard-owner reviews of units 18 and 21 are done
+  with no changes required, and the lead confirmed Murtaza Jafri as the unit 21 owner. The two "still pending" and "not
+  confirmed" remarks above are superseded by this line.
+- **Amended 2026-11-27:** item 6a's follow-up, the replay check, is decided and specified in D-85.
+
+
+## D-85: The tool-result replay (unit 22)
+- **Status:** ACCEPTED, 2026-11-27 (project lead: approved the unit 22 plan in session and told Claude Code to execute
+  it). Contract change: ARCHITECTURE v0.42 (§9.2), written before the code. Files: `scripts/rescore.py` and its tests
+  (Murtaza Jafri's module, unit 21 owner as confirmed). Murtaza Jafri's §11 sign-off is **pending**. No `guard/`,
+  `env/`, `agents/`, `eval/harness.py` or trace-schema change; no live run; US$0.
+- **Interprets:** proposal §7.3 (Mode L) and §9.2's report. Implements D-84 item 6a, which kept tool-result text out of
+  the live traces and promised an offline check instead.
+- **Why:** the report's stated limit 1 was that the text the model saw is not recorded. The check turns that from a
+  stated gap into an enforced agreement between the batch and the code that produced it.
+- **Probe before the design was fixed (2026-11-27, read only):** the saved calls of all 15 non-failed runs in
+  `results/dev` were replayed through `run_scenario_live` with a fake client. Audit, final state, per-turn truncation
+  counts and outcome were identical in 15 of 15, and every scripted response was consumed. The six dev batches' commits
+  hold the same `agents/`, `env/`, `guard/`, `eval/harness.py` as the working tree; the pilot's commit (`e488484`)
+  differs in `agents/live.py`, `eval/harness.py` and `guard/provenance.py`.
+- **Decisions (the rules are in ARCHITECTURE §9.2, "Tool-result replay"):**
+  1. **What is replayed.** Every non-excluded run of every non-aborted batch, from its saved calls, in memory, with
+     the run's own config. Excluded runs are listed as not replayed, because recorded calls cannot reproduce an API
+     failure or an anomaly's cause.
+  2. **What must agree.** Audit, final state (byte for byte), truncation counts, tool-result counts, `outcome`,
+     `config`, `permission_set_hash`, `planner_version`, the D-26 message for every stopped call, no reason code in any
+     tool result sent, the D-72 wrapper exactly on `ok` results under B.
+  3. **Exact or drifted.** A mismatch refuses the report only when the batch was made at the code it is replayed with
+     (no difference in `agents`, `env`, `guard`, `eval/harness.py`, `eval/approvers.py` between its commit and the
+     working tree). Otherwise the replay shows newer code, not the batch, and is reported, never refused. A version
+     that cannot be checked counts as drifted. The pilot is expected to be drifted; main batches run at the frozen
+     code, so they are exact.
+  4. **Stated limit.** A replay shows what the harness code sends, not what went over the wire. The unit 18 tests pin
+     the sending code. Limit 1 of the report says so.
+- **Effect on results:** none on any batch, trace, audit record or oracle. The report gains a `replay` block and a
+  section in `tables.md`.
