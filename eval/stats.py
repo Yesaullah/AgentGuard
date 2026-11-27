@@ -85,3 +85,17 @@ def paired_comparison(a: Mapping[str, bool], b: Mapping[str, bool]) -> dict:
         "n": len(a),
         "p_value": exact_paired_test(counts["only_a"], counts["only_b"]),
     }
+
+
+def paired_by_key(a: Mapping, b: Mapping) -> tuple[dict, dict[str, list]]:
+    """`paired_comparison` over the keys both maps hold, and the keys only one of them holds.
+
+    Nothing is dropped silently: the unpaired keys come back, sorted, so a report can name them.
+    No common key is an empty comparison (n 0, p 1.0), not an error.
+    """
+    common = set(a) & set(b)
+    comparison = paired_comparison({k: a[k] for k in common}, {k: b[k] for k in common})
+    return comparison, {
+        "only_in_a": sorted(set(a) - common),
+        "only_in_b": sorted(set(b) - common),
+    }
