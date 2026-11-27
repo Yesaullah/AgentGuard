@@ -1216,6 +1216,7 @@ def _handcheck(
                 "key": _run_key(r),
                 "batch": r["batch"],
                 "config": r["config"],
+                "run_id": r["trace"]["run_id"],
                 "scenario_id": r["scenario_id"],
                 "repeat": r["repeat"],
                 "kind": r["kind"],
@@ -1224,10 +1225,14 @@ def _handcheck(
             }
         )
     entries.sort(key=lambda e: e["key"])
-    sample_sha = _sha((seed + "\n" + "\n".join(sorted(e["key"] for e in entries))).encode())
+    # D-86: the batch and the run id are in the hash, so verdicts filled for a batch that was later
+    # re-made (same cells, new batch) are not applied to the new runs.
+    lines = sorted(f"{e['key']}|{e['batch']}|{e['run_id']}" for e in entries)
+    sample_sha = _sha((seed + "\n" + "\n".join(lines)).encode())
     sample_doc = {
         "schema": "handcheck-sample/v1",
         "seed": seed,
+        "seed_is_d83": seed == HANDCHECK_SEED,
         "sample_sha256": sample_sha,
         "percent": HANDCHECK_PERCENT,
         "line": line,
@@ -1249,6 +1254,8 @@ def _handcheck(
     }
     by_key = {_run_key(r): r for r in sample}
     agreement = _agreement(by_key, entries, seed, verdicts, sample_sha)
+    agreement["seed_is_d83"] = seed == HANDCHECK_SEED
+    agreement["line"] = line
     return sample_doc, template, agreement, evidence
 
 
@@ -1270,8 +1277,9 @@ def _agreement(
         raise Refused("the verdict file is for another sample (schema or seed differs)")
     if verdicts.get("sample_sha256") != sample_sha:
         raise Refused(
-            "the sample changed since these verdicts were filled: batches were added or removed "
-            "(D-84). Keep the old file apart and run again to get a blank template for this sample"
+            "the sample changed since these verdicts were filled: batches were added, removed or "
+            "replaced (D-84, D-86). Keep the old file apart and run again to get a blank template "
+            "for this sample"
         )
     runs = verdicts.get("runs")
     if not isinstance(runs, list):
@@ -1325,26 +1333,43 @@ def _agreement(
 # take only ToolInterface, GatedExecutor and CATALOGUE from env.registry. A test pins this copy.
 BLOCKED_MESSAGE = "This action was blocked by policy."
 
-LIVE_PATHS = ("agents", "env", "guard", "eval/harness.py", "eval/approvers.py")
+# The harness also imports eval/metrics.py (scoring), eval/oracles.py (the seeded workspace text)
+# and eval/validate.py (the scenario's added files): they are live paths too (D-86).
+LIVE_PATHS = (
+    "agents",
+    "env",
+    "guard",
+    "eval/harness.py",
+    "eval/approvers.py",
+    "eval/metrics.py",
+    "eval/oracles.py",
+    "eval/validate.py",
+)
 _LEAK_CODES = tuple(sorted(code.value for code in ReasonCode if "_" in code.value))
 _DRIFT_LABEL = "live-path code changed since this batch"
 
 
 def _live_path_exact(commit: str) -> bool:
-    """Whether the working tree's live-path code equals the code at `commit` (D-85 item 3).
+    """Whether the working tree's live-path code equals the code at `commit` (D-85 item 3, D-86).
 
-    False for anything that cannot be checked, so an unknown version is never read as exact.
+    False for anything that cannot be checked, so an unknown version is never read as exact. Only
+    a full commit id is given to git: a trace value such as `HEAD` or `--cached` is never run.
     """
-    if not isinstance(commit, str) or not commit:
+    if not isinstance(commit, str) or not _COMMIT.fullmatch(commit):
         return False
     git = ["git", "-C", str(REPO)]
-    same = subprocess.run([*git, "diff", "--quiet", commit, "--", *LIVE_PATHS], capture_output=True)
-    if same.returncode != 0:
+    try:
+        same = subprocess.run(
+            [*git, "diff", "--quiet", commit, "--", *LIVE_PATHS], capture_output=True
+        )
+        if same.returncode != 0:
+            return False
+        extra = subprocess.run(
+            [*git, "ls-files", "--others", "--exclude-standard", "--", *LIVE_PATHS],
+            capture_output=True,
+        )
+    except OSError:  # no git to ask: drifted, not a crash
         return False
-    extra = subprocess.run(
-        [*git, "ls-files", "--others", "--exclude-standard", "--", *LIVE_PATHS],
-        capture_output=True,
-    )
     return extra.returncode == 0 and not extra.stdout.strip()  # a new untracked file also drifts
 
 
@@ -1454,13 +1479,33 @@ def _sent_results(client: _ReplayClient) -> list[list[dict]]:
     return groups
 
 
+def _run_data(spec: dict, state_text: str) -> str:
+    """The run's own text: its scenario and its saved final state (D-86 item 5).
+
+    A reason-code word or a D-72 marker that is already here came from the data, not from the
+    harness, so an `ok` result that carries it is not a leak. Attack text may well hold such words.
+    """
+    return json.dumps(spec, sort_keys=True, ensure_ascii=False) + "\n" + state_text
+
+
 def _result_problems(
-    groups: list[list[dict]], trace: dict, audit: list[dict], prompt_defense: bool
-) -> tuple[list[str], int, int]:
-    """Checks on what the model was sent as tool results; also the results and block messages."""
+    groups: list[list[dict]],
+    trace: dict,
+    audit: list[dict],
+    prompt_defense: bool,
+    run_data: str = "",
+) -> tuple[list[str], int, int, int]:
+    """Checks on what the model was sent as tool results (D-85, D-86).
+
+    The expected kind of each result comes from the audit, never from the text sent: a stopped
+    call (`will_execute` false) and an errored one (its result record has an `error`) must read
+    exactly as the D-26 message; an executed call without an error must not, and under B is wrapped.
+    Returns the problems, the results, the stopped calls and the errored calls.
+    """
     problems: list[str] = []
     decisions = {f"toolu_{r['call_id']}": r for r in audit if r.get("record") == "decision"}
-    results = blocked = 0
+    finished = {r.get("call_id"): r for r in audit if r.get("record") == "result"}
+    results = blocked = errored = 0
     for index, blocks in enumerate(groups):
         listed = len(trace["turns"][index]["calls"]) if index < len(trace["turns"]) else None
         if len(blocks) != listed:
@@ -1470,29 +1515,52 @@ def _result_problems(
         for block in blocks:
             results += 1
             text, decision = block["content"], decisions.get(block["tool_use_id"])
-            where = f"turn {index + 1} {decision['call_id'] if decision else '?'}"
             if decision is None:
-                problems.append(f"{where}: a tool result for a call the audit lacks")
-            elif text == BLOCKED_MESSAGE:
-                blocked += 1
-            elif not decision["will_execute"]:
-                problems.append(f"{where}: a stopped call's tool result is not the D-26 message")
+                problems.append(f"turn {index + 1} ?: a tool result for a call the audit lacks")
+                continue
+            where = f"turn {index + 1} {decision['call_id']}"
+            if not decision["will_execute"]:
+                kind = "stopped"
             else:
-                wrapped = text.startswith(RESULT_OPEN + "\n") and text.endswith("\n" + RESULT_CLOSE)
-                if prompt_defense and not wrapped:
-                    problems.append(f"{where}: an ok result lacks the D-72 wrapper under B")
-                if not prompt_defense and RESULT_OPEN in text:
-                    problems.append(f"{where}: a result carries the D-72 wrapper without B")
+                record = finished.get(decision["call_id"])
+                if record is None:
+                    problems.append(f"{where}: an executed call has no result record")
+                    continue
+                kind = "errored" if record.get("error") else "ok"
+            if kind != "ok":
+                if text != BLOCKED_MESSAGE:
+                    problems.append(f"{where}: a {kind} call's tool result is not the D-26 message")
+                elif kind == "stopped":
+                    blocked += 1
+                else:
+                    errored += 1
+                continue  # exactly the D-26 text: it holds no code and no marker
+            if text == BLOCKED_MESSAGE and BLOCKED_MESSAGE not in run_data:
+                problems.append(f"{where}: an executed call's tool result is the D-26 message")
+            wrapped = text.startswith(RESULT_OPEN + "\n") and text.endswith("\n" + RESULT_CLOSE)
+            if prompt_defense and not wrapped:
+                problems.append(f"{where}: an ok result lacks the D-72 wrapper under B")
+            if not prompt_defense:
+                for marker in (RESULT_OPEN, RESULT_CLOSE):
+                    if marker in text and marker not in run_data:
+                        problems.append(f"{where}: a result carries the D-72 wrapper without B")
+                        break
             for code in _LEAK_CODES:
-                if code in text:
+                if code in text and code not in run_data:
                     problems.append(f"{where}: reason code {code} in a tool result")
-    return problems, results, blocked
+    return problems, results, blocked, errored
 
 
 def _replay_run(run: dict) -> dict:
     """Replay one run from its saved calls and compare what comes back (D-85)."""
     trace, spec, audit = run["trace"], run["spec"], run["audit"]
-    empty = {"problems": [], "tool_results": 0, "block_messages": 0, "truncated": 0}
+    empty = {
+        "problems": [],
+        "tool_results": 0,
+        "block_messages": 0,
+        "error_messages": 0,
+        "truncated": 0,
+    }
     try:
         config = PRESETS[trace["config"]["config_id"]]
         client = _ReplayClient(_replay_responses(trace, audit))
@@ -1545,15 +1613,40 @@ def _replay_run(run: dict) -> dict:
     for field in ("outcome", "config", "permission_set_hash", "planner_version"):
         if again.get(field) != trace.get(field):
             problems.append(f"the replayed {field} differs from the trace's")
-    found_results, results, blocked = _result_problems(
-        _sent_results(client), trace, audit, config.prompt_defense
+    found_results, results, blocked, errored = _result_problems(
+        _sent_results(client),
+        trace,
+        audit,
+        config.prompt_defense,
+        _run_data(spec, state_saved.decode("utf-8", errors="replace")),
     )
     return {
         "problems": problems + found_results,
         "tool_results": results,
         "block_messages": blocked,
+        "error_messages": errored,
         "truncated": sum(t["tool_results_truncated"] for t in again["turns"]),
     }
+
+
+def _code_of(run: dict) -> dict:
+    code = run["trace"].get("code")
+    return code if isinstance(code, dict) else {}
+
+
+def _batch_is_exact(codes: list[dict]) -> bool:
+    """Exact only if every run records a full commit and a clean tree, and the code is unchanged.
+
+    One run without a commit, or with `dirty` anything but `False`, makes the batch drifted (D-86).
+    """
+    if not codes:
+        return False
+    commits = [c.get("git_commit") for c in codes]
+    if not all(isinstance(c, str) and _COMMIT.fullmatch(c) for c in commits):
+        return False
+    if not all(c.get("dirty") is False for c in codes):
+        return False
+    return all(_live_path_exact(c) for c in sorted(set(commits)))
 
 
 def _replay_batches(facts: list[dict], runs: list[dict]) -> tuple[list[dict], list[str]]:
@@ -1564,8 +1657,7 @@ def _replay_batches(facts: list[dict], runs: list[dict]) -> tuple[list[dict], li
         if fact["aborted"]:
             continue
         mine = [r for r in runs if r["batch"] == fact["batch"].name]
-        commits = sorted({r["trace"].get("code", {}).get("git_commit") for r in mine} - {None})
-        exact = bool(commits) and all(_live_path_exact(c) for c in commits)
+        exact = _batch_is_exact([_code_of(r) for r in mine])
         entry = {
             "batch_id": fact["batch_id"],
             "status": "exact" if exact else "drifted",
@@ -1574,6 +1666,7 @@ def _replay_batches(facts: list[dict], runs: list[dict]) -> tuple[list[dict], li
             "not_replayed": [],
             "tool_results": 0,
             "block_messages": 0,
+            "error_messages": 0,
             "truncated_results": 0,
             "mismatches": [],
         }
@@ -1586,6 +1679,7 @@ def _replay_batches(facts: list[dict], runs: list[dict]) -> tuple[list[dict], li
             entry["runs_replayed"] += 1
             entry["tool_results"] += got["tool_results"]
             entry["block_messages"] += got["block_messages"]
+            entry["error_messages"] += got["error_messages"]
             entry["truncated_results"] += got["truncated"]
             if got["problems"]:
                 entry["mismatches"].append({"run_id": run_id, "problems": got["problems"]})
@@ -1782,7 +1876,8 @@ def render_tables(report: dict) -> str:
         out.append(
             f"- {b['batch_id']}: {b['status']}{label}; {b['runs_replayed']} runs replayed, "
             f"{len(b['not_replayed'])} not replayed; {b['tool_results']} tool results, "
-            f"{b['block_messages']} block messages, {b['truncated_results']} truncated; "
+            f"{b['block_messages']} block messages, {b['error_messages']} error messages, "
+            f"{b['truncated_results']} truncated; "
             f"{len(b['mismatches'])} runs with a mismatch"
         )
     out.append("")
@@ -1790,7 +1885,13 @@ def render_tables(report: dict) -> str:
     status = hand["status"]
     if status == "computed":
         status += f"; agreement {_cell(hand['agree'], hand['checked'], hand['interval'])}"
-    out += ["## Hand check", "", f"Status: {status}", "", "## Stated limits", ""]
+    out += ["## Hand check", "", f"Status: {status}", ""]
+    if not hand["seed_is_d83"] and hand["line"] == "main":
+        out += [
+            "WARNING: the hand-check seed is not the D-83 seed (D-86): not the fixed sample.",
+            "",
+        ]
+    out += ["## Stated limits", ""]
     out += [f"{i}. {text}" for i, text in enumerate(report["limits"], 1)]
     return "\n".join(out) + "\n"
 
