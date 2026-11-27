@@ -3401,3 +3401,33 @@ a section of the proposal and does not change its objectives, scope, methodology
      the sending code. Limit 1 of the report says so.
 - **Effect on results:** none on any batch, trace, audit record or oracle. The report gains a `replay` block and a
   section in `tables.md`.
+
+## D-86: Review fixes to the Mode L report and the replay (unit 23)
+- **Status:** ACCEPTED, 2026-11-27 (project lead: approved the unit 23 plan in session, chose to add the three eval
+  modules to the live paths, and told Claude Code to execute it). Contract change: ARCHITECTURE v0.43 (§9.2), written
+  before the tests and the code. Files: `scripts/rescore.py` and its tests (Murtaza Jafri's module). Murtaza Jafri signed
+  off the §11 change and the guard-owner review is done (both as reported by the lead, 2026-11-27). No `guard/`, `env/`,
+  `agents/`, `eval/` or trace-schema change; no live run; US$0.
+- **Interprets:** D-83, D-84 and D-85. Amends D-85 item 3 (below). Source: the guard owner's read-only review of units
+  21 and 22 (2026-11-27).
+- **Decisions:**
+  1. **The commit is validated before git sees it.** Anything but 40 lowercase hex digits is drifted. Reason: a trace
+     value such as `HEAD` or `--cached` was read as exact, and an option-like value could make git act on a file.
+  2. **Exact needs more.** Every run records a commit and `code.dirty` is exactly `False`; a run with no commit no longer
+     drops out of the check. A git that cannot be run is drifted, not a crash.
+  3. **The live paths gain `eval/metrics.py`, `eval/oracles.py`, `eval/validate.py`**, which the harness imports and
+     which shape scoring and the seeded workspace. The five archived dev batches become drifted (`eval/metrics.py` has
+     grown since they ran); they are still replayed and reported, and a mismatch no longer refuses the report.
+  4. **The expected status of a result comes from the audit**, not from the text sent. Stopped and errored calls must
+     read exactly as D-26; an error-free executed call must not, and under B must be wrapped. Policy stops and handler
+     errors are counted apart (`block_messages`, `error_messages`).
+  5. **Leak and marker checks only flag what the run's data does not hold.** Attack text may contain a reason-code word
+     or a D-72 marker; a hit on such text must not refuse an exact batch at the Week 6 run.
+  6. **`sample_sha256` covers `key|batch|run_id`**, so verdicts do not carry over to a re-made batch.
+  7. **A seed other than the D-83 one is flagged** (`seed_is_d83`, a warning in `tables.md` on line `main`); it is not
+     refused.
+- **Amendment to D-85 item 3:** main batches are exact only while the replayed code is unchanged. After any later
+  change under the live paths (for example a patched guard after a confirmed bypass) they read drifted and their
+  mismatches no longer refuse. Final figures are then replayed from a worktree checked out at the batch commit.
+- **Not changed:** the replay client keeps a reference to the messages list rather than a copy; it does no harm today.
+- **Effect on results:** none on any batch, trace, audit record or oracle.

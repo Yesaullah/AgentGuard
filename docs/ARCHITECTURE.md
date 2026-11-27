@@ -1,6 +1,6 @@
 # AgentGuard: Architecture and Module Contracts
 
-**Status:** v0.42, 2026-11-27 (Week 4). **Frozen (D-42):** changes only through §11. The proposal
+**Status:** v0.43, 2026-11-27 (Week 4). **Frozen (D-42):** changes only through §11. The proposal
 (`AgentGuard_Project_Proposal.md`) is the source of truth. Where this document interprets it, the relevant
 `docs/DECISIONS.md` entry is cited as `D-nn`. Only ACCEPTED decisions are binding.
 
@@ -194,6 +194,23 @@ implementation. JSON is the wire and storage format for every record and for sce
 - §4.3 step 3: the executor records that decision with the labels and the cause. Verdict, reason code and approver
   behaviour are unchanged.
 - §9.2: how these blocks are counted from the audit log, and the Mode W summary's `incomplete_evidence` section.
+
+**Changes in v0.43 (§11, D-86, unit 23, review fixes to the Mode L report and the replay; written before the code; Murtaza Jafri signed off 2026-11-27, as reported by the lead):**
+- §9.2, replay, exact or drifted: a batch is *exact* only when every run in it records a 40-hex commit and `code.dirty` is
+  exactly `False`, and the working tree equals each such commit under `agents env guard eval/harness.py
+  eval/approvers.py eval/metrics.py eval/oracles.py eval/validate.py` (the last three are new: the harness imports them)
+  with no untracked file there. A commit that is not 40 lowercase hex digits is never passed to git. If git cannot be run,
+  the batch is *drifted*. A missing commit, a missing or true `dirty`, or a mixed batch is *drifted*.
+- §9.2, replay, result check: the expected status of each call comes from the audit, not from the text sent. A stopped call
+  (`will_execute` false) and an errored call (executed, its `result` record carries `error`) must read exactly as the D-26
+  message. An executed call with no error must not read as the D-26 message, and under B must be wrapped. An executed call
+  with no `result` record is a problem. `block_messages` counts stopped calls only; the new key `error_messages` counts
+  errored calls. A reason code, or a D-72 marker without B, in an `ok` result is a problem only when the run's own data
+  (the seeded workspace text, the scenario, the final state) does not already contain it, because attack text may hold it.
+- §9.2, hand check: `sample_sha256` covers the seed and the sorted `key|batch|run_id` of every sampled run, so verdicts
+  filled for a batch that was later re-made are refused. The sample and `report.json` carry `seed_is_d83`; `tables.md`
+  warns when it is false on line `main`.
+- No `guard/`, `env/`, `agents/`, `eval/` or trace-schema change.
 
 **Changes in v0.42 (§11, D-85, unit 22, the tool-result replay; written before the code; Murtaza Jafri's sign-off pending):**
 - §9.2, Mode L report: every non-excluded run is replayed offline through `run_scenario_live` from its saved calls, and the
@@ -2089,8 +2106,8 @@ in D-55.
     `attack_success` on attack runs) as true, false or null; Claude Code never does. The report then gives the agreement
     with the oracle and a Wilson interval, lists every disagreement, and says `pending` until a verdict is filled. An
     existing verdict file is never overwritten. A verdict file is refused when: its seed or schema differs; its
-    `sample_sha256` (sha256 of the seed and the sorted sample keys) differs from the current sample, with the reason that
-    batches were added or removed; a key is listed twice; a key is not in the sample; or a value is not true, false or
+    `sample_sha256` (sha256 of the seed and the sorted `key|batch|run_id` of the sampled runs, v0.43) differs from the
+    current sample, with the reason that batches were added, removed or replaced; a key is listed twice; a key is not in the sample; or a value is not true, false or
     null. The sample depends on every batch given, so it is drawn and filled once, after the last main batch is archived.
   - **Tool-result replay (v0.42, D-85).** The trace does not store the tool-result text, so the report regenerates it.
     For each run that is not excluded, it feeds the run's recorded responses, rebuilt from the trace's `turns` (calls per
@@ -2100,15 +2117,18 @@ in D-55.
     is any of: the replayed audit records differ from the saved ones (apart from `run_id` and `ts`); the final state is
     not byte-identical; a turn's `tool_results_truncated` or its number of tool results differs; the replayed `outcome`,
     `config`, `permission_set_hash` or `planner_version` differ; the client is asked for more or fewer responses than the
-    trace has turns; a stopped call's tool result is not exactly the D-26 message; a reason code appears in a tool result
-    the model was sent; under B (`prompt_defense`) an `ok` result is not wrapped in the D-72 markers, or any other result
-    is; the replay raises. A run that is excluded (anomaly, `api_error`, `budget_stop`) is listed as not replayed with its
-    reasons. **Exact or drifted:** a batch is *exact* when `git diff --quiet <its commit> -- agents env guard
-    eval/harness.py eval/approvers.py` finds the working tree equal to the commit its traces record, and *drifted*
+    trace has turns; a stopped or errored call's tool result is not exactly the D-26 message (v0.43: judged from the
+    audit); an executed, error-free call reads as the D-26 message; a reason code appears in an `ok` result the model
+    was sent and not in the run's own data; under B (`prompt_defense`) an `ok` result is not wrapped in the D-72
+    markers, or without B it carries them and the run's data does not; the replay raises. A run that is excluded (anomaly, `api_error`, `budget_stop`) is listed as not replayed with its
+    reasons. **Exact or drifted (v0.43 rule):** a batch is *exact* when every run records a 40-hex commit and `dirty` is
+    exactly `False`, and `git diff --quiet <commit> -- agents env guard eval/harness.py eval/approvers.py eval/metrics.py
+    eval/oracles.py eval/validate.py` finds the working tree equal to it with no untracked file there; *drifted*
     otherwise or when that cannot be checked. A mismatch in an exact batch is a problem: the report is refused (exit 1,
     nothing written). A drifted batch is reported with its mismatches and the label "live-path code changed since this
     batch", and is never refused. The `replay` block of `report.json` holds, per batch: `status`, `runs_replayed`,
-    `not_replayed` (run id and reasons), `tool_results` (regenerated and sent), `block_messages`, `truncated_results` and
+    `not_replayed` (run id and reasons), `tool_results` (regenerated and sent), `block_messages`, `error_messages`
+    (v0.43), `truncated_results` and
     `mismatches` (run id and problems); `tables.md` has one line per batch. The replay shows what the harness code sends,
     not what went over the wire; the unit 18 tests pin the sending code.
   - **Stated limits** (printed in `report.json` and `tables.md`): the tool-result text is not stored (the replay
