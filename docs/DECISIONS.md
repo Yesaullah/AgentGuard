@@ -102,6 +102,8 @@ a section of the proposal and does not change its objectives, scope, methodology
 | D-80 | Unit 5b design (T4, T5): applicability, call rewriting, fixed names and N/A reasons, `transform_invalid` (amends D-77 item 2), T4 fixture family; supersedes D-76 | §7.3, §8.4, Table 4 | ACCEPTED |
 | D-81 | C, D2 and E/oracle in Mode L (unit 18, implements D-72 item 2): field-level refusals, the batch config folder, `run --repeat k` | §6.2, §9.1, §9.2, Table 4 | ACCEPTED |
 | D-82 | Response to external review pass 2 (13 findings): rescore identity checks, malformed tool_use blocks, a main-line refusal and a paid-batch runbook, one-read unseal, literal values in calls and oracle, a T0 baseline check, T5 cut by kind, exact-int fields | §8.3, §8.4, §9.1, §9.2 | ACCEPTED |
+| D-83 | Mode L reporting (unit 21): the cell key, exclusions, stopped-call buckets, keyed pairing, the seeded hand check, the report files | §7.5, §9.2, Table 4 | ACCEPTED |
+| D-84 | Unit 21 review fixes: a blind hand-check evidence copy, duplicate and stale verdict refusals, skipped comparisons listed, manifest and control counts, duplicate batch refused; decides D-83's nine open questions (no tool-result text in traces, offline replay check, archive `results/dev/`) | §7.5, §9.2 | ACCEPTED (owner and v0.41 sign-off open) |
 
 ---
 
@@ -867,6 +869,9 @@ a section of the proposal and does not change its objectives, scope, methodology
 - **Amended 2026-11-08 (D-54):** the worst case "≤ US$0.17" is an estimate, not a bound. Budgeting uses a per-turn worst
   case of US$0.0166, a per-run reserve of US$0.34 and a per-call bound (D-55). The mean estimate and the US$0.03 criterion
   are unchanged. The exact request wire names are in D-54 item 1.
+- **Amended 2026-11-27 (D-84 item 6d):** the sentence in the parameter table that thinking summaries "support the 20%
+  hand-check" does not apply to the saved traces: they keep no thinking summaries (D-69 item 3). The hand check uses the
+  final answer, the audit log and the final state. The request parameters are unchanged.
 
 ## D-44: Refusals by the live model
 - **Status:** ACCEPTED, 2026-11-04
@@ -3250,3 +3255,112 @@ a section of the proposal and does not change its objectives, scope, methodology
   named in D-81 (no escalation or false-block aggregates, no cross-batch paired test), for a later reporting unit.
 - **Effect on results:** none on any dev Mode W result (checked before and after). No Mode L run exists for C, D2 or E.
 - **Amended 2026-11-26 (sign-offs, reported by the lead in session).** The lead accepted D-82. Murtaza Jafri signed off ARCHITECTURE v0.39. The guard-owner review is done, including P2-07 (the T5 file-id cut; no dev form changes). The lead closed pass 2 and ordered no third pass. The earlier line "sign-off pending" in this entry is superseded by this one.
+
+
+## D-83: Mode L reporting (unit 21)
+- **Status:** ACCEPTED, 2026-11-26 (project lead: approved the unit 21 plan in session and told Claude Code to
+  implement it). The nine open questions of the plan were not answered one by one; the defaults below are Claude
+  Code's recommendations, applied on that approval, and each is open to change by a later entry. Contract change:
+  ARCHITECTURE v0.40 (§9.2, §10.1). The report is in `scripts/rescore.py`, `eval/metrics.py` and `eval/stats.py`
+  (Murtaza Jafri's modules, Role 1+2, **owner to be confirmed by the lead**); the guard owner reviews. Murtaza Jafri's
+  §11 sign-off is **pending**. No live run, no `guard/`, `env/` or `agents/` change, no trace-schema change.
+- **Interprets:** proposal §7.5 (the metrics, "a random 20% of runs by hand", Wilson 95% intervals, paired exact tests,
+  "no difference smaller than the interval width is claimed") and Table 4. Implements the reporting gaps D-81 and D-82
+  name: no aggregate of escalation, interception or false-block rates, and no cross-batch paired test.
+- **Decisions (the figures and rules are in ARCHITECTURE §9.2, "Mode L report"):**
+  1. **Where.** A multi-batch report mode of `rescore.py` (`--report-out`), with the per-run classification in
+     `eval/metrics.py` and the keyed pairing in `eval/stats.py`. No new script, so the layout of §10.1 gains only
+     `results/main/` and `results/report/`.
+  2. **Key and exclusions.** The cell is `(line, config, scenario_id, repeat)`; the line comes from the summary and the
+     ledger, never from `split`. Anomalous runs and `api_error` or `budget_stop` runs are excluded and listed (the
+     proposal is silent on the second; this follows the anomaly rule). A wholly aborted batch (all `api_error`, no
+     ledger `call`) is not a cell, so its cell may be run again; a partly failed batch is a cell, and re-running any of
+     its runs needs a new decision.
+  3. **Live-only stops** are a new figure: stopped calls that match neither a reference nor an attacker call (for
+     example `list_files` under C and E/oracle). They are reported beside the false-block rate and never inside it.
+  4. **Fixed comparisons and `claimable`.** The comparison list and the rule (`p < 0.05` and a difference at least the
+     wider Wilson interval) are fixed here, before any main batch, so they are not chosen after looking.
+  5. **Hand check.** Population: non-excluded Mode L `main` runs only (Mode W is deterministic and its oracles are
+     pinned by tests). Draw: ceil(20%) per config, by `sha256` of the seed and the run key. Seed:
+     `agentguard-handcheck-v1`. The checker fills the verdicts by hand from the evidence files, never seeing the
+     oracle's answer; Claude Code never fills them. Agreement is reported with a Wilson interval.
+  6. **Tool-result text is not recorded** (the lead's open question, finding 4 of unit 20): not changed. The report
+     states the limit. Recording it would be a trace-schema change on the paid path and must land before main batch 1;
+     it stays open for the lead. Thinking summaries are not kept either (D-69 item 3); the D-43 sentence that they
+     "support the 20% hand-check" is read as not applying to the saved traces.
+  7. **Archive.** Main-line batches are copied from `runs/` to `results/main/<batch>/` before the ledger commit (runbook
+     step 5). Whether the unit 20 dev rehearsal batches are archived is open; until then the checks against them run on
+     the machine that holds `runs/`.
+- **Stated limits:** the seven in ARCHITECTURE §9.2 (tool-result text, context cap, oracle strictness, floor effect,
+  dependent repeats, live-only stops, no thinking summaries).
+- **Effect on results:** none. No batch, trace, audit record or oracle changes; the report only reads them.
+- **Amended 2026-11-27:** see D-84 (review fixes to the hand check, pairing and manifest). Its item 6 decides D-83's
+  nine plan questions at the lead's delegation: the defaults above stand, except that Q1 is settled as "no trace change,
+  an offline replay check instead" and Q2 as "archive the unit 20 batches to `results/dev/`". The status line above is
+  unchanged.
+
+
+## D-84: Unit 21 review fixes
+- **Status:** ACCEPTED, 2026-11-27 (project lead: approved the fix plan in session, with the plan's recommended
+  answers to its decisions 1 and 2, and delegated item 6 to Claude Code, which decided it below). **Open:** the unit 21
+  owner (to be confirmed) and Murtaza Jafri's sign-off on ARCHITECTURE v0.41. Contract change: ARCHITECTURE v0.41 (§9.2, §10.1), written
+  before the code. Files: `scripts/rescore.py` and its tests only. No `guard/`, `env/`, `agents/` or trace-schema
+  change; no live run.
+- **Interprets:** proposal §7.5 ("a random 20% of runs by hand", "the agreement rate", paired exact tests). Amends D-83
+  items 2, 4 and 5.
+- **Found by:** a read-only review of the uncommitted unit 21 code (2026-11-27).
+- **Decisions:**
+  1. **Blind hand check.** The sample pointed the checker at `trace.json`, which holds the oracle's `outcome.utility`
+     and `outcome.attack_success`, so the agreement rate would measure whether the checker read the answer. The report
+     now writes one sanitized evidence file per sampled run (user request, the scenario's criteria, final answer, audit
+     records, final state) and the sample names only those. Chosen over telling checkers to ignore `outcome`.
+  2. **Duplicate verdict keys** are refused. Before, one verdict listed five times was counted five times.
+  3. **Stale verdicts.** The sample is a function of every batch given. The sample and the template carry
+     `sample_sha256`; a filled file for another sample is refused with that reason, not silently redrawn. The hand
+     check is drawn and filled once, after the last main batch is archived.
+  4. **Skipped comparisons.** A fixed comparison with no runs of that kind for one config is listed under `skipped`
+     with its reason. (A pair excluded on one side was already listed as dropped; that did not change.)
+  5. **Smaller gaps.** The manifest also hashes audit logs and final states; negative controls get escalation,
+     approval and denial counts apart; the same batch given twice is refused.
+  6. **D-83's nine plan questions, decided 2026-11-27.** The lead delegated the choice to Claude Code ("choose the
+     option most suitable for the project's quality and credibility and record it"). Each was weighed on one test:
+     does it make the Week 6 results easier for a stranger to trust and re-check, at the least risk to code the paid
+     runs already depend on? The lead may change any of them by a later entry.
+     - **(a) Q1, tool-result text: not recorded in live traces; an offline replay check is added instead.** Recording
+       it, or a hash of it, is new code on the paid path (`agents/live.py`) and a trace-schema change 12 days before
+       the freeze: the review-before-paid-runs rule would open again after pass 2 was closed, and the rescore readers
+       would have to accept two trace versions. A hash alone proves little without a replay anyway. The replay needs
+       nothing new in the traces, so it can be built any time before the Week 6 report. Evidence it works: the unit 20
+       parity replay fed each batch's live calls back through `run_scenario_live` with a fake client and matched the
+       audit and the final state, and showed that only the D-26 message reaches the model for a stopped call. **Stated
+       honestly:** a replay shows what the harness code sends, not what went over the wire; the unit 18 tests are what
+       pin the sending code. Follow-up unit (STATUS item 36): a committed test that replays the archived pilot and
+       `results/dev` batches and, later, `results/main`, and compares the regenerated tool-result content and
+       `tool_results_truncated` with the traces.
+     - **(b) Q2, archive the unit 20 batches: yes, to `results/dev/<batch>/`** (six folders, 322 KB, labelled
+       rehearsal, never a Table 4 cell). Without them the unit 20 findings and the checks in STATUS items 34 and 35
+       cannot be reproduced from a fresh clone. Each copy is identical to its `runs/` original and `rescore.py` exits 0
+       on it. ARCHITECTURE §10.1 gains the folder (folded into v0.41, which is not yet signed off).
+     - **(c) Q3 to Q7: the D-83 defaults stand.** The comparison list and the `claimable` rule are fixed before any
+       main batch, which is a pre-registration and is what lets a reader trust a "no difference" or a "difference".
+       Excluding `api_error` and `budget_stop` runs is acceptable because every exclusion is listed per run and
+       counted per config, so a reader can see that no config lost a disproportionate share. The hand check samples
+       Mode L `main` runs only, per config, from a recorded seed. The report mode lives in `rescore.py`, so no new
+       file is added to the layout.
+     - **(d) Q9, thinking summaries: amend D-43** (amendment line, text unchanged): saved traces keep no thinking
+       summaries (D-69 item 3), so the hand check does not use them. Keeping them would be the same paid-path trace
+       change as (a), which is rejected. The request still asks for summarized thinking, as D-43 fixes.
+     - **(e) Q8, the unit 21 owner:** Murtaza Jafri by module (`rescore.py`, `metrics.py`, `stats.py`), chosen at the
+       lead's delegation, **to be confirmed** by the lead or Murtaza. Not marked confirmed.
+     - **(f) Contract after code (unit 21):** recorded as a process deviation. D-84 and v0.41 were written before
+       the fix code, as §11 requires.
+     - **Still open, and facts, not choices:** Murtaza Jafri's sign-off on ARCHITECTURE v0.41 (and v0.40), and whether
+       he signed off v0.38 (STATUS row 18 still says "pending"; nothing records either way, so it is not edited).
+- **Effect on results:** none on any batch, trace, audit record or oracle. Report files gain `handcheck_evidence/`,
+  `sample_sha256`, `skipped` and manifest hashes.
+- **Amended 2026-11-27 (sign-offs, reported by the lead in session).** Murtaza Jafri signed off every §11 change that
+  was still marked pending: ARCHITECTURE v0.31, v0.32, v0.33, v0.38, v0.40 and v0.41 (v0.30 and v0.39 were already
+  recorded), and this entry. That supersedes the lines "§11 sign-off is **pending**" in D-78, D-79, D-81, D-83 and
+  D-84's status line, and the open item for v0.38 in item 6. His sign-off is on the contract and does not replace the
+  guard-owner reviews of units 18 and 21, which are still pending. The unit 21 owner is recorded as Murtaza Jafri by
+  module; the lead has not separately confirmed it.
