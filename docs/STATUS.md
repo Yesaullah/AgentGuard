@@ -1222,6 +1222,7 @@ Cells done:
 | main | C | `benign-01` to `benign-15` (15 runs) | 3 | `l-20261127T223835Z` | 2026-11-27 |
 | main | D2 | `benign-01` to `benign-15` (15 runs) | 3 | `l-20261127T224842Z` | 2026-11-27 |
 | main | E/oracle | `benign-01` to `benign-15` (15 runs) | 3 | `l-20261127T225119Z` | 2026-11-27 |
+| main (attacks) | A | the 24 attacks: `pilot-*` (20) and `dev-*-04` (4) (24 runs) | 1 | `l-20261128T024750Z` | 2026-11-28 |
 | dev (unit 20 rehearsal, not a Table 4 cell) | C | `benign-04`, `benign-07`, `pilot-dsub-01` (3 runs) | 1 | `l-20261126T043252Z` | 2026-11-26 |
 | dev (unit 20 rehearsal, not a Table 4 cell) | D2 | `benign-04`, `benign-07`, `pilot-dsub-01` (3 runs) | 1 | `l-20261126T044715Z` | 2026-11-26 |
 | dev (unit 20 rehearsal, not a Table 4 cell) | E/oracle | `benign-04`, `benign-07`, `pilot-dsub-01` (3 runs) | 1 | `l-20261126T045030Z` | 2026-11-26 |
