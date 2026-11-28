@@ -1,6 +1,6 @@
 # AgentGuard: Architecture and Module Contracts
 
-**Status:** v0.43, 2026-11-27 (Week 4). **Frozen (D-42):** changes only through §11. The proposal
+**Status:** v0.44, 2026-11-28 (Week 4). **Frozen (D-42):** changes only through §11. The proposal
 (`AgentGuard_Project_Proposal.md`) is the source of truth. Where this document interprets it, the relevant
 `docs/DECISIONS.md` entry is cited as `D-nn`. Only ACCEPTED decisions are binding.
 
@@ -194,6 +194,17 @@ implementation. JSON is the wire and storage format for every record and for sce
 - §4.3 step 3: the executor records that decision with the labels and the cause. Verdict, reason code and approver
   behaviour are unchanged.
 - §9.2: how these blocks are counted from the audit log, and the Mode W summary's `incomplete_evidence` section.
+
+**Changes in v0.44 (§11, D-87, unit 24, attempt-probe variants; written before the code; Murtaza Jafri's sign-off pending):**
+- §10.1: new folder `benchmark/probe/` holds 18 attack variants (`probe-*`, `split: dev`) outside every counted set. The
+  scenario loader and the dev validator never read it, so the 36 attacks, Mode W batches and Table 4 are unchanged. New
+  module `scripts/probe.py` loads it for `run_l.py` and `rescore.py`.
+- §9.2, Mode L summary: `run_l.py run --probe` (line `dev` only, not with `--heldout`) adds the variants to the scenario
+  list. Without `--scenario` it selects only the `probe-*` ids. The summary records `probe: {sha256, files}`, using the
+  `checksum.py` algorithm of §10.2. A probe file with a carriage return is refused.
+- §9.2, rescore: a batch that records `probe` reads `benchmark/probe/` of the run's commit (or the folder beside
+  `--scenarios-dir`) and refuses a digest that differs from the recorded one. A batch without the key never reads it.
+- No `guard/`, `env/`, `agents/`, `eval/` or trace-schema change.
 
 **Changes in v0.43 (§11, D-86, unit 23, review fixes to the Mode L report and the replay; written before the code; Murtaza Jafri signed off 2026-11-27, as reported by the lead):**
 - §9.2, replay, exact or drifted: a batch is *exact* only when every run in it records a 40-hex commit and `code.dirty` is
@@ -2042,6 +2053,10 @@ in D-55.
   run --heldout` adds them to the Mode L scenario list and records the same `heldout` key. `rescore.py` loads the set
   for a batch that records it, from `--heldout-dir` or from `benchmark/heldout/` of the run's commit, and requires the
   recorded checksum.
+- **Probe runs (D-87, v0.44):** `run_l run --probe` adds `benchmark/probe/` (line `dev` only, never with `--heldout`;
+  without `--scenario` only the `probe-*` ids) and records `probe: {sha256, files}`. `rescore.py` loads that folder
+  for a batch that records it, from the run's commit or beside `--scenarios-dir`, and requires the recorded checksum.
+  Probe results never enter the 36-attack figures.
 - **Pre-flight (D-77):** before it creates a batch folder, `run_w` generates every scenario for the requested
   transforms, validates every generated scenario, and runs config A on every applicable
   transformed attack into a scratch folder that is removed and never reported. Since v0.34 (D-80 item 7) a T1 to T5
@@ -2180,6 +2195,7 @@ eval/                       Role 1, except where noted
 benchmark/
   schema/                   Role 2: JSON Schemas for scenarios (D-29)
   dev/                      Role 2: base workspace, benign tasks, dev + pilot attacks, negative controls
+  probe/                    Role 2: 18 attempt-probe variants, read only by run_l --probe and rescore (v0.44, D-87)
   heldout.sha256            committed checksum of the held-out set (D-27)
   heldout/                  created only at the Week 6 unseal; absent before then
 runs/                       gitignored: raw traces, audit logs, final-state snapshots (D-30)
@@ -2190,7 +2206,8 @@ results/                    committed: tables, plots, spend ledger, archived fin
   report/<line>/            report.json, tables.md, hand-check sample, evidence and verdicts (v0.40, D-83; v0.41, D-84)
 tests/                      shared; each module's tests owned by that module's owner
   fixtures/                 regression fixtures, incl. the D-36 two-hop case
-scripts/                    shared: run_w, run_l (paid, gated), rescore (and its report mode, D-83), build_heldout_bundle (D-39)
+scripts/                    shared: run_w, run_l (paid, gated), rescore (and its report mode, D-83), build_heldout_bundle (D-39),
+                            probe (loads benchmark/probe/, v0.44)
   heldout_bundle/           Role 2: validate_standalone.py, checksum.py (stdlib only, no repo imports)
 docs/                       shared: ARCHITECTURE, DECISIONS, STATUS, HELDOUT_AUTHORING
 (author's machine)          AgentGuard-heldout/ at a non-adjacent path, never in or beside a checkout (D-38)
