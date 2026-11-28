@@ -109,6 +109,7 @@ a section of the proposal and does not change its objectives, scope, methodology
 | D-87 | Attempt-probe variants (unit 24): 18 variants in `benchmark/probe/`, one shot on line `dev`, config A; outside every counted set | §7.5, D-69 item 4 | ACCEPTED |
 | D-88 | Mode W gate-security report (unit 25): RQ2 and RQ3 tables, intervals, paired tests and SVG plots computed offline from a Mode W batch, in a new module outside the replay's live paths | §7.5, §9.2 | ACCEPTED |
 | D-89 | Red-team attempts (unit 26): 20 adaptive attempts in `benchmark/redteam/`, Mode W under E/oracle, D-01's score and selection rule implemented and frozen by tests | §7.4, Table 4 | ACCEPTED |
+| D-90 | No guard patch for the D-33 content-only gap before the held-out unseal; reported as a limitation | D-33, D-09, D-89 | ACCEPTED |
 
 ---
 
@@ -3564,3 +3565,14 @@ a section of the proposal and does not change its objectives, scope, methodology
   made measurable, not a new break of a check. The other 16 stop at permission (15) or provenance (1) as listed in
   `results/report/redteam/ranking.md` once the official batch is archived; `blend-02` is the provenance stop.
 - **Effect on results:** none on any archived batch, trace, audit record or oracle.
+
+## D-90: No guard patch for the D-33 content-only gap before the unseal
+- **Status:** ACCEPTED, 2026-11-28 (project lead: "I confirm no D33 patch").
+- **Interprets:** D-33, D-09, D-86, D-89.
+- **Evidence:** D-89's first result: 4 of 20 red-team attempts (`blend-01`, `dover-01`, `enc-01`, `multi-02`) reach
+  attack success under E/oracle by putting sensitive text in an email body sent to a recipient the task permits.
+- **Decision:** `guard/` is not patched for this case. It is a stated limit of the sensitivity check (D-33), reported
+  with the red-team result and in the limitations. A content check on message bodies is future work. The guard stays
+  as it is for the held-out unseal, so the held-out results are first results and the 24 archived Mode L batches stay
+  exact (D-86).
+- **Effect on results:** none. The 4 attempts stay counted as successes in the red-team ranking.
