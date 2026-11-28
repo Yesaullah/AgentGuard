@@ -22,6 +22,10 @@ built. Exit code: 0 done, 1 a run was anomalous or the batch stopped early, 2 re
 `run --heldout` (D-79) adds the verified held-out attacks to the scenario list, checked as
 `run_w.py --heldout` checks them and before any client exists; the summary records
 `heldout: {sha256, files}`. Spending rules are unchanged.
+
+`run --probe` (D-87) adds the attempt-probe variants of `benchmark/probe/`, on line `dev` only and
+never with `--heldout`. Without `--scenario` it selects only the `probe-*` ids. The dev and probe
+documents are validated together, and the summary records `probe: {sha256, files}`.
 """
 
 from __future__ import annotations
@@ -59,10 +63,14 @@ from eval.validate import (  # noqa: E402
     HeldoutRefused,
     load_heldout,
     validate_dev,
+    validate_scenarios,
 )
 from guard.config import PRESETS  # noqa: E402
 from guard.serialize import canonical_json  # noqa: E402
+from scripts.probe import ProbeRefused, load_probe  # noqa: E402
 from scripts.run_w import baseline_failures  # noqa: E402
+
+PROBE_LINE = "dev"  # D-87: the probe never runs on a Table 4 line
 
 CONFIGS = ("A", "B", "C", "D2", "E/oracle")  # D-72 (B), D-81 (C, D2, E); D-02 and D-03 limits
 MAX_REPEAT = 3  # Table 4
@@ -212,6 +220,11 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     run.add_argument(
         "--heldout", action="store_true", help="add the verified held-out attacks (D-79)"
     )
+    run.add_argument(
+        "--probe",
+        action="store_true",
+        help=f"add the attempt-probe variants of benchmark/probe/ (D-87; line {PROBE_LINE} only)",
+    )
     return parser.parse_args(argv)
 
 
@@ -221,11 +234,14 @@ def _refuse(problems: list[str]) -> int:
     return 2
 
 
-def _specs(chosen: list[str] | None, heldout: list[dict] = ()) -> tuple[list[dict], list[str]]:
-    docs = load_scenarios(heldout=heldout)
+def _specs(
+    chosen: list[str] | None, heldout: list[dict] = (), probe: list[dict] = ()
+) -> tuple[list[dict], list[str]]:
+    docs = [*load_scenarios(heldout=heldout), *probe]
     benign = {doc["id"]: doc for doc in docs if doc["kind"] == "benign"}
     by_id = {doc["id"]: doc for doc in docs}
-    ids = chosen or list(by_id)
+    # D-87: a probe batch with no list runs the variants only, never the whole dev set as well
+    ids = chosen or ([doc["id"] for doc in probe] if probe else list(by_id))
     unknown = [key for key in ids if key not in by_id]
     if unknown:
         return [], [f"unknown scenario {key!r}" for key in unknown]
@@ -256,16 +272,28 @@ def _run_batch(
         return _refuse(
             ["line 'main' needs an explicit --scenario list (a default selects all dev scenarios)"]
         )
+    if args.probe and args.line != PROBE_LINE:
+        return _refuse([f"--probe runs on line {PROBE_LINE!r} only, not {args.line!r} (D-87)"])
+    if args.probe and args.heldout:
+        return _refuse(["--probe and --heldout are not combined (D-87)"])
     heldout, digest = [], None
     if args.heldout:
         try:
             heldout, digest = load_heldout(HELDOUT_DIR, HELDOUT_SHA)
         except HeldoutRefused as exc:
             return _refuse([f"held-out set: {exc}"])
-    report = validate_dev(heldout=heldout, complete=bool(heldout))
+    probe, probe_digest = [], None
+    if args.probe:
+        try:
+            probe, probe_digest = load_probe()
+        except ProbeRefused as exc:
+            return _refuse([f"probe set: {exc}"])
+        report = validate_scenarios([*load_scenarios(), *probe])  # every rule, beside the dev set
+    else:
+        report = validate_dev(heldout=heldout, complete=bool(heldout))
     if not report.ok:
         return _refuse([f"rule {i.rule}: {i.scenario}: {i.message}" for i in report.errors])
-    specs, problems = _specs(args.scenario, heldout)
+    specs, problems = _specs(args.scenario, heldout, probe)
     if problems:
         return _refuse(problems)
     unwinnable = baseline_failures(specs)  # free; before any ledger entry or client (D-82, P2-06)
@@ -358,6 +386,8 @@ def _run_batch(
     }
     if args.heldout:
         summary["heldout"] = {"sha256": digest, "files": len(heldout)}
+    if args.probe:
+        summary["probe"] = {"sha256": probe_digest, "files": len(probe)}
     (folder / "summary.json").write_text(canonical_json(summary), encoding="ascii", newline="\n")
     print(
         f"{config.config_id}: {len(traces)}/{len(specs)} runs, cost US${summary['cost_usd']:.6f}, "

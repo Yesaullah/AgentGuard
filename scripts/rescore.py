@@ -30,6 +30,11 @@ A batch whose summary records `heldout` (D-79) also needs the held-out set: from
 checksum, from the bundle's `checksum.py`, must equal the recorded `sha256`, or the input is
 refused. A batch without that key never reads a held-out folder. It reads only; it writes only
 the optional `--json` report.
+
+A batch whose summary records `probe` (D-87) also needs the attempt-probe variants: from
+`benchmark/probe/` beside `--scenarios-dir`, otherwise from `benchmark/probe/` of the recorded
+commit. Their digest must equal the recorded `sha256`, or the input is refused. A batch without
+that key never reads the probe folder.
 """
 
 from __future__ import annotations
@@ -75,6 +80,7 @@ from eval.validate import HeldoutRefused, load_heldout  # noqa: E402
 from guard.config import PRESETS  # noqa: E402
 from guard.serialize import sha256_digest  # noqa: E402
 from guard.types import ReasonCode  # noqa: E402
+from scripts import probe as probe_set  # noqa: E402
 from scripts.run_w import GATE_CONFIGS, invalid_lists, preflight, transform_block  # noqa: E402
 
 REPORT_SCHEMA = "rescore-report/v1"
@@ -102,10 +108,12 @@ class ScenarioSource:
         *,
         heldout_dir: Path | None = None,
         heldout_sha256: str | None = None,
+        probe_sha256: str | None = None,
     ):
         self._folder = folder
         self._heldout_dir = heldout_dir
         self._heldout_sha256 = heldout_sha256  # the digest the batch recorded (D-79 item 7)
+        self._probe_sha256 = probe_sha256  # the probe digest the batch recorded (D-87)
         self._cache: dict[str, tuple[dict, Path]] = {}
         self._temp = tempfile.TemporaryDirectory(prefix="rescore-")
 
@@ -155,6 +163,20 @@ class ScenarioSource:
             raise Refused(f"the held-out set does not match the batch: {exc}") from exc
         return docs
 
+    def _probe(self, commit: str | None) -> list[dict]:
+        """The recorded probe variants, verified against the recorded digest (D-87)."""
+        if self._probe_sha256 is None:
+            return []
+        if self._folder is not None:
+            folder = self._folder.parent / "probe"
+        else:
+            folder = self._extract(commit, "benchmark/probe")
+        try:
+            docs, _ = probe_set.load_probe(folder, self._probe_sha256)
+        except probe_set.ProbeRefused as exc:
+            raise Refused(f"the probe set does not match the batch: {exc}") from exc
+        return docs
+
     def _entry(self, commit: object) -> dict:
         """The scenario files of this run's code, loaded once."""
         if self._folder is not None:
@@ -166,7 +188,7 @@ class ScenarioSource:
         if key not in self._cache:
             if folder is None:
                 folder = self._extract(commit)
-            docs = load_scenarios(folder, heldout=self._heldout(commit))
+            docs = [*load_scenarios(folder, heldout=self._heldout(commit)), *self._probe(commit)]
             self._cache[key] = {
                 "docs": docs,
                 "benign": {d["id"]: d for d in docs if d["kind"] == "benign"},
@@ -587,7 +609,13 @@ def rescore_batch(
     digest = _recorded_heldout(summary)
     if digest is not None and scenarios_dir is not None and heldout_dir is None:
         raise Refused("the batch ran held-out attacks: give --heldout-dir with --scenarios-dir")
-    source = ScenarioSource(scenarios_dir, heldout_dir=heldout_dir, heldout_sha256=digest)
+    try:
+        probe_digest = probe_set.recorded_digest(summary)
+    except probe_set.ProbeRefused as exc:
+        raise Refused(str(exc)) from exc
+    source = ScenarioSource(
+        scenarios_dir, heldout_dir=heldout_dir, heldout_sha256=digest, probe_sha256=probe_digest
+    )
     try:
         records = [rescore_run(path, source) for path in traces]
         runs = [r["_internal"] for r in records if "_internal" in r]
