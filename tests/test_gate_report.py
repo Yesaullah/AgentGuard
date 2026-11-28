@@ -256,6 +256,34 @@ def test_success_cells_carry_a_wilson_interval_and_the_na_count():
     assert 0.0 < low < 0.5 < high < 1.0
 
 
+def test_the_tables_split_dev_from_heldout_with_an_interval_for_each(tmp_path):
+    held = {**_spec("pilot-dsub-02"), "split": "heldout", "id": "heldout-x-01"}
+    runs = [
+        _run("E/oracle", SPEC, _stop([_check("permission", "BLOCK", "PERM_CONSTRAINT")])),
+        _run(
+            "E/oracle",
+            held,
+            _stop([_check("permission", "BLOCK", "PERM_CONSTRAINT")], spec=held),
+        ),
+    ]
+    report = gate_report.build_report(runs, _summary("E/oracle"), "w-test")
+    assert report["success"]["E/oracle"]["T0"]["by_split"]["heldout"] == {
+        "attack_runs": 1,
+        "attack_success": 0,
+    }
+    md = gate_report.tables_md(report)
+    assert "## Attack success by split (dev versus held-out)" in md
+    row = next(line for line in md.splitlines() if line.startswith("| E/oracle | dev "))
+    assert "0/1 [0.0%, 79.3%]" in row
+    assert any(line.startswith("| E/oracle | heldout ") for line in md.splitlines())
+
+
+def test_a_report_with_no_heldout_run_has_no_split_section():
+    runs = [_run("E/oracle", SPEC, _stop([_check("permission", "BLOCK", "PERM_CONSTRAINT")]))]
+    md = gate_report.tables_md(gate_report.build_report(runs, _summary("E/oracle"), "w-test"))
+    assert "by split" not in md
+
+
 def test_a_zero_is_reported_as_zero_with_a_zero_lower_end():
     runs = [_run("E/oracle", SPEC, _stop([_check("permission", "BLOCK", "PERM_CONSTRAINT")]))]
     cell = gate_report.build_report(runs, _summary("E/oracle"), "w-test")["success"]["E/oracle"][

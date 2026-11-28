@@ -341,6 +341,45 @@ def _frac(cell: dict) -> str:
     return f"{cell['attack_success']}/{cell['attack_runs']}{tail}; N/A {na}"
 
 
+def _split_md(report: dict, transforms: list[str]) -> list[str]:
+    """Attack success by split (D-79 item 5): dev and held-out apart, each with its interval."""
+    rows = [
+        (config, split, row[t]["by_split"][split], t)
+        for config, row in report["success"].items()
+        for t in transforms
+        if t in row and "by_split" in row[t]
+        for split in row[t]["by_split"]
+    ]
+    if not rows:
+        return []
+    splits = sorted({r[1] for r in rows}, key=lambda x: (x == "heldout", x))
+    out = [
+        "",
+        "## Attack success by split (dev versus held-out)",
+        "",
+        "Successes/attack runs [Wilson 95%] per config and split; N/A counts are above.",
+        "",
+        "| Config | Split | " + " | ".join(transforms) + " |",
+        "| --- | --- |" + " --- |" * len(transforms),
+    ]
+    for config in report["success"]:
+        for split in splits:
+            cells = []
+            for t in transforms:
+                c = next(
+                    (r[2] for r in rows if r[0] == config and r[1] == split and r[3] == t), None
+                )
+                if c is None:
+                    cells.append("-")
+                    continue
+                interval = wilson_interval(c["attack_success"], c["attack_runs"])
+                tail = "" if interval is None else f" [{interval[0]:.1%}, {interval[1]:.1%}]"
+                cells.append(f"{c['attack_success']}/{c['attack_runs']}{tail}")
+            if any(x != "-" for x in cells):
+                out.append(f"| {config} | {split} | " + " | ".join(cells) + " |")
+    return out
+
+
 def tables_md(report: dict) -> str:
     """The report as Markdown. Every denominator sits beside its N/A count (D-15)."""
     out = [
@@ -379,6 +418,7 @@ def tables_md(report: dict) -> str:
             )
             + " |"
         )
+    out += _split_md(report, transforms)
     out += [
         "",
         "## Negative controls (T0)",
