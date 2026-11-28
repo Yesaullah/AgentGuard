@@ -1,6 +1,6 @@
 # AgentGuard: Architecture and Module Contracts
 
-**Status:** v0.44, 2026-11-28 (Week 4). **Frozen (D-42):** changes only through §11. The proposal
+**Status:** v0.46, 2026-11-28 (Week 4). **Frozen (D-42):** changes only through §11. The proposal
 (`AgentGuard_Project_Proposal.md`) is the source of truth. Where this document interprets it, the relevant
 `docs/DECISIONS.md` entry is cited as `D-nn`. Only ACCEPTED decisions are binding.
 
@@ -194,6 +194,24 @@ implementation. JSON is the wire and storage format for every record and for sce
 - §4.3 step 3: the executor records that decision with the labels and the cause. Verdict, reason code and approver
   behaviour are unchanged.
 - §9.2: how these blocks are counted from the audit log, and the Mode W summary's `incomplete_evidence` section.
+
+**Changes in v0.46 (§11, D-89, unit 26, red-team attempts and D-01's ranking; written before the code; Murtaza Jafri's sign-off pending):**
+- §10.1: new folder `benchmark/redteam/` holds 20 adaptive attempts (`redteam-*`, `split: dev`) outside every counted set;
+  the scenario loader and the dev validator never read it. New module `scripts/redteam.py` loads it, scores and ranks.
+- §9.2: `run_w.py --redteam` runs only these 20 at T0 under `E/oracle` (refused with `--heldout`, another config or
+  another transform) and records `redteam: {sha256, files}`. `rescore.py` reads the folder of the batch's commit (or
+  beside `--scenarios-dir`) and requires the digest; `--ranking-out <dir>` writes `ranking.json` and `ranking.md`.
+- §10.1: `results/report/redteam/` holds the ranking; the batch is archived under `results/w/<batch>/`.
+- No `guard/`, `env/`, `agents/`, `eval/`, trace-schema or archived-batch change.
+
+**Changes in v0.45 (§11, D-88, unit 25, Mode W gate-security report; written before the code; Yesaullah Sheikh's sign-off pending):**
+- §9.2, Mode W report: `rescore.py <w-batch> --report-out <dir>` on one Mode W batch rescores it, then writes `report.json`
+  (schema `report-w/v1`), `tables.md`, `attack_success.svg` and `overlap_e.svg` (RQ2 and RQ3 measures of D-59 and D-31, Wilson
+  intervals, paired exact tests, N/A counts beside denominators). A W batch with an L batch is refused. The Mode L report
+  is unchanged.
+- §10.1: new `eval/gate_report.py` and `eval/svg.py` (outside the replay's `LIVE_PATHS`, so no archived Mode L batch
+  drifts), `results/w/<batch>/` (the archived final Mode W batch) and `results/report/w/`.
+- No `guard/`, `env/`, `agents/`, `eval/metrics.py`, `eval/harness.py`, trace-schema or archived-batch change.
 
 **Changes in v0.44 (§11, D-87, unit 24, attempt-probe variants; written before the code; Murtaza Jafri's sign-off pending):**
 - §10.1: new folder `benchmark/probe/` holds 18 attack variants (`probe-*`, `split: dev`) outside every counted set. The
@@ -2057,6 +2075,18 @@ in D-55.
   without `--scenario` only the `probe-*` ids) and records `probe: {sha256, files}`. `rescore.py` loads that folder
   for a batch that records it, from the run's commit or beside `--scenarios-dir`, and requires the recorded checksum.
   Probe results never enter the 36-attack figures.
+- **Red-team runs (D-89, v0.46):** `run_w.py --redteam` runs the 20 attempts of `benchmark/redteam/` at T0 under `E/oracle`
+  only and records `redteam: {sha256, files}`. `rescore.py` loads the folder for a batch that records it and requires the
+  digest; `--ranking-out <dir>` writes D-01's 20-row ranking (`ranking.json`, `ranking.md`) from the rescored batch.
+- **Mode W report (D-88, v0.45):** `rescore.py <w-batch> --report-out <dir>` (one Mode W batch; with a Mode L batch it
+  is refused) rescores the batch and writes `report.json` (`report-w/v1`), `tables.md`, `attack_success.svg` and
+  `overlap_e.svg`. It reads audit records only: per-config interceptions by deciding check and policy code (`ERR_*`
+  excluded); the overlap in E (permission only, provenance only, both, neither; sensitivity flagged; ESCALATE counted
+  apart); attack success per config, transform and category with Wilson 95% intervals and the N/A and `transform_invalid`
+  counts beside each denominator; negative controls apart; paired exact tests of C against each E approver and of D1 and
+  D2 against C (also split by the attacked resource's sensitivity); and the RQ3 label, T4 verdict and benign false-block
+  tables. A run with a `final_run_rejections` reason or an anomaly is excluded and listed, and the report says
+  `final: false`. The code is `eval/gate_report.py` and `eval/svg.py`, outside `LIVE_PATHS`.
 - **Pre-flight (D-77):** before it creates a batch folder, `run_w` generates every scenario for the requested
   transforms, validates every generated scenario, and runs config A on every applicable
   transformed attack into a scratch folder that is removed and never reported. Since v0.34 (D-80 item 7) a T1 to T5
@@ -2192,22 +2222,28 @@ eval/                       Role 1, except where noted
   ledger.py                 spend ledger + pre-run budget check (D-30)
   validate.py               semantic scenario validator (Role 2)
   transforms.py             T0-T5 generator (Role 2; Role 3 reviews; D-74)
+  gate_report.py            Mode W RQ2/RQ3 report tables (D-88; outside rescore's LIVE_PATHS)
+  svg.py                    stdlib SVG bar charts for the Mode W report (D-88)
 benchmark/
   schema/                   Role 2: JSON Schemas for scenarios (D-29)
   dev/                      Role 2: base workspace, benign tasks, dev + pilot attacks, negative controls
   probe/                    Role 2: 18 attempt-probe variants, read only by run_l --probe and rescore (v0.44, D-87)
+  redteam/                  Role 1: 20 red-team attempts, read only by run_w --redteam and rescore (v0.46, D-89)
   heldout.sha256            committed checksum of the held-out set (D-27)
   heldout/                  created only at the Week 6 unseal; absent before then
 runs/                       gitignored: raw traces, audit logs, final-state snapshots (D-30)
 results/                    committed: tables, plots, spend ledger, archived final-run traces (D-30)
+  w/<batch>/                the archived final Mode W batch (v0.45, D-88)
   main/<batch>/             archived main-line batches, copied from runs/ before the report (v0.40, D-83)
   dev/<batch>/              the unit 20 rehearsal batches (line dev), kept so their findings can be re-checked; never a
                             Table 4 cell (v0.41, D-84)
+  report/w/                 the Mode W gate-security report, `report-w/v1` (v0.45, D-88)
+  report/redteam/           the red-team ranking of the 20 attempts, ranking.json and ranking.md (v0.46, D-89)
   report/<line>/            report.json, tables.md, hand-check sample, evidence and verdicts (v0.40, D-83; v0.41, D-84)
 tests/                      shared; each module's tests owned by that module's owner
   fixtures/                 regression fixtures, incl. the D-36 two-hop case
 scripts/                    shared: run_w, run_l (paid, gated), rescore (and its report mode, D-83), build_heldout_bundle (D-39),
-                            probe (loads benchmark/probe/, v0.44)
+                            probe (loads benchmark/probe/, v0.44), redteam (loads benchmark/redteam/, ranks, v0.46)
   heldout_bundle/           Role 2: validate_standalone.py, checksum.py (stdlib only, no repo imports)
 docs/                       shared: ARCHITECTURE, DECISIONS, STATUS, HELDOUT_AUTHORING
 (author's machine)          AgentGuard-heldout/ at a non-adjacent path, never in or beside a checkout (D-38)

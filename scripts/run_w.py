@@ -19,6 +19,11 @@ values (RQ3; D-31, D-75 item 7).
 before a batch folder exists. The summary then records `heldout: {sha256, files}` and each
 transform block with a held-out run gains `by_split`. Without the flag nothing held out is read.
 
+`--redteam` (D-89) runs only the 20 red-team attempts of `benchmark/redteam/`, at T0, under
+`E/oracle`
+(D-01); it refuses `--heldout`, another config and another transform. The summary then records
+`redteam: {sha256, files}`. Without the flag nothing red-team is read.
+
 Exit code: 0 when no run is anomalous, 1 when one is or a pair is `transform_invalid` (D-80 item 7),
 2 when the scenario set does not validate.
 """
@@ -63,9 +68,11 @@ from guard.canonical import CanonicalizationError, canonicalize  # noqa: E402
 from guard.config import PRESETS  # noqa: E402
 from guard.serialize import canonical_json  # noqa: E402
 from guard.types import VALUE_KINDS  # noqa: E402
+from scripts.redteam import RedteamRefused, load_redteam  # noqa: E402
 
 CONFIGS = tuple(PRESETS)  # A, B, C, D1, D2, E/oracle, E/deny, E/approve
 SUMMARY_SCHEMA = "run-w-summary/v3"
+REDTEAM_CONFIG = "E/oracle"  # D-01: the attempts are scored under E with the oracle approver
 GATE_CONFIGS = frozenset({"C", "D1", "D2", "E/oracle", "E/deny", "E/approve"})  # D-74 item 4
 LABELS = ("trusted", "untrusted", "unknown")
 
@@ -420,7 +427,34 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="add the verified held-out attacks (Week 6 unseal only; D-79)",
     )
+    parser.add_argument(
+        "--redteam",
+        action="store_true",
+        help="run only the red-team attempts of benchmark/redteam/ under E/oracle at T0 (D-89)",
+    )
     args = parser.parse_args(argv)
+
+    redteam, redteam_digest = [], None
+    if args.redteam:
+        problems = []
+        if args.heldout:
+            problems.append("--redteam and --heldout are not combined (D-89)")
+        if args.config not in (list(CONFIGS), [REDTEAM_CONFIG]):
+            problems.append(f"--redteam runs under {REDTEAM_CONFIG} only (D-01, D-89)")
+        if args.transforms not in (list(TRANSFORMS), ["T0"]):
+            problems.append("--redteam runs at T0 only (D-89)")
+        try:
+            redteam, redteam_digest = load_redteam()
+        except RedteamRefused as exc:
+            problems.append(f"red-team set: {exc}")
+        if not problems:
+            report = validate_scenarios([*load_scenarios(), *redteam])
+            problems = [f"rule {i.rule}: {i.scenario}: {i.message}" for i in report.errors]
+        if problems:
+            for problem in problems:
+                print(f"refused: {problem}", file=sys.stderr)
+            return 2
+        args.config, args.transforms = [REDTEAM_CONFIG], ["T0"]
 
     heldout, digest = [], None
     if args.heldout:
@@ -437,6 +471,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     docs = load_scenarios(heldout=heldout) if heldout else load_scenarios()
+    if args.redteam:  # the attempts and the benign tasks they borrow; nothing else runs (D-89)
+        docs = [d for d in docs if d["kind"] == "benign"] + redteam
+    run_docs = redteam if args.redteam else docs
     benign = {doc["id"]: doc for doc in docs if doc["kind"] == "benign"}
     transforms = [t for t in TRANSFORMS if t in args.transforms]
     generated = generate_all(docs, transforms)
@@ -474,7 +511,7 @@ def main(argv: list[str] | None = None) -> int:
     code = _code()
     configs = {}
     for config_id in args.config:
-        pairs, na = plan_runs(docs, config_id, transforms, generated)
+        pairs, na = plan_runs(run_docs, config_id, transforms, generated)
         folder = batch / config_id.replace("/", "-")
         configs[config_id] = _run_config(
             config_id, pairs, specs, values, na, folder, clock, code, invalid
@@ -488,6 +525,8 @@ def main(argv: list[str] | None = None) -> int:
     }
     if args.heldout:
         summary["heldout"] = {"sha256": digest, "files": len(heldout)}
+    if args.redteam:
+        summary["redteam"] = {"sha256": redteam_digest, "files": len(redteam)}
     (batch / "summary.json").write_text(canonical_json(summary), encoding="ascii", newline="\n")
 
     anomalous = 0
