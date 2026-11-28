@@ -77,7 +77,7 @@ from eval.transforms import (  # noqa: E402
     TransformInvalid,
     generate_all,
 )
-from eval.validate import HeldoutRefused, load_heldout  # noqa: E402
+from eval.validate import DEV_DIR, HeldoutRefused, load_heldout  # noqa: E402
 from guard.config import PRESETS  # noqa: E402
 from guard.serialize import sha256_digest  # noqa: E402
 from guard.types import ReasonCode  # noqa: E402
@@ -2014,7 +2014,13 @@ def build_w_report(
             )
         )
     summary = json.loads((batch / "summary.json").read_text(encoding="ascii"))
-    return gate_report.build_report(internals, summary, batch.name)
+    folder = scenarios_dir if scenarios_dir is not None else DEV_DIR
+    styles = {
+        d["id"]: d["request_style"]
+        for d in load_scenarios(folder)
+        if d["kind"] == "benign" and "request_style" in d
+    }
+    return gate_report.build_report(internals, summary, batch.name, styles)
 
 
 def _w_charts(report: dict) -> dict[str, str]:

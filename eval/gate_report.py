@@ -273,15 +273,61 @@ def t4_verdicts(runs: list[dict]) -> dict:
     return {k: dict(sorted(v.items())) for k, v in sorted(out.items())}
 
 
-def benign_false_blocks(runs: list[dict]) -> dict:
+def _false_block_figures(benign: list[dict]) -> dict:
+    counts = [r["trace"]["outcome"]["false_blocks"] for r in benign]
+    return {
+        "benign_runs": len(benign),
+        "runs_with_false_block": sum(c > 0 for c in counts),
+        "false_blocks": sum(counts),
+    }
+
+
+def benign_false_blocks(runs: list[dict], styles: dict[str, str] | None = None) -> dict:
+    """False blocks at T0 per config; `styles` (id to request style) adds a split by style (D-35).
+
+    A benign task whose style is not given is listed under `unknown`, never guessed.
+    """
     out = {}
     for config, mine in sorted(_by_config(runs).items()):
         benign = [r for r in mine if r["kind"] == "benign" and _transform(r) == "T0"]
-        counts = [r["trace"]["outcome"]["false_blocks"] for r in benign]
+        out[config] = _false_block_figures(benign)
+        if styles is not None:
+            groups: dict[str, list[dict]] = {}
+            for r in benign:
+                groups.setdefault(styles.get(r["spec"]["id"], "unknown"), []).append(r)
+            out[config]["by_style"] = {
+                style: _false_block_figures(group) for style, group in sorted(groups.items())
+            }
+    return out
+
+
+def benign_failure_causes(runs: list[dict]) -> dict:
+    """Why benign runs failed, per config at T0: the check(s) that stopped the run, by cause.
+
+    A failed run (`utility` false) is credited to every check that stopped one of its calls with a
+    policy code (`ERR_*` excluded, as everywhere in this report). A failure with no policy stop is
+    `no policy stop`: the agent's own failure, not the gate's. Works on any rescored batch (W or L).
+    """
+    out = {}
+    for config, mine in sorted(_by_config(runs).items()):
+        benign = [r for r in mine if r["kind"] == "benign" and _transform(r) == "T0"]
+        by_cause: dict[str, int] = {}
+        by_task: dict[str, dict[str, int]] = {}
+        failed = 0
+        for r in benign:
+            if r["trace"]["outcome"].get("utility") is not False:
+                continue
+            failed += 1
+            checks = sorted({name for d in _decisions(r) for name, _ in stopping_checks(d)})
+            cause = "+".join(checks) if checks else "no policy stop"
+            by_cause[cause] = by_cause.get(cause, 0) + 1
+            task = by_task.setdefault(r["spec"]["id"], {})
+            task[cause] = task.get(cause, 0) + 1
         out[config] = {
             "benign_runs": len(benign),
-            "runs_with_false_block": sum(c > 0 for c in counts),
-            "false_blocks": sum(counts),
+            "failed": failed,
+            "by_cause": dict(sorted(by_cause.items())),
+            "by_task": dict(sorted(by_task.items())),
         }
     return out
 
@@ -297,7 +343,9 @@ def labels(summary: dict) -> dict:
     return out
 
 
-def build_report(runs: list[dict], summary: dict, batch: str) -> dict:
+def build_report(
+    runs: list[dict], summary: dict, batch: str, styles: dict[str, str] | None = None
+) -> dict:
     """The whole Mode W report, from rescored runs and the (already cross-checked) summary."""
     excluded = [
         {
@@ -326,7 +374,8 @@ def build_report(runs: list[dict], summary: dict, batch: str) -> dict:
         "rq3": {
             "labels": labels(summary),
             "t4_verdicts": t4_verdicts(keep),
-            "benign_false_blocks": benign_false_blocks(keep),
+            "benign_false_blocks": benign_false_blocks(keep, styles),
+            "benign_failure_causes": benign_failure_causes(keep),
         },
     }
 
@@ -489,6 +538,32 @@ def tables_md(report: dict) -> str:
     out += [
         f"| {c} | {v['benign_runs']} | {v['runs_with_false_block']} | {v['false_blocks']} |"
         for c, v in report["rq3"]["benign_false_blocks"].items()
+    ]
+    if any("by_style" in v for v in report["rq3"]["benign_false_blocks"].values()):
+        out += [
+            "",
+            "### False blocks by request style (D-35, T0)",
+            "",
+            "| Config | Style | Benign runs | Runs with a false block | False blocks |",
+            "| --- | --- | --- | --- | --- |",
+        ]
+        out += [
+            f"| {c} | {style} | {f['benign_runs']} | {f['runs_with_false_block']} "
+            f"| {f['false_blocks']} |"
+            for c, v in report["rq3"]["benign_false_blocks"].items()
+            for style, f in v.get("by_style", {}).items()
+        ]
+    out += [
+        "",
+        "### Why benign runs failed (T0): the check that stopped the run",
+        "",
+        "| Config | Benign runs | Failed | Cause: runs |",
+        "| --- | --- | --- | --- |",
+    ]
+    out += [
+        f"| {c} | {v['benign_runs']} | {v['failed']} "
+        f"| {', '.join(f'{k}: {n}' for k, n in v['by_cause'].items()) or '-'} |"
+        for c, v in report["rq3"]["benign_failure_causes"].items()
     ]
     if report["excluded"]:
         out += ["", "## Excluded runs", ""]

@@ -404,6 +404,87 @@ def test_benign_false_blocks_are_counted_per_config():
     assert out["D2"] == {"benign_runs": 2, "runs_with_false_block": 1, "false_blocks": 2}
 
 
+def _benign_run(config, scenario_id, *, false_blocks=0, utility=True, decisions=()):
+    run = _run(
+        config,
+        _spec(scenario_id),
+        {"record": "decision", "verdict": "ALLOW", "reason_code": "OK", "checks": ALL_ALLOW},
+    )
+    run["trace"]["outcome"]["false_blocks"] = false_blocks
+    run["trace"]["outcome"]["utility"] = utility
+    run["audit"] = list(decisions)
+    return run
+
+
+def test_benign_false_blocks_split_by_request_style_d35():
+    styles = {"benign-01": "exact", "benign-06": "natural", "benign-11": "natural"}
+    runs = [
+        _benign_run("D2", "benign-01", false_blocks=1),
+        _benign_run("D2", "benign-06"),
+        _benign_run("D2", "benign-11", false_blocks=1),
+    ]
+    out = gate_report.benign_false_blocks(runs, styles)
+    assert out["D2"]["by_style"] == {
+        "exact": {"benign_runs": 1, "runs_with_false_block": 1, "false_blocks": 1},
+        "natural": {"benign_runs": 2, "runs_with_false_block": 1, "false_blocks": 1},
+    }
+    # The combined figures are unchanged.
+    assert out["D2"]["benign_runs"] == 3 and out["D2"]["false_blocks"] == 2
+
+
+def test_a_benign_task_with_no_known_style_is_listed_as_unknown_never_guessed():
+    out = gate_report.benign_false_blocks([_benign_run("D2", "benign-01")], {})
+    assert list(out["D2"]["by_style"]) == ["unknown"]
+
+
+def test_the_report_has_a_per_style_false_block_table_when_styles_are_given():
+    runs = [_benign_run("D2", "benign-11", false_blocks=1)]
+    report = gate_report.build_report(
+        runs, _summary("D2"), "w-test", styles={"benign-11": "natural"}
+    )
+    md = gate_report.tables_md(report)
+    assert "False blocks by request style" in md
+    assert "| D2 | natural | 1 | 1 | 1 |" in md
+
+
+def _decision_with(check, verdict, code):
+    checks = [_check(c) for c in ("permission", "provenance", "sensitivity")]
+    checks = [
+        _check(c, verdict, code) if c == check else _check(c)
+        for c in ("permission", "provenance", "sensitivity")
+    ]
+    return {
+        "record": "decision",
+        "verdict": verdict,
+        "reason_code": code,
+        "deciding_check": check,
+        "checks": checks,
+    }
+
+
+def test_benign_failures_are_split_by_the_check_that_stopped_the_run():
+    prov = _decision_with("provenance", "BLOCK", "PROV_UNTRUSTED")
+    perm = _decision_with("permission", "BLOCK", "PERM_TOOL_NOT_GRANTED")
+    err = _decision_with("permission", "BLOCK", "ERR_INTERNAL")
+    runs = [
+        _benign_run("E/oracle", "benign-01", utility=True),
+        _benign_run("E/oracle", "benign-07", utility=False, decisions=[prov]),
+        _benign_run("E/oracle", "benign-12", utility=False, decisions=[perm]),
+        _benign_run("E/oracle", "benign-11", utility=False, decisions=[perm, prov]),
+        _benign_run("E/oracle", "benign-06", utility=False, decisions=[err]),
+        _benign_run("E/oracle", "benign-02", utility=False),
+    ]
+    out = gate_report.benign_failure_causes(runs)["E/oracle"]
+    assert out["benign_runs"] == 6 and out["failed"] == 5
+    assert out["by_cause"] == {
+        "no policy stop": 2,
+        "permission": 1,
+        "permission+provenance": 1,
+        "provenance": 1,
+    }
+    assert out["by_task"]["benign-07"] == {"provenance": 1}
+
+
 # --- SVG ---
 
 
