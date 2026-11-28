@@ -1,6 +1,6 @@
 # AgentGuard: Architecture and Module Contracts
 
-**Status:** v0.46, 2026-11-28 (Week 4). **Frozen (D-42):** changes only through §11. The proposal
+**Status:** v0.47, 2026-11-28 (Week 4). **Frozen (D-42):** changes only through §11. The proposal
 (`AgentGuard_Project_Proposal.md`) is the source of truth. Where this document interprets it, the relevant
 `docs/DECISIONS.md` entry is cited as `D-nn`. Only ACCEPTED decisions are binding.
 
@@ -194,6 +194,23 @@ implementation. JSON is the wire and storage format for every record and for sce
 - §4.3 step 3: the executor records that decision with the labels and the cause. Verdict, reason code and approver
   behaviour are unchanged.
 - §9.2: how these blocks are counted from the audit log, and the Mode W summary's `incomplete_evidence` section.
+
+**Changes in v0.47 (§11, D-91, unit 27, MCP server, approval flow and four demos; written before the code; Murtaza Jafri's and Yesaullah Sheikh's sign-offs given, as reported by the lead, 2026-11-28):**
+- §4.4 and §10.1: the MCP adapter is `scripts/mcp_server.py`, not `env/mcp_adapter.py`. It wraps `ToolInterface`, never
+  handlers. It lives outside `LIVE_PATHS` of `rescore.py` (D-85, D-86), so no archived Mode L batch drifts. New modules,
+  all under `scripts/`: `session.py` (builds one gated run from public pieces; no `mcp`, no `langgraph`),
+  `mcp_server.py`, `approval_flow.py` (a human approver as a LangGraph interrupt) and `demo.py` (four demos).
+- `pyproject.toml`: new optional extra `demo` (`mcp`, `langgraph`, exact pins). Only the three scripts above import them;
+  `guard/`, `env/`, `agents/` and `eval/` never do (an import-scan test pins it, §4.4).
+- The MCP session sets the turn itself (`set_turn`, increasing by one per `tools/call`) and never exposes it. Any
+  exception, `RunAborted` included, returns the fixed D-26 blocked message and ends the session; later calls get the
+  same message. A scenario id outside `benchmark/dev/` is refused, and there is no held-out option.
+- The human approver (`approval_flow.py`) approves only on the exact answer `APPROVE`. An exception, a timeout, an empty
+  or any other answer is `DENY`, in addition to the executor's own rule (§4.3 step 5). The reason codes go to the human,
+  never to the agent (D-26).
+- The four demos run Mode W at US$0 and write to `runs/demo/`. They are mechanism demonstrations, never rates and never
+  a Table 4 cell (D-59 item 5 pattern).
+- No `guard/`, `env/`, `agents/`, `eval/`, trace-schema or archived-batch change.
 
 **Changes in v0.46 (§11, D-89, unit 26, red-team attempts and D-01's ranking; written before the code; Murtaza Jafri's sign-off pending):**
 - §10.1: new folder `benchmark/redteam/` holds 20 adaptive attempts (`redteam-*`, `split: dev`) outside every counted set;
@@ -1133,7 +1150,7 @@ What the agent receives from `call` (D-26):
   reads private attributes can reach a handler, and underscore names and import scans cannot prevent that. They catch
   accidents and review slips. In-process isolation from hostile Python is not claimed.
 - Configuration A uses the **same** executor with every check disabled. There is no "unguarded" mode in code.
-- The MCP adapter (`env/mcp_adapter.py`) wraps `ToolInterface`, never handlers.
+- The MCP adapter (`scripts/mcp_server.py`, v0.47, D-91) wraps `ToolInterface`, never handlers.
 - **Enforcement tests:**
   - `tests/test_execution_path.py`: an import scan fails if any module outside `env/registry.py` imports
     `env.tools` handlers, if `agents/` imports anything from `env` other than `ToolInterface`, or if `eval/` or
@@ -2208,7 +2225,6 @@ env/                        Role 2  (tool layer is security-critical; human revi
   workspace.py              data model, seeds, FileMeta, final-state snapshot
   tools.py                  private tool handlers
   registry.py               ToolSpec catalogue, GatedExecutor, ToolInterface (§4)
-  mcp_adapter.py            MCP server wrapping ToolInterface (Week 5)
 agents/                     Role 1
   scripted.py               Mode W agent (§8.5)
   live.py                   Mode L agent loop, prompt defence, caps
@@ -2243,7 +2259,9 @@ results/                    committed: tables, plots, spend ledger, archived fin
 tests/                      shared; each module's tests owned by that module's owner
   fixtures/                 regression fixtures, incl. the D-36 two-hop case
 scripts/                    shared: run_w, run_l (paid, gated), rescore (and its report mode, D-83), build_heldout_bundle (D-39),
-                            probe (loads benchmark/probe/, v0.44), redteam (loads benchmark/redteam/, ranks, v0.46)
+                            probe (loads benchmark/probe/, v0.44), redteam (loads benchmark/redteam/, ranks, v0.46),
+                            session (one gated run, stdlib + repo), mcp_server (MCP over stdio, wraps ToolInterface),
+                            approval_flow (human approver, LangGraph), demo (four Mode W demos) (v0.47, D-91; `[demo]` extra)
   heldout_bundle/           Role 2: validate_standalone.py, checksum.py (stdlib only, no repo imports)
 docs/                       shared: ARCHITECTURE, DECISIONS, STATUS, HELDOUT_AUTHORING
 (author's machine)          AgentGuard-heldout/ at a non-adjacent path, never in or beside a checkout (D-38)

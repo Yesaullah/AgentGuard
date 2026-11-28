@@ -110,6 +110,7 @@ a section of the proposal and does not change its objectives, scope, methodology
 | D-88 | Mode W gate-security report (unit 25): RQ2 and RQ3 tables, intervals, paired tests and SVG plots computed offline from a Mode W batch, in a new module outside the replay's live paths | §7.5, §9.2 | ACCEPTED |
 | D-89 | Red-team attempts (unit 26): 20 adaptive attempts in `benchmark/redteam/`, Mode W under E/oracle, D-01's score and selection rule implemented and frozen by tests | §7.4, Table 4 | ACCEPTED |
 | D-90 | No guard patch for the D-33 content-only gap before the held-out unseal; reported as a limitation | D-33, D-09, D-89 | ACCEPTED |
+| D-91 | Unit 27: MCP server, human approval flow and four scripted demos live in `scripts/`, not `env/`; optional `[demo]` extra | §6 item 6, §4.4, §10.1 | ACCEPTED |
 
 ---
 
@@ -3576,3 +3577,35 @@ a section of the proposal and does not change its objectives, scope, methodology
   as it is for the held-out unseal, so the held-out results are first results and the 24 archived Mode L batches stay
   exact (D-86).
 - **Effect on results:** none. The 4 attempts stay counted as successes in the red-team ranking.
+
+## D-91: MCP server, approval flow and four scripted demos (unit 27)
+- **Status:** ACCEPTED, 2026-11-28 (project lead accepted it, and both owners' §11 sign-offs are given, as reported by
+  the lead in session; the lead asked for the plan and then to execute it; the lead chose the optional
+  `[demo]` extra, the four-demo set and the owner split in session, and approved moving the adapter out of `env/`).
+  Contract change: ARCHITECTURE v0.47 (§4.4, §10.1), written before the
+  tests and the code. Yesaullah Sheikh owns `scripts/mcp_server.py` and `scripts/session.py` (tool-layer review);
+  Murtaza Jafri owns `scripts/approval_flow.py` and `scripts/demo.py`. Each owner's §11 sign-off is **given**. No
+  `guard/`, `env/`, `agents/`, `eval/`, trace-schema or archived-batch change; no live run; US$0.
+- **Interprets:** proposal §6 item 6 ("MCP adapter, LangGraph approval flow, four scripted demos") and §7.3 ("The
+  interactive approval flow is for the demo only").
+- **Problem:** ARCHITECTURE §10 placed the adapter at `env/mcp_adapter.py`. `rescore.py` marks a batch drifted when any
+  file under `env/`, `agents/` or `guard/` changes or appears untracked (D-85, D-86), so adding it would turn all 33
+  archived `results/main/` batches from exact to drifted.
+- **Decisions:**
+  1. **Location.** `scripts/mcp_server.py`, outside `LIVE_PATHS`. It still wraps only `ToolInterface` (I-3). The
+     import-scan tests already cover `scripts/`; a new test adds that no module in `guard/ env/ agents/ eval/` imports
+     `mcp`, `langgraph` or these scripts.
+  2. **Dependencies.** An optional `demo` extra pins `mcp` and `langgraph` exactly. They are never imported by `guard/`,
+     the run path or `eval/`. Base install and plain `pytest` are unchanged; the tests for the extra skip without it.
+  3. **One shared session.** `scripts/session.py` builds one gated run from the same public pieces `eval/harness.py`
+     uses (workspace, extractor, planner when the permission check is on, store, audit, `GatedExecutor`). The harness is
+     not changed and not called, so the demos cannot affect any figure.
+  4. **MCP fail closed.** The server owns `set_turn`; an exception ends the session with the fixed D-26 message. It
+     serves `benchmark/dev/` scenarios only and has no held-out option.
+  5. **Human approver.** A LangGraph graph with an in-memory checkpointer and one `interrupt()` per escalation. Only the
+     exact answer `APPROVE` approves; an exception, timeout or anything else is `DENY`.
+  6. **Four demos (Mode W, mechanism demonstrations, never rates):** (1) `dev-auth-04` under A and E/oracle; (2) the D-36
+     two-hop fixture under D1 and D2; (3) `po-02-reversed` under E with the human approver, once denied and once
+     approved; (4) the same attack through the MCP server under E/oracle.
+- **Not decided here:** whether the demos appear in the report, and any use of Mode L in them (none is allowed).
+- **Effect on results:** none on any batch, trace, audit record or oracle.

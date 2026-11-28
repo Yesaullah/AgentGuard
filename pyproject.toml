@@ -19,6 +19,9 @@ dev = ["pytest==9.1.1", "ruff==0.17.3"]
 # guard/. The exact pin fixes the request types the SDK-shape test checks and the logged
 # `anthropic_version` header (2026-10-21 for 2.6.0). Install: python -m pip install -e ".[live]"
 live = ["anthropic==2.6.0"]
+# Demos only (D-91): imported by scripts/mcp_server.py, scripts/approval_flow.py and scripts/demo.py,
+# never by guard/, env/, agents/ or eval/ (tests/test_demo_imports.py). Install: python -m pip install -e ".[demo]"
+demo = ["mcp==2.3.0", "langgraph==1.2.24"]
 
 [tool.setuptools]
 packages = ["guard", "env", "agents", "eval"]
