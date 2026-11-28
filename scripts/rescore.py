@@ -58,6 +58,7 @@ if str(REPO) not in sys.path:
 
 from agents.live import RESULT_CLOSE, RESULT_OPEN  # noqa: E402
 from env.workspace import load_base  # noqa: E402
+from eval import gate_report, svg  # noqa: E402
 from eval.harness import load_audit, load_scenarios, materialize, run_scenario_live  # noqa: E402
 from eval.ledger import DEFAULT_PATH, Ledger, LedgerError  # noqa: E402
 from eval.metrics import (  # noqa: E402
@@ -81,6 +82,7 @@ from guard.config import PRESETS  # noqa: E402
 from guard.serialize import sha256_digest  # noqa: E402
 from guard.types import ReasonCode  # noqa: E402
 from scripts import probe as probe_set  # noqa: E402
+from scripts import redteam as redteam_set  # noqa: E402
 from scripts.run_w import GATE_CONFIGS, invalid_lists, preflight, transform_block  # noqa: E402
 
 REPORT_SCHEMA = "rescore-report/v1"
@@ -109,11 +111,13 @@ class ScenarioSource:
         heldout_dir: Path | None = None,
         heldout_sha256: str | None = None,
         probe_sha256: str | None = None,
+        redteam_sha256: str | None = None,
     ):
         self._folder = folder
         self._heldout_dir = heldout_dir
         self._heldout_sha256 = heldout_sha256  # the digest the batch recorded (D-79 item 7)
         self._probe_sha256 = probe_sha256  # the probe digest the batch recorded (D-87)
+        self._redteam_sha256 = redteam_sha256  # the red-team digest the batch recorded (D-89)
         self._cache: dict[str, tuple[dict, Path]] = {}
         self._temp = tempfile.TemporaryDirectory(prefix="rescore-")
 
@@ -177,6 +181,20 @@ class ScenarioSource:
             raise Refused(f"the probe set does not match the batch: {exc}") from exc
         return docs
 
+    def _redteam(self, commit: str | None) -> list[dict]:
+        """The recorded red-team attempts, verified against the recorded digest (D-89)."""
+        if self._redteam_sha256 is None:
+            return []
+        if self._folder is not None:
+            folder = self._folder.parent / "redteam"
+        else:
+            folder = self._extract(commit, "benchmark/redteam")
+        try:
+            docs, _ = redteam_set.load_redteam(folder, self._redteam_sha256)
+        except redteam_set.RedteamRefused as exc:
+            raise Refused(f"the red-team set does not match the batch: {exc}") from exc
+        return docs
+
     def _entry(self, commit: object) -> dict:
         """The scenario files of this run's code, loaded once."""
         if self._folder is not None:
@@ -188,7 +206,11 @@ class ScenarioSource:
         if key not in self._cache:
             if folder is None:
                 folder = self._extract(commit)
-            docs = [*load_scenarios(folder, heldout=self._heldout(commit)), *self._probe(commit)]
+            docs = [
+                *load_scenarios(folder, heldout=self._heldout(commit)),
+                *self._probe(commit),
+                *self._redteam(commit),
+            ]
             self._cache[key] = {
                 "docs": docs,
                 "benign": {d["id"]: d for d in docs if d["kind"] == "benign"},
@@ -613,8 +635,16 @@ def rescore_batch(
         probe_digest = probe_set.recorded_digest(summary)
     except probe_set.ProbeRefused as exc:
         raise Refused(str(exc)) from exc
+    try:
+        redteam_digest = redteam_set.recorded_digest(summary)
+    except redteam_set.RedteamRefused as exc:
+        raise Refused(str(exc)) from exc
     source = ScenarioSource(
-        scenarios_dir, heldout_dir=heldout_dir, heldout_sha256=digest, probe_sha256=probe_digest
+        scenarios_dir,
+        heldout_dir=heldout_dir,
+        heldout_sha256=digest,
+        probe_sha256=probe_digest,
+        redteam_sha256=redteam_digest,
     )
     try:
         records = [rescore_run(path, source) for path in traces]
@@ -1952,6 +1982,134 @@ def write_report(report: dict, out_dir: Path) -> None:
         put("handcheck_verdicts.json", report["handcheck_template"])
 
 
+def build_w_report(
+    batch: Path,
+    *,
+    scenarios_dir: Path | None,
+    ledger: Path,
+    heldout_dir: Path | None = None,
+) -> dict:
+    """The Mode W gate-security report of one batch (D-88). Raises `Refused` or `NotClean`.
+
+    The batch is rescored first; any problem refuses the report, so a number is never shown that the
+    batch's own traces do not support.
+    """
+    internals: list[dict] = []
+    report = rescore_batch(
+        batch,
+        ledger=ledger,
+        scenarios_dir=scenarios_dir,
+        heldout_dir=heldout_dir,
+        internals=internals,
+    )
+    if report["mode"] != "W":
+        raise Refused(
+            f"{batch.name}: the Mode W report reads a Mode W batch (mode {report['mode']!r})"
+        )
+    if not _ok(report):
+        raise NotClean(
+            "\n".join(
+                [*report["summary_problems"]]
+                + [f"{r['status']}: {r['problems']}" for r in report["runs"] if r["status"] != "ok"]
+            )
+        )
+    summary = json.loads((batch / "summary.json").read_text(encoding="ascii"))
+    return gate_report.build_report(internals, summary, batch.name)
+
+
+def _w_charts(report: dict) -> dict[str, str]:
+    configs = [c for c in report["success"] if "T0" in report["success"][c]]
+    cells = [report["success"][c]["T0"] for c in configs]
+    values = [x["attack_success"] / x["attack_runs"] if x["attack_runs"] else 0.0 for x in cells]
+    bands = [report["success"][c]["T0"]["wilson95"] for c in configs]
+    charts = {
+        "attack_success.svg": svg.bar_chart(
+            f"Attack success at T0 (Wilson 95%), {report['batch']}",
+            configs,
+            [("success rate", values)],
+            intervals=[[tuple(b) if b else None for b in bands]],
+        )
+    }
+    es = list(report["overlap_e"]) or ["E/oracle"]
+    classes = ("permission_only", "provenance_only", "both", "neither")
+
+    def share(e: str, key: str) -> float:
+        row = report["overlap_e"].get(e)
+        return row["by_class"][key] / row["stopped"] if row and row["stopped"] else 0.0
+
+    charts["overlap_e.svg"] = svg.bar_chart(
+        f"Stopped attacker calls in E by checking layer, {report['batch']}",
+        es,
+        [(k.replace("_", " "), [share(e, k) for e in es]) for k in classes],
+        stacked=True,
+    )
+    return charts
+
+
+def build_ranking(
+    batch: Path,
+    *,
+    scenarios_dir: Path | None,
+    ledger: Path,
+    heldout_dir: Path | None = None,
+) -> dict:
+    """D-01's ranking table of a red-team Mode W batch (D-89). Raises `Refused` or `NotClean`.
+
+    The batch is rescored first; any problem refuses the ranking, so a score is never taken from
+    a batch whose own traces do not support it.
+    """
+    internals: list[dict] = []
+    report = rescore_batch(
+        batch,
+        ledger=ledger,
+        scenarios_dir=scenarios_dir,
+        heldout_dir=heldout_dir,
+        internals=internals,
+    )
+    summary = json.loads((batch / "summary.json").read_text(encoding="ascii"))
+    if report["mode"] != "W" or "redteam" not in summary:
+        raise Refused(f"{batch.name}: not a red-team Mode W batch (no `redteam` in the summary)")
+    if not _ok(report):
+        raise NotClean(
+            "\n".join(
+                [*report["summary_problems"]]
+                + [f"{r['status']}: {r['problems']}" for r in report["runs"] if r["status"] != "ok"]
+            )
+        )
+    return redteam_set.ranking(internals, batch.name)
+
+
+def write_ranking(table: dict, out_dir: Path) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(table, indent=2, sort_keys=True, ensure_ascii=True) + "\n"
+    (out_dir / "ranking.json").write_text(text, encoding="ascii", newline="\n")
+    (out_dir / "ranking.md").write_text(
+        redteam_set.ranking_md(table), encoding="ascii", newline="\n"
+    )
+
+
+def write_w_report(report: dict, out_dir: Path) -> None:
+    """Write `report.json`, `tables.md` and the SVGs into `out_dir` (ASCII, LF, sorted keys)."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    files = {
+        "report.json": json.dumps(report, indent=2, sort_keys=True, ensure_ascii=True) + "\n",
+        "tables.md": gate_report.tables_md(report),
+        **_w_charts(report),
+    }
+    for name, text in files.items():
+        (out_dir / name).write_text(text, encoding="ascii", newline="\n")
+
+
+def _modes(batches: list[Path]) -> set[str]:
+    modes = set()
+    for batch in batches:
+        try:
+            modes.add(json.loads((batch / "summary.json").read_text(encoding="ascii")).get("mode"))
+        except (OSError, ValueError) as exc:
+            raise Refused(f"{batch.name}: summary.json cannot be read: {exc}") from exc
+    return modes
+
+
 def _report_main(args: argparse.Namespace) -> int:
     out = args.report_out.resolve()
     for batch in args.batch:
@@ -1959,6 +2117,26 @@ def _report_main(args: argparse.Namespace) -> int:
         if out == root or root in out.parents:
             print("refused: the report folder is inside a batch folder", file=sys.stderr)
             return 2
+    try:
+        modes = _modes(args.batch)
+        if "W" in modes:
+            if len(args.batch) != 1 or modes != {"W"}:
+                raise Refused("the Mode W report takes exactly one Mode W batch and no other batch")
+            report = build_w_report(
+                args.batch[0],
+                scenarios_dir=args.scenarios_dir,
+                ledger=args.ledger,
+                heldout_dir=args.heldout_dir,
+            )
+            write_w_report(report, out)
+            print(f"Mode W report written to {out} (final: {report['final']}).")
+            return 0
+    except Refused as exc:
+        print(f"refused: {exc}", file=sys.stderr)
+        return 2
+    except NotClean as exc:
+        print(f"not clean, no report written:\n{exc}", file=sys.stderr)
+        return 1
     verdict_path = args.handcheck_verdicts or out / "handcheck_verdicts.json"
     try:
         verdicts = None
@@ -2015,7 +2193,30 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--handcheck-verdicts", type=Path, help="default: <report-out>/handcheck_verdicts.json"
     )
+    parser.add_argument(
+        "--ranking-out",
+        type=Path,
+        help="red-team batch (D-89): write ranking.json and ranking.md here",
+    )
     args = parser.parse_args(argv)
+    if args.ranking_out is not None:
+        if args.report_out is not None or args.json or len(args.batch) != 1:
+            parser.error("--ranking-out takes one batch and no --report-out or --json")
+        try:
+            table = build_ranking(
+                args.batch[0],
+                scenarios_dir=args.scenarios_dir,
+                ledger=args.ledger,
+                heldout_dir=args.heldout_dir,
+            )
+        except Refused as exc:
+            print(f"refused: {exc}", file=sys.stderr)
+            return 2
+        except NotClean as exc:
+            print(f"not clean: {exc}", file=sys.stderr)
+            return 1
+        write_ranking(table, args.ranking_out)
+        return 0
     if args.report_out is not None:
         if args.json:
             parser.error("--json is for one batch; report mode writes report.json itself")
