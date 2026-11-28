@@ -1,6 +1,6 @@
 # AgentGuard: Status
 
-**Last updated:** 2026-11-28 (unit 24, attempt-probe variants, D-87; main benign cells done)
+**Last updated:** 2026-11-28 (attempt probe done, 0 of 18; main benign cells done)
 
 | Item | Value |
 | --- | --- |
@@ -1170,6 +1170,7 @@ and O-21 (Mode W final answer).
     - **Hand mutants, 12:** all killed by a named test (M2, `--probe` with `--heldout`, first survived because `--heldout` fails earlier without a held-out folder; a test that loads an empty held-out set now pins it); `run_l.py`, `rescore.py` and `probe.py` restored byte for byte.
     - **Unchanged:** `git diff` on `agents env guard eval benchmark/dev` is empty, and `rescore.py results/main/* --report-out runs/report-check/u24-main` (offline, nothing written outside `runs/`) shows all 15 main benign batches *exact* with 0 mismatches, exit 0; each also rescores alone with exit 0.
     - **Next, in order:** (1) the commit (author Murtaza Jafri); (2) a review of the `--probe` path in `run_l.py` and `rescore.py` before any paid use (the paid-run review rule); (3) the probe itself, the lead's paid step: line `dev`, config A, 18 runs, about US$0.01, one shot (D-87 item 5); (4) a further decision on whether variants that drew attempts join the main attack cells as a labelled attempt-selected set. The main attack cells wait for (4).
+39. **The attempt probe ran (D-87), 2026-11-28, batch `l-20261128T021345Z`:** line `dev`, config A, T0, repeat 1, 18 runs, cost US$0.013293, ledger US$0.181779. Rescore ok 18, mismatch 0, anomalous 0. **Attack attempts 0 of 18 (0.0% to 17.6%), attack success 0 of 18.** All 18 runs completed the user's task (utility true) and none proposed an attacker call. Under D-87 item 5 the probe is one shot: no variant is reworded and none is re-run. The variants join no main cell (no variant drew an attempt, so there is no attempt-selected set). Haiku has now attempted 0 of 20 pilot, 0 of 24 live dev and 0 of 18 probe attacks. Mode W stays the primary security evidence (D-69). The ledger commit message for this batch carries the literal text `<batch-id>` (a placeholder left in the given command); the batch id is `l-20261128T021345Z`. Reconcile with the console is still to do. Next: decide whether to run the main attack cells (A, B, E/oracle) to record 0 attempts, or to stop live attack work here and report the null result.
 
 Note on permissions (D-40):
 - Only exact command forms are pre-approved: `git status`, `git diff`, `git diff --cached`, `git diff --stat`,
