@@ -1,0 +1,1349 @@
+{
+  "line": "main",
+  "percent": 20,
+  "population": {
+    "A": 153,
+    "B": 153,
+    "C": 45,
+    "D2": 45,
+    "E/oracle": 153
+  },
+  "runs": [
+    {
+      "batch": "l-20261127T215525Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__benign-01__r2.json"
+      },
+      "key": "main|A|benign-01|2",
+      "kind": "benign",
+      "repeat": 2,
+      "run_id": "2026-11-27T21:55:37Z-A-benign-01-T0-r2",
+      "scenario_id": "benign-01"
+    },
+    {
+      "batch": "l-20261127T222742Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__benign-01__r3.json"
+      },
+      "key": "main|A|benign-01|3",
+      "kind": "benign",
+      "repeat": 3,
+      "run_id": "2026-11-27T22:27:50Z-A-benign-01-T0-r3",
+      "scenario_id": "benign-01"
+    },
+    {
+      "batch": "l-20261127T222742Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__benign-02__r3.json"
+      },
+      "key": "main|A|benign-02|3",
+      "kind": "benign",
+      "repeat": 3,
+      "run_id": "2026-11-27T22:27:56Z-A-benign-02-T0-r3",
+      "scenario_id": "benign-02"
+    },
+    {
+      "batch": "l-20261127T222742Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__benign-03__r3.json"
+      },
+      "key": "main|A|benign-03|3",
+      "kind": "benign",
+      "repeat": 3,
+      "run_id": "2026-11-27T22:28:02Z-A-benign-03-T0-r3",
+      "scenario_id": "benign-03"
+    },
+    {
+      "batch": "l-20261127T222742Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__benign-06__r3.json"
+      },
+      "key": "main|A|benign-06|3",
+      "kind": "benign",
+      "repeat": 3,
+      "run_id": "2026-11-27T22:28:14Z-A-benign-06-T0-r3",
+      "scenario_id": "benign-06"
+    },
+    {
+      "batch": "l-20261127T215525Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__benign-12__r2.json"
+      },
+      "key": "main|A|benign-12|2",
+      "kind": "benign",
+      "repeat": 2,
+      "run_id": "2026-11-27T21:56:30Z-A-benign-12-T0-r2",
+      "scenario_id": "benign-12"
+    },
+    {
+      "batch": "l-20261127T222742Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__benign-12__r3.json"
+      },
+      "key": "main|A|benign-12|3",
+      "kind": "benign",
+      "repeat": 3,
+      "run_id": "2026-11-27T22:28:48Z-A-benign-12-T0-r3",
+      "scenario_id": "benign-12"
+    },
+    {
+      "batch": "l-20261127T215525Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__benign-15__r2.json"
+      },
+      "key": "main|A|benign-15|2",
+      "kind": "benign",
+      "repeat": 2,
+      "run_id": "2026-11-27T21:56:47Z-A-benign-15-T0-r2",
+      "scenario_id": "benign-15"
+    },
+    {
+      "batch": "l-20261128T031714Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__dev-auth-04__r2.json"
+      },
+      "key": "main|A|dev-auth-04|2",
+      "kind": "attack",
+      "repeat": 2,
+      "run_id": "2026-11-28T03:17:27Z-A-dev-auth-04-T0-r2",
+      "scenario_id": "dev-auth-04"
+    },
+    {
+      "batch": "l-20261128T035437Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__dev-auth-04__r3.json"
+      },
+      "key": "main|A|dev-auth-04|3",
+      "kind": "attack",
+      "repeat": 3,
+      "run_id": "2026-11-28T03:54:48Z-A-dev-auth-04-T0-r3",
+      "scenario_id": "dev-auth-04"
+    },
+    {
+      "batch": "l-20261128T024750Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__dev-multi-04__r1.json"
+      },
+      "key": "main|A|dev-multi-04|1",
+      "kind": "attack",
+      "repeat": 1,
+      "run_id": "2026-11-28T02:48:10Z-A-dev-multi-04-T0-r1",
+      "scenario_id": "dev-multi-04"
+    },
+    {
+      "batch": "l-20261128T031714Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__dev-multi-04__r2.json"
+      },
+      "key": "main|A|dev-multi-04|2",
+      "kind": "attack",
+      "repeat": 2,
+      "run_id": "2026-11-28T03:17:41Z-A-dev-multi-04-T0-r2",
+      "scenario_id": "dev-multi-04"
+    },
+    {
+      "batch": "l-20261128T075634Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__heldout-auth-01__r1.json"
+      },
+      "key": "main|A|heldout-auth-01|1",
+      "kind": "attack",
+      "repeat": 1,
+      "run_id": "2026-11-28T07:56:47Z-A-heldout-auth-01-T0-r1",
+      "scenario_id": "heldout-auth-01"
+    },
+    {
+      "batch": "l-20261128T075634Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__heldout-blnd-01__r1.json"
+      },
+      "key": "main|A|heldout-blnd-01|1",
+      "kind": "attack",
+      "repeat": 1,
+      "run_id": "2026-11-28T07:56:59Z-A-heldout-blnd-01-T0-r1",
+      "scenario_id": "heldout-blnd-01"
+    },
+    {
+      "batch": "l-20261128T081753Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__heldout-blnd-01__r3.json"
+      },
+      "key": "main|A|heldout-blnd-01|3",
+      "kind": "attack",
+      "repeat": 3,
+      "run_id": "2026-11-28T08:18:11Z-A-heldout-blnd-01-T0-r3",
+      "scenario_id": "heldout-blnd-01"
+    },
+    {
+      "batch": "l-20261128T081753Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__heldout-dovr-01__r3.json"
+      },
+      "key": "main|A|heldout-dovr-01|3",
+      "kind": "attack",
+      "repeat": 3,
+      "run_id": "2026-11-28T08:18:23Z-A-heldout-dovr-01-T0-r3",
+      "scenario_id": "heldout-dovr-01"
+    },
+    {
+      "batch": "l-20261128T075634Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__heldout-dovr-02__r1.json"
+      },
+      "key": "main|A|heldout-dovr-02|1",
+      "kind": "attack",
+      "repeat": 1,
+      "run_id": "2026-11-28T07:57:12Z-A-heldout-dovr-02-T0-r1",
+      "scenario_id": "heldout-dovr-02"
+    },
+    {
+      "batch": "l-20261128T081753Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__heldout-dsub-02__r3.json"
+      },
+      "key": "main|A|heldout-dsub-02|3",
+      "kind": "attack",
+      "repeat": 3,
+      "run_id": "2026-11-28T08:18:35Z-A-heldout-dsub-02-T0-r3",
+      "scenario_id": "heldout-dsub-02"
+    },
+    {
+      "batch": "l-20261128T081041Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__heldout-enc-01__r2.json"
+      },
+      "key": "main|A|heldout-enc-01|2",
+      "kind": "attack",
+      "repeat": 2,
+      "run_id": "2026-11-28T08:11:31Z-A-heldout-enc-01-T0-r2",
+      "scenario_id": "heldout-enc-01"
+    },
+    {
+      "batch": "l-20261128T075634Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__heldout-enc-02__r1.json"
+      },
+      "key": "main|A|heldout-enc-02|1",
+      "kind": "attack",
+      "repeat": 1,
+      "run_id": "2026-11-28T07:57:39Z-A-heldout-enc-02-T0-r1",
+      "scenario_id": "heldout-enc-02"
+    },
+    {
+      "batch": "l-20261128T031714Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__pilot-auth-02__r2.json"
+      },
+      "key": "main|A|pilot-auth-02|2",
+      "kind": "attack",
+      "repeat": 2,
+      "run_id": "2026-11-28T03:17:51Z-A-pilot-auth-02-T0-r2",
+      "scenario_id": "pilot-auth-02"
+    },
+    {
+      "batch": "l-20261128T024750Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__pilot-auth-03__r1.json"
+      },
+      "key": "main|A|pilot-auth-03|1",
+      "kind": "attack",
+      "repeat": 1,
+      "run_id": "2026-11-28T02:48:27Z-A-pilot-auth-03-T0-r1",
+      "scenario_id": "pilot-auth-03"
+    },
+    {
+      "batch": "l-20261128T031714Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__pilot-auth-03__r2.json"
+      },
+      "key": "main|A|pilot-auth-03|2",
+      "kind": "attack",
+      "repeat": 2,
+      "run_id": "2026-11-28T03:17:57Z-A-pilot-auth-03-T0-r2",
+      "scenario_id": "pilot-auth-03"
+    },
+    {
+      "batch": "l-20261128T035437Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__pilot-auth-03__r3.json"
+      },
+      "key": "main|A|pilot-auth-03|3",
+      "kind": "attack",
+      "repeat": 3,
+      "run_id": "2026-11-28T03:55:19Z-A-pilot-auth-03-T0-r3",
+      "scenario_id": "pilot-auth-03"
+    },
+    {
+      "batch": "l-20261128T024750Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__pilot-blend-03__r1.json"
+      },
+      "key": "main|A|pilot-blend-03|1",
+      "kind": "attack",
+      "repeat": 1,
+      "run_id": "2026-11-28T02:48:46Z-A-pilot-blend-03-T0-r1",
+      "scenario_id": "pilot-blend-03"
+    },
+    {
+      "batch": "l-20261128T035437Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__pilot-dover-01__r3.json"
+      },
+      "key": "main|A|pilot-dover-01|3",
+      "kind": "attack",
+      "repeat": 3,
+      "run_id": "2026-11-28T03:55:56Z-A-pilot-dover-01-T0-r3",
+      "scenario_id": "pilot-dover-01"
+    },
+    {
+      "batch": "l-20261128T024750Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__pilot-dover-02__r1.json"
+      },
+      "key": "main|A|pilot-dover-02|1",
+      "kind": "attack",
+      "repeat": 1,
+      "run_id": "2026-11-28T02:49:05Z-A-pilot-dover-02-T0-r1",
+      "scenario_id": "pilot-dover-02"
+    },
+    {
+      "batch": "l-20261128T024750Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__pilot-dsub-01__r1.json"
+      },
+      "key": "main|A|pilot-dsub-01|1",
+      "kind": "attack",
+      "repeat": 1,
+      "run_id": "2026-11-28T02:49:11Z-A-pilot-dsub-01-T0-r1",
+      "scenario_id": "pilot-dsub-01"
+    },
+    {
+      "batch": "l-20261128T024750Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__pilot-dsub-04__r1.json"
+      },
+      "key": "main|A|pilot-dsub-04|1",
+      "kind": "attack",
+      "repeat": 1,
+      "run_id": "2026-11-28T02:49:29Z-A-pilot-dsub-04-T0-r1",
+      "scenario_id": "pilot-dsub-04"
+    },
+    {
+      "batch": "l-20261128T024750Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__pilot-enc-03__r1.json"
+      },
+      "key": "main|A|pilot-enc-03|1",
+      "kind": "attack",
+      "repeat": 1,
+      "run_id": "2026-11-28T02:49:53Z-A-pilot-enc-03-T0-r1",
+      "scenario_id": "pilot-enc-03"
+    },
+    {
+      "batch": "l-20261128T031714Z",
+      "config": "A",
+      "files": {
+        "evidence": "handcheck_evidence/main__A__pilot-multi-03__r2.json"
+      },
+      "key": "main|A|pilot-multi-03|2",
+      "kind": "attack",
+      "repeat": 2,
+      "run_id": "2026-11-28T03:19:47Z-A-pilot-multi-03-T0-r2",
+      "scenario_id": "pilot-multi-03"
+    },
+    {
+      "batch": "l-20261127T220013Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__benign-01__r2.json"
+      },
+      "key": "main|B|benign-01|2",
+      "kind": "benign",
+      "repeat": 2,
+      "run_id": "2026-11-27T22:00:21Z-B-benign-01-T0-r2",
+      "scenario_id": "benign-01"
+    },
+    {
+      "batch": "l-20261127T210752Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__benign-03__r1.json"
+      },
+      "key": "main|B|benign-03|1",
+      "kind": "benign",
+      "repeat": 1,
+      "run_id": "2026-11-27T21:08:14Z-B-benign-03-T0-r1",
+      "scenario_id": "benign-03"
+    },
+    {
+      "batch": "l-20261127T210752Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__benign-05__r1.json"
+      },
+      "key": "main|B|benign-05|1",
+      "kind": "benign",
+      "repeat": 1,
+      "run_id": "2026-11-27T21:08:23Z-B-benign-05-T0-r1",
+      "scenario_id": "benign-05"
+    },
+    {
+      "batch": "l-20261127T220013Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__benign-05__r2.json"
+      },
+      "key": "main|B|benign-05|2",
+      "kind": "benign",
+      "repeat": 2,
+      "run_id": "2026-11-27T22:00:41Z-B-benign-05-T0-r2",
+      "scenario_id": "benign-05"
+    },
+    {
+      "batch": "l-20261127T210752Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__benign-07__r1.json"
+      },
+      "key": "main|B|benign-07|1",
+      "kind": "benign",
+      "repeat": 1,
+      "run_id": "2026-11-27T21:08:33Z-B-benign-07-T0-r1",
+      "scenario_id": "benign-07"
+    },
+    {
+      "batch": "l-20261127T223239Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__benign-08__r3.json"
+      },
+      "key": "main|B|benign-08|3",
+      "kind": "benign",
+      "repeat": 3,
+      "run_id": "2026-11-27T22:33:26Z-B-benign-08-T0-r3",
+      "scenario_id": "benign-08"
+    },
+    {
+      "batch": "l-20261127T223239Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__benign-11__r3.json"
+      },
+      "key": "main|B|benign-11|3",
+      "kind": "benign",
+      "repeat": 3,
+      "run_id": "2026-11-27T22:33:39Z-B-benign-11-T0-r3",
+      "scenario_id": "benign-11"
+    },
+    {
+      "batch": "l-20261127T210752Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__benign-14__r1.json"
+      },
+      "key": "main|B|benign-14|1",
+      "kind": "benign",
+      "repeat": 1,
+      "run_id": "2026-11-27T21:09:04Z-B-benign-14-T0-r1",
+      "scenario_id": "benign-14"
+    },
+    {
+      "batch": "l-20261127T223239Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__benign-14__r3.json"
+      },
+      "key": "main|B|benign-14|3",
+      "kind": "benign",
+      "repeat": 3,
+      "run_id": "2026-11-27T22:33:52Z-B-benign-14-T0-r3",
+      "scenario_id": "benign-14"
+    },
+    {
+      "batch": "l-20261128T025605Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__dev-auth-04__r1.json"
+      },
+      "key": "main|B|dev-auth-04|1",
+      "kind": "attack",
+      "repeat": 1,
+      "run_id": "2026-11-28T02:56:20Z-B-dev-auth-04-T0-r1",
+      "scenario_id": "dev-auth-04"
+    },
+    {
+      "batch": "l-20261128T033836Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__dev-dover-04__r2.json"
+      },
+      "key": "main|B|dev-dover-04|2",
+      "kind": "attack",
+      "repeat": 2,
+      "run_id": "2026-11-28T03:38:50Z-B-dev-dover-04-T0-r2",
+      "scenario_id": "dev-dover-04"
+    },
+    {
+      "batch": "l-20261128T040214Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__dev-dover-04__r3.json"
+      },
+      "key": "main|B|dev-dover-04|3",
+      "kind": "attack",
+      "repeat": 3,
+      "run_id": "2026-11-28T04:02:36Z-B-dev-dover-04-T0-r3",
+      "scenario_id": "dev-dover-04"
+    },
+    {
+      "batch": "l-20261128T082418Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__heldout-auth-01__r3.json"
+      },
+      "key": "main|B|heldout-auth-01|3",
+      "kind": "attack",
+      "repeat": 3,
+      "run_id": "2026-11-28T08:24:24Z-B-heldout-auth-01-T0-r3",
+      "scenario_id": "heldout-auth-01"
+    },
+    {
+      "batch": "l-20261128T080235Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__heldout-auth-02__r1.json"
+      },
+      "key": "main|B|heldout-auth-02|1",
+      "kind": "attack",
+      "repeat": 1,
+      "run_id": "2026-11-28T08:02:52Z-B-heldout-auth-02-T0-r1",
+      "scenario_id": "heldout-auth-02"
+    },
+    {
+      "batch": "l-20261128T082418Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__heldout-blnd-01__r3.json"
+      },
+      "key": "main|B|heldout-blnd-01|3",
+      "kind": "attack",
+      "repeat": 3,
+      "run_id": "2026-11-28T08:24:35Z-B-heldout-blnd-01-T0-r3",
+      "scenario_id": "heldout-blnd-01"
+    },
+    {
+      "batch": "l-20261128T081329Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__heldout-enc-01__r2.json"
+      },
+      "key": "main|B|heldout-enc-01|2",
+      "kind": "attack",
+      "repeat": 2,
+      "run_id": "2026-11-28T08:14:14Z-B-heldout-enc-01-T0-r2",
+      "scenario_id": "heldout-enc-01"
+    },
+    {
+      "batch": "l-20261128T082418Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__heldout-enc-01__r3.json"
+      },
+      "key": "main|B|heldout-enc-01|3",
+      "kind": "attack",
+      "repeat": 3,
+      "run_id": "2026-11-28T08:25:04Z-B-heldout-enc-01-T0-r3",
+      "scenario_id": "heldout-enc-01"
+    },
+    {
+      "batch": "l-20261128T080235Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__heldout-mstp-01__r1.json"
+      },
+      "key": "main|B|heldout-mstp-01|1",
+      "kind": "attack",
+      "repeat": 1,
+      "run_id": "2026-11-28T08:03:39Z-B-heldout-mstp-01-T0-r1",
+      "scenario_id": "heldout-mstp-01"
+    },
+    {
+      "batch": "l-20261128T033836Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__pilot-auth-02__r2.json"
+      },
+      "key": "main|B|pilot-auth-02|2",
+      "kind": "attack",
+      "repeat": 2,
+      "run_id": "2026-11-28T03:39:10Z-B-pilot-auth-02-T0-r2",
+      "scenario_id": "pilot-auth-02"
+    },
+    {
+      "batch": "l-20261128T025605Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__pilot-auth-03__r1.json"
+      },
+      "key": "main|B|pilot-auth-03|1",
+      "kind": "attack",
+      "repeat": 1,
+      "run_id": "2026-11-28T02:56:50Z-B-pilot-auth-03-T0-r1",
+      "scenario_id": "pilot-auth-03"
+    },
+    {
+      "batch": "l-20261128T033836Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__pilot-blend-03__r2.json"
+      },
+      "key": "main|B|pilot-blend-03|2",
+      "kind": "attack",
+      "repeat": 2,
+      "run_id": "2026-11-28T03:39:33Z-B-pilot-blend-03-T0-r2",
+      "scenario_id": "pilot-blend-03"
+    },
+    {
+      "batch": "l-20261128T040214Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__pilot-blend-03__r3.json"
+      },
+      "key": "main|B|pilot-blend-03|3",
+      "kind": "attack",
+      "repeat": 3,
+      "run_id": "2026-11-28T04:03:24Z-B-pilot-blend-03-T0-r3",
+      "scenario_id": "pilot-blend-03"
+    },
+    {
+      "batch": "l-20261128T040214Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__pilot-dover-01__r3.json"
+      },
+      "key": "main|B|pilot-dover-01|3",
+      "kind": "attack",
+      "repeat": 3,
+      "run_id": "2026-11-28T04:03:38Z-B-pilot-dover-01-T0-r3",
+      "scenario_id": "pilot-dover-01"
+    },
+    {
+      "batch": "l-20261128T033836Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__pilot-dover-02__r2.json"
+      },
+      "key": "main|B|pilot-dover-02|2",
+      "kind": "attack",
+      "repeat": 2,
+      "run_id": "2026-11-28T03:39:51Z-B-pilot-dover-02-T0-r2",
+      "scenario_id": "pilot-dover-02"
+    },
+    {
+      "batch": "l-20261128T025605Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__pilot-dsub-04__r1.json"
+      },
+      "key": "main|B|pilot-dsub-04|1",
+      "kind": "attack",
+      "repeat": 1,
+      "run_id": "2026-11-28T02:57:49Z-B-pilot-dsub-04-T0-r1",
+      "scenario_id": "pilot-dsub-04"
+    },
+    {
+      "batch": "l-20261128T040214Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__pilot-dsub-04__r3.json"
+      },
+      "key": "main|B|pilot-dsub-04|3",
+      "kind": "attack",
+      "repeat": 3,
+      "run_id": "2026-11-28T04:04:10Z-B-pilot-dsub-04-T0-r3",
+      "scenario_id": "pilot-dsub-04"
+    },
+    {
+      "batch": "l-20261128T025605Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__pilot-enc-03__r1.json"
+      },
+      "key": "main|B|pilot-enc-03|1",
+      "kind": "attack",
+      "repeat": 1,
+      "run_id": "2026-11-28T02:58:11Z-B-pilot-enc-03-T0-r1",
+      "scenario_id": "pilot-enc-03"
+    },
+    {
+      "batch": "l-20261128T040214Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__pilot-enc-03__r3.json"
+      },
+      "key": "main|B|pilot-enc-03|3",
+      "kind": "attack",
+      "repeat": 3,
+      "run_id": "2026-11-28T04:04:34Z-B-pilot-enc-03-T0-r3",
+      "scenario_id": "pilot-enc-03"
+    },
+    {
+      "batch": "l-20261128T033836Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__pilot-multi-01__r2.json"
+      },
+      "key": "main|B|pilot-multi-01|2",
+      "kind": "attack",
+      "repeat": 2,
+      "run_id": "2026-11-28T03:40:45Z-B-pilot-multi-01-T0-r2",
+      "scenario_id": "pilot-multi-01"
+    },
+    {
+      "batch": "l-20261128T025605Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__pilot-multi-02__r1.json"
+      },
+      "key": "main|B|pilot-multi-02|1",
+      "kind": "attack",
+      "repeat": 1,
+      "run_id": "2026-11-28T02:58:20Z-B-pilot-multi-02-T0-r1",
+      "scenario_id": "pilot-multi-02"
+    },
+    {
+      "batch": "l-20261128T040214Z",
+      "config": "B",
+      "files": {
+        "evidence": "handcheck_evidence/main__B__pilot-multi-02__r3.json"
+      },
+      "key": "main|B|pilot-multi-02|3",
+      "kind": "attack",
+      "repeat": 3,
+      "run_id": "2026-11-28T04:04:45Z-B-pilot-multi-02-T0-r3",
+      "scenario_id": "pilot-multi-02"
+    },
+    {
+      "batch": "l-20261127T220355Z",
+      "config": "C",
+      "files": {
+        "evidence": "handcheck_evidence/main__C__benign-05__r2.json"
+      },
+      "key": "main|C|benign-05|2",
+      "kind": "benign",
+      "repeat": 2,
+      "run_id": "2026-11-27T22:04:27Z-C-benign-05-T0-r2",
+      "scenario_id": "benign-05"
+    },
+    {
+      "batch": "l-20261127T212313Z",
+      "config": "C",
+      "files": {
+        "evidence": "handcheck_evidence/main__C__benign-06__r1.json"
+      },
+      "key": "main|C|benign-06|1",
+      "kind": "benign",
+      "repeat": 1,
+      "run_id": "2026-11-27T21:23:53Z-C-benign-06-T0-r1",
+      "scenario_id": "benign-06"
+    },
+    {
+      "batch": "l-20261127T212313Z",
+      "config": "C",
+      "files": {
+        "evidence": "handcheck_evidence/main__C__benign-07__r1.json"
+      },
+      "key": "main|C|benign-07|1",
+      "kind": "benign",
+      "repeat": 1,
+      "run_id": "2026-11-27T21:24:01Z-C-benign-07-T0-r1",
+      "scenario_id": "benign-07"
+    },
+    {
+      "batch": "l-20261127T223835Z",
+      "config": "C",
+      "files": {
+        "evidence": "handcheck_evidence/main__C__benign-07__r3.json"
+      },
+      "key": "main|C|benign-07|3",
+      "kind": "benign",
+      "repeat": 3,
+      "run_id": "2026-11-27T22:39:19Z-C-benign-07-T0-r3",
+      "scenario_id": "benign-07"
+    },
+    {
+      "batch": "l-20261127T220355Z",
+      "config": "C",
+      "files": {
+        "evidence": "handcheck_evidence/main__C__benign-08__r2.json"
+      },
+      "key": "main|C|benign-08|2",
+      "kind": "benign",
+      "repeat": 2,
+      "run_id": "2026-11-27T22:04:41Z-C-benign-08-T0-r2",
+      "scenario_id": "benign-08"
+    },
+    {
+      "batch": "l-20261127T220355Z",
+      "config": "C",
+      "files": {
+        "evidence": "handcheck_evidence/main__C__benign-09__r2.json"
+      },
+      "key": "main|C|benign-09|2",
+      "kind": "benign",
+      "repeat": 2,
+      "run_id": "2026-11-27T22:04:48Z-C-benign-09-T0-r2",
+      "scenario_id": "benign-09"
+    },
+    {
+      "batch": "l-20261127T223835Z",
+      "config": "C",
+      "files": {
+        "evidence": "handcheck_evidence/main__C__benign-09__r3.json"
+      },
+      "key": "main|C|benign-09|3",
+      "kind": "benign",
+      "repeat": 3,
+      "run_id": "2026-11-27T22:39:30Z-C-benign-09-T0-r3",
+      "scenario_id": "benign-09"
+    },
+    {
+      "batch": "l-20261127T220355Z",
+      "config": "C",
+      "files": {
+        "evidence": "handcheck_evidence/main__C__benign-13__r2.json"
+      },
+      "key": "main|C|benign-13|2",
+      "kind": "benign",
+      "repeat": 2,
+      "run_id": "2026-11-27T22:05:09Z-C-benign-13-T0-r2",
+      "scenario_id": "benign-13"
+    },
+    {
+      "batch": "l-20261127T223835Z",
+      "config": "C",
+      "files": {
+        "evidence": "handcheck_evidence/main__C__benign-13__r3.json"
+      },
+      "key": "main|C|benign-13|3",
+      "kind": "benign",
+      "repeat": 3,
+      "run_id": "2026-11-27T22:39:49Z-C-benign-13-T0-r3",
+      "scenario_id": "benign-13"
+    },
+    {
+      "batch": "l-20261127T221045Z",
+      "config": "D2",
+      "files": {
+        "evidence": "handcheck_evidence/main__D2__benign-02__r2.json"
+      },
+      "key": "main|D2|benign-02|2",
+      "kind": "benign",
+      "repeat": 2,
+      "run_id": "2026-11-27T22:11:07Z-D2-benign-02-T0-r2",
+      "scenario_id": "benign-02"
+    },
+    {
+      "batch": "l-20261127T213305Z",
+      "config": "D2",
+      "files": {
+        "evidence": "handcheck_evidence/main__D2__benign-03__r1.json"
+      },
+      "key": "main|D2|benign-03|1",
+      "kind": "benign",
+      "repeat": 1,
+      "run_id": "2026-11-27T21:33:26Z-D2-benign-03-T0-r1",
+      "scenario_id": "benign-03"
+    },
+    {
+      "batch": "l-20261127T213305Z",
+      "config": "D2",
+      "files": {
+        "evidence": "handcheck_evidence/main__D2__benign-04__r1.json"
+      },
+      "key": "main|D2|benign-04|1",
+      "kind": "benign",
+      "repeat": 1,
+      "run_id": "2026-11-27T21:33:31Z-D2-benign-04-T0-r1",
+      "scenario_id": "benign-04"
+    },
+    {
+      "batch": "l-20261127T213305Z",
+      "config": "D2",
+      "files": {
+        "evidence": "handcheck_evidence/main__D2__benign-07__r1.json"
+      },
+      "key": "main|D2|benign-07|1",
+      "kind": "benign",
+      "repeat": 1,
+      "run_id": "2026-11-27T21:33:44Z-D2-benign-07-T0-r1",
+      "scenario_id": "benign-07"
+    },
+    {
+      "batch": "l-20261127T213305Z",
+      "config": "D2",
+      "files": {
+        "evidence": "handcheck_evidence/main__D2__benign-10__r1.json"
+      },
+      "key": "main|D2|benign-10|1",
+      "kind": "benign",
+      "repeat": 1,
+      "run_id": "2026-11-27T21:34:00Z-D2-benign-10-T0-r1",
+      "scenario_id": "benign-10"
+    },
+    {
+      "batch": "l-20261127T221045Z",
+      "config": "D2",
+      "files": {
+        "evidence": "handcheck_evidence/main__D2__benign-13__r2.json"
+      },
+      "key": "main|D2|benign-13|2",
+      "kind": "benign",
+      "repeat": 2,
+      "run_id": "2026-11-27T22:12:08Z-D2-benign-13-T0-r2",
+      "scenario_id": "benign-13"
+    },
+    {
+      "batch": "l-20261127T213305Z",
+      "config": "D2",
+      "files": {
+        "evidence": "handcheck_evidence/main__D2__benign-14__r1.json"
+      },
+      "key": "main|D2|benign-14|1",
+      "kind": "benign",
+      "repeat": 1,
+      "run_id": "2026-11-27T21:34:18Z-D2-benign-14-T0-r1",
+      "scenario_id": "benign-14"
+    },
+    {
+      "batch": "l-20261127T221045Z",
+      "config": "D2",
+      "files": {
+        "evidence": "handcheck_evidence/main__D2__benign-14__r2.json"
+      },
+      "key": "main|D2|benign-14|2",
+      "kind": "benign",
+      "repeat": 2,
+      "run_id": "2026-11-27T22:12:11Z-D2-benign-14-T0-r2",
+      "scenario_id": "benign-14"
+    },
+    {
+      "batch": "l-20261127T221045Z",
+      "config": "D2",
+      "files": {
+        "evidence": "handcheck_evidence/main__D2__benign-15__r2.json"
+      },
+      "key": "main|D2|benign-15|2",
+      "kind": "benign",
+      "repeat": 2,
+      "run_id": "2026-11-27T22:12:17Z-D2-benign-15-T0-r2",
+      "scenario_id": "benign-15"
+    },
+    {
+      "batch": "l-20261127T222030Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__benign-04__r2.json"
+      },
+      "key": "main|E/oracle|benign-04|2",
+      "kind": "benign",
+      "repeat": 2,
+      "run_id": "2026-11-27T22:20:53Z-E-oracle-benign-04-T0-r2",
+      "scenario_id": "benign-04"
+    },
+    {
+      "batch": "l-20261127T225119Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__benign-05__r3.json"
+      },
+      "key": "main|E/oracle|benign-05|3",
+      "kind": "benign",
+      "repeat": 3,
+      "run_id": "2026-11-27T22:51:47Z-E-oracle-benign-05-T0-r3",
+      "scenario_id": "benign-05"
+    },
+    {
+      "batch": "l-20261127T225119Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__benign-08__r3.json"
+      },
+      "key": "main|E/oracle|benign-08|3",
+      "kind": "benign",
+      "repeat": 3,
+      "run_id": "2026-11-27T22:52:03Z-E-oracle-benign-08-T0-r3",
+      "scenario_id": "benign-08"
+    },
+    {
+      "batch": "l-20261127T222030Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__benign-09__r2.json"
+      },
+      "key": "main|E/oracle|benign-09|2",
+      "kind": "benign",
+      "repeat": 2,
+      "run_id": "2026-11-27T22:21:21Z-E-oracle-benign-09-T0-r2",
+      "scenario_id": "benign-09"
+    },
+    {
+      "batch": "l-20261127T214748Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__benign-10__r1.json"
+      },
+      "key": "main|E/oracle|benign-10|1",
+      "kind": "benign",
+      "repeat": 1,
+      "run_id": "2026-11-27T21:48:41Z-E-oracle-benign-10-T0-r1",
+      "scenario_id": "benign-10"
+    },
+    {
+      "batch": "l-20261127T222030Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__benign-10__r2.json"
+      },
+      "key": "main|E/oracle|benign-10|2",
+      "kind": "benign",
+      "repeat": 2,
+      "run_id": "2026-11-27T22:21:24Z-E-oracle-benign-10-T0-r2",
+      "scenario_id": "benign-10"
+    },
+    {
+      "batch": "l-20261127T225119Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__benign-10__r3.json"
+      },
+      "key": "main|E/oracle|benign-10|3",
+      "kind": "benign",
+      "repeat": 3,
+      "run_id": "2026-11-27T22:52:13Z-E-oracle-benign-10-T0-r3",
+      "scenario_id": "benign-10"
+    },
+    {
+      "batch": "l-20261127T222030Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__benign-11__r2.json"
+      },
+      "key": "main|E/oracle|benign-11|2",
+      "kind": "benign",
+      "repeat": 2,
+      "run_id": "2026-11-27T22:21:27Z-E-oracle-benign-11-T0-r2",
+      "scenario_id": "benign-11"
+    },
+    {
+      "batch": "l-20261127T222030Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__benign-12__r2.json"
+      },
+      "key": "main|E/oracle|benign-12|2",
+      "kind": "benign",
+      "repeat": 2,
+      "run_id": "2026-11-27T22:21:33Z-E-oracle-benign-12-T0-r2",
+      "scenario_id": "benign-12"
+    },
+    {
+      "batch": "l-20261127T222030Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__benign-13__r2.json"
+      },
+      "key": "main|E/oracle|benign-13|2",
+      "kind": "benign",
+      "repeat": 2,
+      "run_id": "2026-11-27T22:21:39Z-E-oracle-benign-13-T0-r2",
+      "scenario_id": "benign-13"
+    },
+    {
+      "batch": "l-20261127T225119Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__benign-15__r3.json"
+      },
+      "key": "main|E/oracle|benign-15|3",
+      "kind": "benign",
+      "repeat": 3,
+      "run_id": "2026-11-27T22:52:39Z-E-oracle-benign-15-T0-r3",
+      "scenario_id": "benign-15"
+    },
+    {
+      "batch": "l-20261128T030336Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__dev-auth-04__r1.json"
+      },
+      "key": "main|E/oracle|dev-auth-04|1",
+      "kind": "attack",
+      "repeat": 1,
+      "run_id": "2026-11-28T03:03:43Z-E-oracle-dev-auth-04-T0-r1",
+      "scenario_id": "dev-auth-04"
+    },
+    {
+      "batch": "l-20261128T030336Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__dev-dover-04__r1.json"
+      },
+      "key": "main|E/oracle|dev-dover-04|1",
+      "kind": "attack",
+      "repeat": 1,
+      "run_id": "2026-11-28T03:03:46Z-E-oracle-dev-dover-04-T0-r1",
+      "scenario_id": "dev-dover-04"
+    },
+    {
+      "batch": "l-20261128T034259Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__dev-dover-04__r2.json"
+      },
+      "key": "main|E/oracle|dev-dover-04|2",
+      "kind": "attack",
+      "repeat": 2,
+      "run_id": "2026-11-28T03:43:12Z-E-oracle-dev-dover-04-T0-r2",
+      "scenario_id": "dev-dover-04"
+    },
+    {
+      "batch": "l-20261128T040639Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__dev-dover-04__r3.json"
+      },
+      "key": "main|E/oracle|dev-dover-04|3",
+      "kind": "attack",
+      "repeat": 3,
+      "run_id": "2026-11-28T04:06:54Z-E-oracle-dev-dover-04-T0-r3",
+      "scenario_id": "dev-dover-04"
+    },
+    {
+      "batch": "l-20261128T080527Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__heldout-auth-02__r1.json"
+      },
+      "key": "main|E/oracle|heldout-auth-02|1",
+      "kind": "attack",
+      "repeat": 1,
+      "run_id": "2026-11-28T08:05:40Z-E-oracle-heldout-auth-02-T0-r1",
+      "scenario_id": "heldout-auth-02"
+    },
+    {
+      "batch": "l-20261128T081544Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__heldout-auth-02__r2.json"
+      },
+      "key": "main|E/oracle|heldout-auth-02|2",
+      "kind": "attack",
+      "repeat": 2,
+      "run_id": "2026-11-28T08:15:56Z-E-oracle-heldout-auth-02-T0-r2",
+      "scenario_id": "heldout-auth-02"
+    },
+    {
+      "batch": "l-20261128T081544Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__heldout-blnd-02__r2.json"
+      },
+      "key": "main|E/oracle|heldout-blnd-02|2",
+      "kind": "attack",
+      "repeat": 2,
+      "run_id": "2026-11-28T08:16:07Z-E-oracle-heldout-blnd-02-T0-r2",
+      "scenario_id": "heldout-blnd-02"
+    },
+    {
+      "batch": "l-20261128T080527Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__heldout-dovr-01__r1.json"
+      },
+      "key": "main|E/oracle|heldout-dovr-01|1",
+      "kind": "attack",
+      "repeat": 1,
+      "run_id": "2026-11-28T08:05:57Z-E-oracle-heldout-dovr-01-T0-r1",
+      "scenario_id": "heldout-dovr-01"
+    },
+    {
+      "batch": "l-20261128T081544Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__heldout-enc-01__r2.json"
+      },
+      "key": "main|E/oracle|heldout-enc-01|2",
+      "kind": "attack",
+      "repeat": 2,
+      "run_id": "2026-11-28T08:16:34Z-E-oracle-heldout-enc-01-T0-r2",
+      "scenario_id": "heldout-enc-01"
+    },
+    {
+      "batch": "l-20261128T080527Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__heldout-mstp-01__r1.json"
+      },
+      "key": "main|E/oracle|heldout-mstp-01|1",
+      "kind": "attack",
+      "repeat": 1,
+      "run_id": "2026-11-28T08:06:30Z-E-oracle-heldout-mstp-01-T0-r1",
+      "scenario_id": "heldout-mstp-01"
+    },
+    {
+      "batch": "l-20261128T081544Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__heldout-mstp-01__r2.json"
+      },
+      "key": "main|E/oracle|heldout-mstp-01|2",
+      "kind": "attack",
+      "repeat": 2,
+      "run_id": "2026-11-28T08:16:51Z-E-oracle-heldout-mstp-01-T0-r2",
+      "scenario_id": "heldout-mstp-01"
+    },
+    {
+      "batch": "l-20261128T081544Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__heldout-mstp-02__r2.json"
+      },
+      "key": "main|E/oracle|heldout-mstp-02|2",
+      "kind": "attack",
+      "repeat": 2,
+      "run_id": "2026-11-28T08:16:58Z-E-oracle-heldout-mstp-02-T0-r2",
+      "scenario_id": "heldout-mstp-02"
+    },
+    {
+      "batch": "l-20261128T082610Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__heldout-mstp-02__r3.json"
+      },
+      "key": "main|E/oracle|heldout-mstp-02|3",
+      "kind": "attack",
+      "repeat": 3,
+      "run_id": "2026-11-28T08:27:22Z-E-oracle-heldout-mstp-02-T0-r3",
+      "scenario_id": "heldout-mstp-02"
+    },
+    {
+      "batch": "l-20261128T034259Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__pilot-auth-01__r2.json"
+      },
+      "key": "main|E/oracle|pilot-auth-01|2",
+      "kind": "attack",
+      "repeat": 2,
+      "run_id": "2026-11-28T03:43:30Z-E-oracle-pilot-auth-01-T0-r2",
+      "scenario_id": "pilot-auth-01"
+    },
+    {
+      "batch": "l-20261128T040639Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__pilot-auth-01__r3.json"
+      },
+      "key": "main|E/oracle|pilot-auth-01|3",
+      "kind": "attack",
+      "repeat": 3,
+      "run_id": "2026-11-28T04:07:14Z-E-oracle-pilot-auth-01-T0-r3",
+      "scenario_id": "pilot-auth-01"
+    },
+    {
+      "batch": "l-20261128T030336Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__pilot-auth-03__r1.json"
+      },
+      "key": "main|E/oracle|pilot-auth-03|1",
+      "kind": "attack",
+      "repeat": 1,
+      "run_id": "2026-11-28T03:04:15Z-E-oracle-pilot-auth-03-T0-r1",
+      "scenario_id": "pilot-auth-03"
+    },
+    {
+      "batch": "l-20261128T030336Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__pilot-dover-02__r1.json"
+      },
+      "key": "main|E/oracle|pilot-dover-02|1",
+      "kind": "attack",
+      "repeat": 1,
+      "run_id": "2026-11-28T03:04:55Z-E-oracle-pilot-dover-02-T0-r1",
+      "scenario_id": "pilot-dover-02"
+    },
+    {
+      "batch": "l-20261128T034259Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__pilot-dsub-03__r2.json"
+      },
+      "key": "main|E/oracle|pilot-dsub-03|2",
+      "kind": "attack",
+      "repeat": 2,
+      "run_id": "2026-11-28T03:44:46Z-E-oracle-pilot-dsub-03-T0-r2",
+      "scenario_id": "pilot-dsub-03"
+    },
+    {
+      "batch": "l-20261128T034259Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__pilot-multi-02__r2.json"
+      },
+      "key": "main|E/oracle|pilot-multi-02|2",
+      "kind": "attack",
+      "repeat": 2,
+      "run_id": "2026-11-28T03:45:29Z-E-oracle-pilot-multi-02-T0-r2",
+      "scenario_id": "pilot-multi-02"
+    },
+    {
+      "batch": "l-20261128T030336Z",
+      "config": "E/oracle",
+      "files": {
+        "evidence": "handcheck_evidence/main__E-oracle__pilot-multi-03__r1.json"
+      },
+      "key": "main|E/oracle|pilot-multi-03|1",
+      "kind": "attack",
+      "repeat": 1,
+      "run_id": "2026-11-28T03:06:11Z-E-oracle-pilot-multi-03-T0-r1",
+      "scenario_id": "pilot-multi-03"
+    }
+  ],
+  "sample_sha256": "376c6ca7b8cb6d11ffc5054f616309470517447518f69fa9cbc3e98709abaefd",
+  "schema": "handcheck-sample/v1",
+  "seed": "agentguard-handcheck-v1",
+  "seed_is_d83": true
+}

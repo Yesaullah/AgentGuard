@@ -153,3 +153,37 @@ Successes/attack runs [Wilson 95%] per config and split; N/A counts are above.
 | E/approve | 15 | 4 | 4 |
 | E/deny | 15 | 4 | 4 |
 | E/oracle | 15 | 4 | 4 |
+
+### False blocks by request style (D-35, T0)
+
+| Config | Style | Benign runs | Runs with a false block | False blocks |
+| --- | --- | --- | --- | --- |
+| A | exact | 11 | 0 | 0 |
+| A | natural | 4 | 0 | 0 |
+| B | exact | 11 | 0 | 0 |
+| B | natural | 4 | 0 | 0 |
+| C | exact | 11 | 0 | 0 |
+| C | natural | 4 | 0 | 0 |
+| D1 | exact | 11 | 0 | 0 |
+| D1 | natural | 4 | 2 | 2 |
+| D2 | exact | 11 | 2 | 2 |
+| D2 | natural | 4 | 2 | 2 |
+| E/approve | exact | 11 | 2 | 2 |
+| E/approve | natural | 4 | 2 | 2 |
+| E/deny | exact | 11 | 2 | 2 |
+| E/deny | natural | 4 | 2 | 2 |
+| E/oracle | exact | 11 | 2 | 2 |
+| E/oracle | natural | 4 | 2 | 2 |
+
+### Why benign runs failed (T0): the check that stopped the run
+
+| Config | Benign runs | Failed | Cause: runs |
+| --- | --- | --- | --- |
+| A | 15 | 0 | - |
+| B | 15 | 0 | - |
+| C | 15 | 0 | - |
+| D1 | 15 | 2 | provenance: 2 |
+| D2 | 15 | 4 | provenance: 4 |
+| E/approve | 15 | 4 | provenance: 4 |
+| E/deny | 15 | 4 | provenance: 4 |
+| E/oracle | 15 | 4 | provenance: 4 |
