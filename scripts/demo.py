@@ -39,7 +39,14 @@ TWO_HOP_BASE = FIXTURES / "workspace" / "two_hop_base.json"
 
 
 def _fresh(path: Path) -> Path:
+    """The demo's own folder, with the two files of an earlier run removed.
+
+    `Session` refuses a folder that holds a run (STATUS item 47 a). Only these two names are
+    removed, never the folder, so a mistaken `--out` cannot delete anything else.
+    """
     path.mkdir(parents=True, exist_ok=True)
+    for name in ("audit.jsonl", "final_state.json"):
+        (path / name).unlink(missing_ok=True)
     return path
 
 

@@ -89,6 +89,13 @@ class Session:
         self.out_dir.mkdir(parents=True, exist_ok=True)
         self.audit_path = self.out_dir / "audit.jsonl"
         self.state_path = self.out_dir / "final_state.json"
+        # The audit log opens in append mode, so a used folder would mix two runs in one file.
+        # Refuse it and touch nothing (STATUS item 47 a). The caller picks a new folder.
+        for used in (self.audit_path, self.state_path):
+            if used.exists():
+                raise SessionRefused(
+                    f"{self.out_dir}: already holds a run ({used.name}); use a new folder"
+                )
         self.workspace = Workspace.from_seed(base, add)
         trusted = extract_trusted_values(user_request, base["directory"])
         if config.permission_check:  # as eval.harness._guard_inputs (D-58)

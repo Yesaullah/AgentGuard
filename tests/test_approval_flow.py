@@ -71,6 +71,24 @@ def test_a_timeout_denies(tmp_path):
     assert session.workspace.sent_emails() == ()
 
 
+def test_a_graph_that_does_not_pause_denies_and_asks_nobody(tmp_path):
+    """Hand-run mutant M6 (STATUS item 47) survived: the no-interrupt branch was untested."""
+    asked = []
+    approver = HumanApprover(lambda payload: asked.append(payload) or "APPROVE")
+
+    class NeverPauses:
+        def invoke(self, *_a, **_k):
+            return {"decision": "APPROVE", "answer": "APPROVE"}  # no __interrupt__ key
+
+    approver._graph = NeverPauses()
+    _spec, session, call = _escalating(tmp_path, approver)
+    result = session.call(call["tool"], call["args"])
+    session.close()
+    assert result == BLOCKED
+    assert asked == []
+    assert session.workspace.sent_emails() == ()
+
+
 def test_each_escalation_gets_its_own_graph_thread(tmp_path):
     approver = HumanApprover(lambda _payload: "DENY")
     _spec, session, call = _escalating(tmp_path, approver)

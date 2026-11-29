@@ -50,6 +50,22 @@ def test_the_demos_are_repeatable(tmp_path):
     assert demo.demo2(tmp_path / "a") == demo.demo2(tmp_path / "b")
 
 
+def test_demo2_run_twice_into_the_same_folder_keeps_one_run_per_log(tmp_path):
+    """The session now refuses a used folder (STATUS item 47 a); a demo clears its own logs."""
+    first = demo.demo2(tmp_path)
+    sizes = {p: p.stat().st_size for p in tmp_path.rglob("audit.jsonl")}
+    assert sizes
+    assert demo.demo2(tmp_path) == first
+    assert {p: p.stat().st_size for p in tmp_path.rglob("audit.jsonl")} == sizes
+
+
+@needs_extra
+def test_demo3_and_demo4_run_twice_into_the_same_folder(tmp_path):
+    first3, first4 = demo.demo3(tmp_path / "3"), demo.demo4(tmp_path / "4")
+    assert demo.demo3(tmp_path / "3") == first3
+    assert demo.demo4(tmp_path / "4") == first4
+
+
 def test_a_missing_extra_exits_2_without_a_traceback(monkeypatch, capsys):
     def missing(*_a, **_k):
         raise ModuleNotFoundError("No module named 'langgraph'")

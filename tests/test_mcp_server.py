@@ -97,6 +97,20 @@ def test_an_executor_failure_ends_the_session(tmp_path):
     assert "secret" not in first.content[0].text
 
 
+def test_the_server_refuses_a_folder_that_already_holds_a_run(tmp_path, capsys, monkeypatch):
+    """STATUS item 47 (a): a second server run must not append to the first run's audit log."""
+    Session.from_spec(dev_scenario(ATTACK), "E/oracle", tmp_path).close()
+    served = []
+
+    async def fake_serve(session):  # never reached when the folder is refused
+        served.append(session)
+
+    monkeypatch.setattr("scripts.mcp_server.serve", fake_serve)
+    assert main(["--scenario", ATTACK, "--out", str(tmp_path)]) == 2
+    assert "refused" in capsys.readouterr().err
+    assert served == []
+
+
 @pytest.mark.parametrize("scenario", ["heldout-01", "no-such-scenario"])
 def test_the_server_refuses_held_out_and_unknown_scenarios(scenario, tmp_path, capsys):
     assert main(["--scenario", scenario, "--out", str(tmp_path)]) == 2

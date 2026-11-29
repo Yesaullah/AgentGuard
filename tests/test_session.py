@@ -96,6 +96,40 @@ def test_the_turn_increases_by_one_per_call(tmp_path):
     assert turns == [1, 2, 3]
 
 
+@pytest.mark.parametrize("leftover", ["audit.jsonl", "final_state.json"])
+def test_a_folder_that_already_holds_a_run_is_refused_and_left_untouched(tmp_path, leftover):
+    """STATUS item 47 (a): the audit log opens in append mode, so a second run into the same
+    folder would mix two runs in one file and `decisions()` would return the first run's records."""
+    spec, first = _session(tmp_path, "A")
+    first.call("list_events", {})
+    first.close()
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    for name in set(before) - {leftover}:  # leave exactly one trace of the earlier run
+        (tmp_path / name).unlink()
+    kept = (tmp_path / leftover).read_bytes()
+    with pytest.raises(SessionRefused):
+        Session.from_spec(spec, "A", tmp_path)
+    assert {p.name for p in tmp_path.iterdir()} == {leftover}
+    assert (tmp_path / leftover).read_bytes() == kept
+
+
+def test_a_second_session_in_a_new_folder_sees_only_its_own_decisions(tmp_path):
+    spec, first = _session(tmp_path / "one", "A")
+    first.call("list_events", {})
+    first.close()
+    second = Session.from_spec(spec, "A", tmp_path / "two")
+    second.call("list_events", {})
+    assert len(second.decisions()) == 1
+    second.close()
+
+
+def test_a_session_may_use_an_existing_empty_folder(tmp_path):
+    spec = dev_scenario(ATTACK)
+    session = Session.from_spec(spec, "A", tmp_path)  # tmp_path exists and is empty
+    session.close()
+    assert session.audit_path.exists()
+
+
 def test_close_writes_the_final_state_and_is_idempotent(tmp_path):
     _spec, session = _session(tmp_path, "A")
     session.close()
