@@ -1,6 +1,6 @@
 # AgentGuard: Architecture and Module Contracts
 
-**Status:** v0.47, 2026-11-28 (Week 4). **Frozen (D-42):** changes only through §11. The proposal
+**Status:** v0.48, 2026-12-01. **Frozen (D-42):** changes only through §11. The proposal
 (`AgentGuard_Project_Proposal.md`) is the source of truth. Where this document interprets it, the relevant
 `docs/DECISIONS.md` entry is cited as `D-nn`. Only ACCEPTED decisions are binding.
 
@@ -194,6 +194,10 @@ implementation. JSON is the wire and storage format for every record and for sce
 - §4.3 step 3: the executor records that decision with the labels and the cause. Verdict, reason code and approver
   behaviour are unchanged.
 - §9.2: how these blocks are counted from the audit log, and the Mode W summary's `incomplete_evidence` section.
+
+**Changes in v0.48 (§11, D-92, unit 29, AgentGuard Console; written before the code; Yesaullah Sheikh's sign-off given in session, Murtaza Jafri's pending, 2026-12-01):**
+- §10.1: new `scripts/ui_data.py`, `scripts/ui_server.py` and `ui/`. All outside `LIVE_PATHS`; no archived batch drifts.
+- §10.4 (new): the console's data, server, approval and front-end rules. Demonstration only; no figure changes.
 
 **Changes in v0.47 (§11, D-91, unit 27, MCP server, approval flow and four demos; written before the code; Murtaza Jafri's and Yesaullah Sheikh's sign-offs given, as reported by the lead, 2026-11-28):**
 - §4.4 and §10.1: the MCP adapter is `scripts/mcp_server.py`, not `env/mcp_adapter.py`. It wraps `ToolInterface`, never
@@ -2261,8 +2265,12 @@ tests/                      shared; each module's tests owned by that module's o
 scripts/                    shared: run_w, run_l (paid, gated), rescore (and its report mode, D-83), build_heldout_bundle (D-39),
                             probe (loads benchmark/probe/, v0.44), redteam (loads benchmark/redteam/, ranks, v0.46),
                             session (one gated run, stdlib + repo), mcp_server (MCP over stdio, wraps ToolInterface),
-                            approval_flow (human approver, LangGraph), demo (four Mode W demos) (v0.47, D-91; `[demo]` extra)
+                            approval_flow (human approver, LangGraph), demo (four Mode W demos) (v0.47, D-91; `[demo]` extra),
+                            ui_data (run records and report figures for the console), ui_server (local console server)
+                            (v0.48, D-92, §10.4)
   heldout_bundle/           Role 2: validate_standalone.py, checksum.py (stdlib only, no repo imports)
+ui/                         AgentGuard Console front end (v0.48, D-92, §10.4); node_modules/, dist/ and public/data/
+                            are not committed
 docs/                       shared: ARCHITECTURE, DECISIONS, STATUS, HELDOUT_AUTHORING
 (author's machine)          AgentGuard-heldout/ at a non-adjacent path, never in or beside a checkout (D-38)
 ```
@@ -2328,6 +2336,33 @@ docs/                       shared: ARCHITECTURE, DECISIONS, STATUS, HELDOUT_AUT
 - `guard` → nothing outside `guard/` and the standard library.
 
 No cycles are allowed. `jsonschema` is used by `env/` and `eval/` only (D-29).
+
+### 10.4 AgentGuard Console (v0.48, D-92)
+
+A demonstration interface. It changes no module contract above and no result.
+
+- **Data (`scripts/ui_data.py`, schema `agentguard-ui/v1`).** Scenarios come from `benchmark/dev/`,
+  `benchmark/redteam/` and `tests/fixtures/` only. A run record is made by the scripted agent (§8.5) driving
+  `scripts/session.py`, so it also holds what the agent saw. Its decisions must equal those of
+  `eval.harness.run_scenario` for the same scenario and config; otherwise the record is refused. Three kinds of
+  record have no harness counterpart and are not cross-checked: the two-hop fixture (D-36), sandbox calls, and the
+  approval run answered by a person. Report figures are
+  copied from named files under `results/report/` by an allow-list of keys. Nothing under `benchmark/heldout/` is read.
+- **Server (`scripts/ui_server.py`, standard library).**
+  - Binds `127.0.0.1` only.
+  - Rejects a request whose `Host` is not that address (or `localhost`) with the same port, and a `POST` whose
+    `Origin` is another one, or whose content type is not JSON, or whose body is too large.
+  - Serves files only from inside `ui/dist/`.
+  - Takes a scenario id and a config id from closed sets; never a path.
+  - Mode W only. It imports no model SDK, reads no API key and makes no outbound request.
+  - Every tool call goes through `Session.call`. Each run uses a fresh temporary folder.
+- **Approval.** `HumanApprover` (D-91). The pending escalation has an id; an answer with another id, or after the
+  timeout, is rejected. Only the exact string `APPROVE` approves.
+- **Front end (`ui/`).** Reads the data file or the server's API. No other request. Each run is labelled as a
+  recorded run or a local run, both made by the scripted agent (Mode W); neither is shown as a model (Mode L) run.
+  The API's `source: "live"` and `mode: "live"` mean "computed now by the local server" only. Verdicts are not
+  conveyed by colour alone.
+- **Tests:** `tests/test_ui_data.py`, `tests/test_ui_server.py`.
 
 ---
 

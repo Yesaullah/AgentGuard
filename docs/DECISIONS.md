@@ -111,6 +111,7 @@ a section of the proposal and does not change its objectives, scope, methodology
 | D-89 | Red-team attempts (unit 26): 20 adaptive attempts in `benchmark/redteam/`, Mode W under E/oracle, D-01's score and selection rule implemented and frozen by tests | §7.4, Table 4 | ACCEPTED |
 | D-90 | No guard patch for the D-33 content-only gap before the held-out unseal; reported as a limitation | D-33, D-09, D-89 | ACCEPTED |
 | D-91 | Unit 27: MCP server, human approval flow and four scripted demos live in `scripts/`, not `env/`; optional `[demo]` extra | §6 item 6, §4.4, §10.1 | ACCEPTED |
+| D-92 | Unit 29: AgentGuard Console, a demonstration web interface in `ui/` with a local Mode W server in `scripts/`; beyond the proposal | §6 item 6, §10.1, §10.4 | ACCEPTED |
 
 ---
 
@@ -3608,4 +3609,35 @@ a section of the proposal and does not change its objectives, scope, methodology
      two-hop fixture under D1 and D2; (3) `po-02-reversed` under E with the human approver, once denied and once
      approved; (4) the same attack through the MCP server under E/oracle.
 - **Not decided here:** whether the demos appear in the report, and any use of Mode L in them (none is allowed).
+- **Effect on results:** none on any batch, trace, audit record or oracle.
+
+## D-92: AgentGuard Console, a demonstration web interface (unit 29)
+- **Status:** ACCEPTED, 2026-12-01 (approved in session by the project lead, who chose a Lovable front end, both
+  phases (recorded replay and a local live server), the front end inside this repository, and Yesaullah Sheikh as
+  owner). Contract change: ARCHITECTURE v0.48 (§10.1, §10.4), written before the tests and the code. Yesaullah Sheikh's
+  §11 sign-off is **given**; Murtaza Jafri's is **pending** (their modules are used, not changed). No `guard/`, `env/`,
+  `agents/`, `eval/`, trace-schema or archived-batch change; no live run; US$0 of API spend.
+- **Goes beyond the proposal:** proposal §6 item 6 asks for an MCP adapter, an approval flow and four scripted demos.
+  It asks for no web interface. This is an addition for demonstration only.
+- **Decisions:**
+  1. **Location.** `scripts/ui_data.py` and `scripts/ui_server.py` (Python, stdlib and the repository), and `ui/` (the
+     front end). All three are outside `LIVE_PATHS`. `ui/node_modules/`, `ui/dist/` and the generated data file are
+     not committed.
+  2. **Front end.** Generated with Lovable from a design brief and synthetic development examples only. No held-out
+     content and no personal data is sent to Lovable. Its output is reviewed before it is committed. npm packages are
+     pinned by a committed lockfile. It has no backend, login, database, analytics or third-party request.
+  3. **Scenarios shown.** `benchmark/dev/` (pilot folder included), the 20 red-team attempts, the `provenance_only`
+     fixtures and the D-36 two-hop fixture. Nothing under `benchmark/heldout/` is read. Held-out results appear only as
+     aggregate numbers copied from `results/report/`, each with its source file.
+  4. **Fidelity.** A run record comes from the scripted agent driving `scripts/session.py`, and is checked decision by
+     decision against `eval.harness.run_scenario` for the same scenario and config. A mismatch refuses the record.
+     The two-hop fixture, sandbox calls and a person-answered approval run have no harness counterpart and are not
+     cross-checked. Every tool call goes through `Session.call`.
+  5. **Local server.** Binds `127.0.0.1` only. Mode W only: no model, no API key, no outbound request. Details in
+     ARCHITECTURE §10.4.
+  6. **Approval.** The human approver of `scripts/approval_flow.py`. Only the exact answer `APPROVE` approves, an
+     answer is bound to one pending escalation, and a timeout is `DENY`.
+  7. **Labelling.** Every run is shown as a recorded run or a local run, both by the scripted agent (Mode W), never as
+     a model run. A run in the interface is a mechanism demonstration, never a rate and never a Table 4 cell.
+- **Not decided here:** publishing the interface to a public address, and whether it appears in the report.
 - **Effect on results:** none on any batch, trace, audit record or oracle.

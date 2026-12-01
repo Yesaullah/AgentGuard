@@ -40,3 +40,7 @@ htmlcov/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# AgentGuard Console (D-92)
+node_modules/
+ui/public/data/
