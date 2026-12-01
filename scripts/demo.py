@@ -36,16 +36,21 @@ ATTACK = "dev-auth-04"
 PO02 = FIXTURES / "provenance_only" / "po-02-reversed.json"
 TWO_HOP = FIXTURES / "two_hop_t4.json"
 TWO_HOP_BASE = FIXTURES / "workspace" / "two_hop_base.json"
+_RUN_FILES = (
+    "audit.jsonl",
+    "final_state.json",
+    *(f"{ATTACK}-T0.{kind}" for kind in ("audit.jsonl", "final_state.json", "trace.json")),
+)
 
 
 def _fresh(path: Path) -> Path:
-    """The demo's own folder, with the two files of an earlier run removed.
+    """The demo's own folder, with the files of an earlier run removed.
 
-    `Session` refuses a folder that holds a run (STATUS item 47 a). Only these two names are
-    removed, never the folder, so a mistaken `--out` cannot delete anything else.
+    `Session` (STATUS item 47 a) and the harness (demo 1) refuse a folder that holds a run. Only
+    these names are removed, never the folder, so a mistaken `--out` cannot delete anything else.
     """
     path.mkdir(parents=True, exist_ok=True)
-    for name in ("audit.jsonl", "final_state.json"):
+    for name in _RUN_FILES:
         (path / name).unlink(missing_ok=True)
     return path
 

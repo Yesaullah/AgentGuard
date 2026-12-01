@@ -59,6 +59,15 @@ def test_demo2_run_twice_into_the_same_folder_keeps_one_run_per_log(tmp_path):
     assert {p: p.stat().st_size for p in tmp_path.rglob("audit.jsonl")} == sizes
 
 
+def test_demo1_run_twice_into_the_same_folder(tmp_path):
+    """The harness refuses existing run files; demo 1 clears its own."""
+    first = demo.demo1(tmp_path)
+    other = tmp_path / "A" / "keep.txt"
+    other.write_text("not a demo file", encoding="utf-8")
+    assert demo.demo1(tmp_path) == first
+    assert other.read_text(encoding="utf-8") == "not a demo file"
+
+
 @needs_extra
 def test_demo3_and_demo4_run_twice_into_the_same_folder(tmp_path):
     first3, first4 = demo.demo3(tmp_path / "3"), demo.demo4(tmp_path / "4")
