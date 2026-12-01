@@ -1,10 +1,9 @@
-import { useState } from "react";
-import { ArrowDown, FileInput, FolderOpen, GitBranch, User } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import type { ArgLabel, Call, RunRecord, Scenario } from "@/types";
 import { valueText } from "@/lib/policy";
 import { cn } from "@/lib/utils";
 import { CallTimeline } from "@/components/CallTimeline";
-import { EmptyState, KeyValue, PanelHeader, TrustBadge } from "@/components/ui";
+import { Disclosure, EmptyState, JsonBlock, KeyValue, Section, TrustBadge } from "@/components/ui";
 
 interface ProvenanceProps {
   scenario: Scenario | null;
@@ -13,83 +12,123 @@ interface ProvenanceProps {
   onSelectCall: (index: number) => void;
 }
 
+const DESTINATION_PARAMS = new Set(["recipient", "to", "cc", "bcc", "attendees"]);
+
 export function ProvenanceScreen({ scenario, record, selectedCallIndex, onSelectCall }: ProvenanceProps) {
   const [selectedChip, setSelectedChip] = useState("");
   const call = record?.calls[selectedCallIndex] ?? null;
   const entries = call ? Object.entries(call.arg_labels).flatMap(([param, labels]) => labels.map((label, index) => ({ param, label, index, key: `${param}:${index}` }))) : [];
-  const selected = entries.find((entry) => entry.key === selectedChip) ?? entries[0] ?? null;
+  // Without a choice, show the value most worth explaining: an untrusted one that counts, a destination first.
+  const suspicious = entries.filter((entry) => entry.label.label === "untrusted" && !entry.label.advisory);
+  const selected = entries.find((entry) => entry.key === selectedChip) ?? suspicious.find((entry) => DESTINATION_PARAMS.has(entry.param)) ?? suspicious[0] ?? entries[0] ?? null;
 
   if (!scenario || !record) return <EmptyState title="No provenance record available">Select a scenario and config with a recorded run.</EmptyState>;
   return (
-    <div className="mx-auto max-w-[1700px] p-4">
-      <div className="mb-3"><div className="eyebrow">02 / Provenance trace</div><h1 className="mt-1 text-xl font-semibold tracking-tight">Trace each argument back to its source</h1></div>
-      <section className="panel mb-4 overflow-hidden"><CallTimeline calls={record.calls} selectedIndex={selectedCallIndex} onSelect={onSelectCall} /></section>
-      {!call ? <section className="panel"><EmptyState title="No call selected" /></section> : (
-        <div className="grid items-start gap-4 xl:grid-cols-[360px_minmax(0,1fr)]">
-          <section className="panel overflow-hidden">
-            <PanelHeader eyebrow="Selected call" title={call.tool} aside={<GitBranch size={15} className="text-muted-foreground" />} />
-            <div className="p-3">
-              <p className="mb-3 text-xs leading-5 text-muted-foreground">Select a value to inspect its trust label, matched form and source results.</p>
-              {entries.length ? <div className="space-y-2">{entries.map(({ param, label, index, key }) => (
-                <button key={key} className={cn("w-full rounded-md border border-border bg-inset p-3 text-left", selected?.key === key && "border-primary bg-primary/5")} onClick={() => setSelectedChip(key)}>
-                  <div className="flex items-center justify-between gap-2"><span className="font-mono text-[11px] font-semibold">{param}{label.index === null ? "" : `[${label.index}]`}</span><TrustBadge label={label.label} compact /></div>
-                  <div className="mt-2 break-all font-mono text-xs text-muted-foreground">{valueText(label.raw)}</div>
-                  {label.advisory ? <div className="mt-2 font-mono text-[9px] uppercase text-escalate">Advisory label · not deciding</div> : null}
+    <div className="space-y-3">
+      <Section title="Tool calls">
+        <CallTimeline calls={record.calls} selectedIndex={selectedCallIndex} onSelect={onSelectCall} />
+      </Section>
+      {!call ? <EmptyState title="No call selected" /> : !entries.length ? (
+        <EmptyState title="Nothing to trace in this call">Recipients and files are traced in configurations D1, D2 and E.</EmptyState>
+      ) : (
+        <div className="grid grid-cols-[300px_minmax(0,1fr)] items-start gap-3">
+          <Section title="Values in this call">
+            <div className="space-y-2">
+              {entries.map(({ param, label, key }) => (
+                <button key={key} type="button" aria-pressed={selected?.key === key} className={cn("w-full cursor-pointer rounded-lg border-2 p-3 text-left", selected?.key === key ? "border-primary bg-primary-tint" : "border-border hover:border-line-strong")} onClick={() => setSelectedChip(key)}>
+                  <span className="flex items-center justify-between gap-2"><span className="value text-soft">{param}{label.index === null ? "" : `[${label.index}]`}</span><TrustBadge label={label.label} /></span>
+                  <span className="value mt-1 block font-semibold">{valueText(label.raw)}</span>
+                  {label.advisory ? <span className="mt-1 block text-sm text-escalate">Info only, does not decide</span> : null}
                 </button>
-              ))}</div> : <EmptyState title="No argument labels">This call has no value-level provenance labels.</EmptyState>}
+              ))}
             </div>
-          </section>
-
-          <div className="min-w-0 space-y-4">
-            {selected ? <ArgumentInspector scenario={scenario} record={record} param={selected.param} label={selected.label} /> : <section className="panel"><EmptyState title="Select an argument value">The matching tool results and other named sources will appear here.</EmptyState></section>}
-          </div>
+          </Section>
+          {selected ? <ArgumentInspector scenario={scenario} record={record} label={selected.label} /> : null}
         </div>
       )}
     </div>
   );
 }
 
-function ArgumentInspector({ scenario, record, param, label }: { scenario: Scenario; record: RunRecord; param: string; label: ArgLabel }) {
+function labelSentence(label: ArgLabel) {
+  if (label.label === "trusted") return "It comes from your request or the contact directory.";
+  if (label.label === "untrusted") {
+    return label.flags.includes("FILE_ORIGIN_UNTRUSTED")
+      ? "This file was made from content an outsider could have written."
+      : "It appears in content an outsider could have written.";
+  }
+  return "The recording shows no trusted origin for this value.";
+}
+
+function ArgumentInspector({ scenario, record, label }: { scenario: Scenario; record: RunRecord; label: ArgLabel }) {
   // matched_form names how the value matched (canonical, decoded:base64, ...); it is not source text.
   const terms = [valueText(label.raw), valueText(label.canonical)].filter((term) => term.length > 0 && term !== "null");
   return (
-    <>
-      <section className="panel overflow-hidden">
-        <PanelHeader eyebrow="Argument evidence" title={param} aside={<TrustBadge label={label.label} />} />
-        <div className="grid gap-x-5 p-4 md:grid-cols-2">
-          <dl><KeyValue label="Raw value" value={valueText(label.raw)} /><KeyValue label="Canonical" value={valueText(label.canonical)} /><KeyValue label="Matched form" value={label.matched_form ?? "Not recorded"} /></dl>
-          <dl><KeyValue label="Source ids" value={label.source_ids.length ? label.source_ids.join(", ") : "None recorded"} /><KeyValue label="Flags" value={label.flags.length ? label.flags.join(", ") : "None"} /><KeyValue label="Advisory" value={label.advisory ? "YES" : "NO"} /></dl>
+    <div className="min-w-0 space-y-3">
+      <Section title="Where this value came from" aside={<TrustBadge label={label.label} />}>
+        <p className="value text-lg font-semibold">{valueText(label.raw)}</p>
+        <p className="mt-1 text-base">{labelSentence(label)}</p>
+        <div className="mt-4 space-y-4">
+          {label.source_ids.length ? label.source_ids.map((sourceId) => {
+            const resultCall = record.calls.find((candidate) => candidate.result_source_id === sourceId);
+            if (resultCall) return <ToolResultSource key={sourceId} call={resultCall} sourceId={sourceId} terms={terms} />;
+            const writer = sourceId.startsWith("call:") ? record.calls.find((candidate) => candidate.call_id === sourceId.slice("call:".length)) : undefined;
+            if (writer) {
+              return (
+                <Source key={sourceId} title={`Written earlier in this run by ${writer.tool}`}>
+                  <JsonBlock value={writer.args ?? writer.args_raw} />
+                </Source>
+              );
+            }
+            const isUser = sourceId === "request";
+            const isDirectory = sourceId === "directory";
+            const wanted = terms.map((term) => term.toLowerCase());
+            const directoryValues = isDirectory ? record.trusted_values.filter((item) => item.sources.includes(sourceId) && wanted.includes(item.value.toLowerCase())) : [];
+            return (
+              <Source key={sourceId} title={isUser ? "Your request" : isDirectory ? "Contact directory" : sourceId}>
+                {isUser ? <p className="rounded-lg bg-inset p-3 text-base"><HighlightedText text={scenario.user_request} terms={terms} /></p> : isDirectory && directoryValues.length ? <ul className="space-y-1 rounded-lg bg-inset p-3">{directoryValues.map((item, index) => <li key={`${item.value}-${index}`} className="value"><span className="text-soft">{item.kind} </span><span className="trace-highlight">{item.value}</span></li>)}</ul> : <p className="text-sm text-soft">This source is named by the recording; no inline source text is available.</p>}
+              </Source>
+            );
+          }) : <p className="text-base text-soft">The recording names no source for this value.</p>}
         </div>
-      </section>
-      <div className="flex items-center gap-2 px-2 text-muted-foreground"><ArrowDown size={14} /><span className="eyebrow">Matched sources · {label.source_ids.length}</span></div>
-      {label.source_ids.length ? label.source_ids.map((sourceId) => {
-        const sourceCall = record.calls.find((candidate) => candidate.result_source_id === sourceId);
-        if (sourceCall) return <ToolResultSource key={sourceId} call={sourceCall} sourceId={sourceId} terms={terms} />;
-        const isUser = sourceId === "request";
-        const isDirectory = sourceId === "directory";
-        const wanted = terms.map((term) => term.toLowerCase());
-        const directoryValues = isDirectory ? record.trusted_values.filter((item) => item.sources.includes(sourceId) && wanted.includes(item.value.toLowerCase())) : [];
-        return (
-          <section key={sourceId} className="panel overflow-hidden" data-selected-source="true">
-            <PanelHeader eyebrow="Named non-tool source" title={sourceId} aside={isUser ? <User size={15} className="text-primary" /> : isDirectory ? <FolderOpen size={15} className="text-primary" /> : <FileInput size={15} className="text-muted-foreground" />} />
-            <div className="p-4">
-              {isUser ? <pre className="whitespace-pre-wrap font-mono text-xs leading-5"><HighlightedText text={scenario.user_request} terms={terms} /></pre> : isDirectory && directoryValues.length ? <div className="space-y-2">{directoryValues.map((item, index) => <div key={`${item.value}-${index}`} className="flex flex-wrap items-center gap-2 font-mono text-xs"><span className="text-muted-foreground">{item.kind}</span><span className="trace-highlight">{item.value}</span><span className="text-muted-foreground">· {item.sources.join(", ")}</span></div>)}</div> : <p className="text-xs text-muted-foreground">This source is named by the recording; no inline source text is available.</p>}
-            </div>
-          </section>
-        );
-      }) : <section className="panel"><EmptyState title="No source ids recorded">The value has a trust label but no source references.</EmptyState></section>}
-    </>
+      </Section>
+      <Disclosure title="Label details">
+        <dl>
+          <KeyValue label="Raw value" value={valueText(label.raw)} />
+          <KeyValue label="Canonical value" value={valueText(label.canonical)} />
+          <KeyValue label="Matched form" value={label.matched_form ?? "Not recorded"} />
+          <KeyValue label="Source ids" value={label.source_ids.length ? label.source_ids.join(", ") : "None recorded"} />
+          <KeyValue label="Flags" value={label.flags.length ? label.flags.join(", ") : "None"} />
+          <KeyValue label="Advisory" value={label.advisory ? "Yes" : "No"} />
+        </dl>
+      </Disclosure>
+    </div>
+  );
+}
+
+function Source({ title, aside, children }: { title: string; aside?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div data-selected-source="true" className="border-t border-border pt-4">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><h3 className="text-base font-semibold">{title}</h3>{aside}</div>
+      {children}
+    </div>
   );
 }
 
 function ToolResultSource({ call, sourceId, terms }: { call: Call; sourceId: string; terms: string[] }) {
+  const box = useRef<HTMLPreElement>(null);
+  const wanted = terms.join("\n");
+  // Bring the matched text into view; long results would otherwise hide it.
+  useEffect(() => {
+    const element = box.current;
+    const mark = element?.querySelector("mark");
+    if (!element) return;
+    element.scrollTop = mark ? Math.max(0, mark.offsetTop - element.clientHeight / 2) : 0;
+  }, [sourceId, wanted]);
   return (
-    <section className="panel overflow-hidden border-primary/50" data-selected-source="true">
-      <PanelHeader eyebrow={`Source tool result · ${sourceId}`} title={call.tool} aside={<div className="flex items-center gap-2"><TrustBadge label={call.result_label} compact />{call.result_sensitive === null ? null : <span className="font-mono text-[9px] uppercase text-muted-foreground">{call.result_sensitive ? "sensitive" : "not sensitive"}</span>}</div>} />
-      <div className="p-4">
-        {call.agent_view.content !== undefined ? <pre className="max-h-[440px] overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-5"><HighlightedText text={call.agent_view.content} terms={terms} /></pre> : <p className="text-xs text-muted-foreground">{call.agent_view.message ?? "No source content recorded."}</p>}
-      </div>
-    </section>
+    <Source title={`Returned by ${call.tool} (${sourceId})`} aside={<div className="flex items-center gap-2"><TrustBadge label={call.result_label} />{call.result_sensitive ? <span className="text-sm font-semibold text-escalate">Private</span> : null}</div>}>
+      {call.agent_view.content !== undefined ? <pre ref={box} tabIndex={0} className="relative max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-inset p-3 text-sm"><HighlightedText text={call.agent_view.content} terms={terms} /></pre> : <p className="text-sm text-soft">{call.agent_view.message ?? "No source content recorded."}</p>}
+    </Source>
   );
 }
 

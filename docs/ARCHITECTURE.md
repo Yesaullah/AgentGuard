@@ -195,7 +195,7 @@ implementation. JSON is the wire and storage format for every record and for sce
   behaviour are unchanged.
 - §9.2: how these blocks are counted from the audit log, and the Mode W summary's `incomplete_evidence` section.
 
-**Changes in v0.48 (§11, D-92, unit 29, AgentGuard Console; written before the code; Yesaullah Sheikh's sign-off given in session, Murtaza Jafri's pending, 2026-12-01):**
+**Changes in v0.48 (§11, D-92, unit 29, AgentGuard Console; written before the code; Yesaullah Sheikh's sign-off given in session; Murtaza Jafri signed off 2026-12-01, as reported by the lead):**
 - §10.1: new `scripts/ui_data.py`, `scripts/ui_server.py` and `ui/`. All outside `LIVE_PATHS`; no archived batch drifts.
 - §10.4 (new): the console's data, server, approval and front-end rules. Demonstration only; no figure changes.
 

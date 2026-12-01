@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Clock3, Play, RefreshCw, ShieldQuestion, X } from "lucide-react";
+import { Check, Play, RefreshCw, X } from "lucide-react";
 import type { ApprovalSnapshot, Config, RunRecord, Scenario } from "@/types";
 import { answerApproval, getApproval, startApproval } from "@/lib/api";
-import { configInfo } from "@/lib/policy";
+import { valueText } from "@/lib/policy";
+import { checkReason } from "@/lib/explain";
 import { CallTimeline } from "@/components/CallTimeline";
 import { Gate } from "@/components/Gate";
-import { EmptyState, ErrorState, JsonBlock, KeyValue, PanelHeader, VerdictBadge } from "@/components/ui";
-import { cn } from "@/lib/utils";
+import { Choices, EmptyState, ErrorState, RequestFold, Section } from "@/components/ui";
+
+const BRANCH_TITLES: Record<string, string> = {
+  "E/oracle": "Correct answer",
+  "E/deny": "Always deny",
+  "E/approve": "Always approve",
+};
 
 interface ApprovalProps {
   scenario: Scenario | null;
@@ -24,7 +30,6 @@ interface ApprovalProps {
 export function ApprovalScreen({ scenario, config, configs, record, selectedCallIndex, onSelectCall, onConfig, serverAvailable, serverError, onLocalMode }: ApprovalProps) {
   const [mode, setMode] = useState<"recorded" | "local">("recorded");
   const [approvalId, setApprovalId] = useState<string | null>(null);
-  const [approvalScenario, setApprovalScenario] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<ApprovalSnapshot | null>(null);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -91,10 +96,23 @@ export function ApprovalScreen({ scenario, config, configs, record, selectedCall
     void sendAnswer("DENY");
   }, [secondsLeft, pendingKey, sendAnswer]);
 
-  if (!scenario) return <EmptyState title="No escalating scenarios">Only scenarios marked escalates=true appear in the approval console.</EmptyState>;
-  const branches = configs.filter((item) => ["E/deny", "E/approve", "E/oracle"].includes(item.id));
   const localCalls = snapshot?.record?.calls ?? snapshot?.calls ?? [];
+  // Follow the run: show the newest call as it arrives.
+  useEffect(() => { setLocalCallIndex(Math.max(0, localCalls.length - 1)); }, [localCalls.length]);
+
+  // Once the run is over, go back to the call the person answered.
+  const answered = snapshot?.state === "done" ? localCalls.findIndex((call) => call.verdict === "ESCALATE") : -1;
+  useEffect(() => { if (answered >= 0) setLocalCallIndex(answered); }, [answered]);
+
+  // A recorded branch opens on the call that was escalated.
+  const escalated = record?.calls.findIndex((call) => call.verdict === "ESCALATE") ?? -1;
+  useEffect(() => { if (mode === "recorded" && escalated >= 0) onSelectCall(escalated); }, [mode, config?.id, escalated, onSelectCall]);
+
+  if (!scenario) return <EmptyState title="No escalating scenarios">Only scenarios where the gate asks a person appear here.</EmptyState>;
+  const branches = configs.filter((item) => item.id in BRANCH_TITLES);
+  const branch = branches.find((item) => item.id === config?.id) ?? null;
   const localCall = localCalls[Math.min(localCallIndex, Math.max(0, localCalls.length - 1))] ?? null;
+  const running = approvalId !== null && snapshot?.state !== "done" && snapshot?.state !== "error";
 
   const start = async () => {
     setStarting(true);
@@ -105,7 +123,6 @@ export function ApprovalScreen({ scenario, config, configs, record, selectedCall
     autoDenied.current = "";
     try {
       const result = await startApproval(scenario.id);
-      setApprovalScenario(scenario.id);
       setApprovalId(result.approval_id);
     } catch (startError) {
       setError(startError instanceof Error ? startError.message : "Could not start the approval run");
@@ -115,26 +132,72 @@ export function ApprovalScreen({ scenario, config, configs, record, selectedCall
   };
 
   return (
-    <div className="mx-auto max-w-[1600px] p-4">
-      <div className="mb-3 flex flex-wrap items-end justify-between gap-3"><div><div className="eyebrow">05 / Approval console</div><h1 className="mt-1 text-xl font-semibold tracking-tight">Resolve an escalation, or compare recorded approvers</h1></div><div className="flex rounded-md border border-border bg-inset p-1"><button className={cn("button border-0", mode === "recorded" && "button-primary")} onClick={() => setMode("recorded")}>Recorded branches</button><button className={cn("button border-0", mode === "local" && "button-primary")} onClick={() => setMode("local")} disabled={!serverAvailable} title={!serverAvailable ? "Needs the local server" : undefined}>Local server</button></div></div>
-      {!serverAvailable ? <div className="mb-3 rounded-md border border-border bg-inset px-3 py-2 text-[11px] text-muted-foreground">Local approvals need the local server.{serverError ? ` Health check: ${serverError}` : ""}</div> : null}
+    <div className="space-y-3">
+      <RequestFold text={scenario.user_request} />
+      <div className="flex flex-wrap items-center gap-3">
+        <Choices label="Who answers" value={mode} onChange={setMode} options={[{ id: "recorded", title: "Recorded answer" }, { id: "local", title: "Answer it yourself", disabled: !serverAvailable, ...(serverAvailable ? {} : { note: "Needs the local server" }) }]} />
+        {!serverAvailable ? <span className="text-sm text-soft">Answering yourself needs the local server.{serverError ? ` Health check: ${serverError}` : ""}</span> : null}
+        {mode === "recorded" && branches.length ? (
+          <div className="ml-auto flex flex-wrap items-center gap-3">
+            <span className="text-sm font-semibold">Scripted approver</span>
+            <Choices label="Scripted approver" value={branch?.id ?? ""} onChange={(id) => onConfig(id)} options={branches.map((item) => ({ id: item.id, title: BRANCH_TITLES[item.id] ?? item.id }))} />
+          </div>
+        ) : null}
+        {mode === "local" ? (
+          <button type="button" className="button button-primary ml-auto" onClick={() => void start()} disabled={starting || running}><Play aria-hidden="true" size={18} />{starting ? "Starting" : approvalId ? "Start again" : "Start run"}</button>
+        ) : null}
+      </div>
+
       {mode === "recorded" ? (
-        <div className="space-y-4">
-          <section className="panel overflow-hidden"><PanelHeader eyebrow="Scripted approver branches" title={scenario.id} aside={<span className="font-mono text-[10px] text-escalate">escalates = true</span>} /><div className="flex flex-wrap gap-2 p-3">{branches.map((branch) => <button key={branch.id} className={cn("button", config?.id === branch.id && "button-primary")} onClick={() => { onConfig(branch.id); onSelectCall(0); }}>{configInfo(branch.id).name}</button>)}</div>{branches.length === 0 ? <EmptyState title="No E/oracle, E/deny or E/approve recording">This escalating scenario has no recorded approver branches in the bundle.</EmptyState> : null}</section>
-          {record && config && branches.some((branch) => branch.id === config.id) ? <><section className="panel overflow-hidden"><CallTimeline calls={record.calls} selectedIndex={selectedCallIndex} onSelect={onSelectCall} /></section>{record.calls[selectedCallIndex] ? <Gate call={record.calls[selectedCallIndex]} /> : <section className="panel"><EmptyState title="No calls recorded" /></section>}</> : branches.length ? <section className="panel"><EmptyState title="Select a recorded approver branch">Choose E/oracle, E/deny or E/approve above.</EmptyState></section> : null}
-        </div>
+        record && branch ? (
+          <Section title="Tool calls">
+            <div className="space-y-3">
+              <CallTimeline calls={record.calls} selectedIndex={selectedCallIndex} onSelect={onSelectCall} />
+              {record.calls[selectedCallIndex] ? <Gate call={record.calls[selectedCallIndex]} /> : null}
+            </div>
+          </Section>
+        ) : <EmptyState title="This scenario has no recorded approver branches" />
       ) : (
-        <div className="space-y-4">
-          <section className="panel overflow-hidden"><PanelHeader eyebrow="Interactive scripted-agent run" title={scenario.id} aside={<span className="font-mono text-[10px] text-muted-foreground">No answer means DENY</span>} /><div className="flex items-center justify-between gap-4 p-4"><p className="max-w-2xl text-xs leading-5 text-muted-foreground">Start the local approval run. When the gate escalates, inspect the exact call and answer before the countdown expires.</p><button className="button button-primary" onClick={() => void start()} disabled={starting}><Play size={13} />{starting ? "Starting…" : "Start run"}</button></div></section>
+        <>
+          {!approvalId && !starting && !error ? <EmptyState title="Press Start run. No answer in time means deny." /> : null}
           {error ? <ErrorState title="Approval run error" message={error} /> : null}
-          {starting ? <div className="panel p-5 font-mono text-xs text-muted-foreground"><RefreshCw size={14} className="mr-2 inline animate-spin" />Starting local approval run…</div> : null}
-          {snapshot?.state === "running" && !pending ? <div className="panel p-5 font-mono text-xs text-muted-foreground"><RefreshCw size={14} className="mr-2 inline animate-spin" />Gate evaluating proposed calls…</div> : null}
-          {pending ? <section className="panel overflow-hidden border-escalate/60"><PanelHeader eyebrow="Pending escalation" title={pending.tool} aside={<VerdictBadge verdict={pending.verdict} />} /><div className="grid gap-4 p-4 lg:grid-cols-[1fr_300px]"><div><dl><KeyValue label="Reason code" value={pending.reason_code} /><KeyValue label="Deciding check" value={pending.check} /><KeyValue label="Detail" value={pending.detail ?? "No detail recorded"} mono={false} /><KeyValue label="Escalation id" value={pending.escalation} /></dl><div className="mt-3"><div className="eyebrow mb-2">Arguments</div><JsonBlock value={pending.args} /></div></div><div className="inset-panel flex flex-col justify-center p-5 text-center"><Clock3 size={22} className="mx-auto text-escalate" /><div className="mt-3 font-mono text-4xl font-semibold text-escalate">{secondsLeft ?? Math.ceil(pending.seconds_left)}s</div><div className="mt-1 text-[11px] text-muted-foreground">until automatic DENY</div><div className="mt-5 grid grid-cols-2 gap-2"><button className="button button-primary" disabled={answerBusy} onClick={() => void sendAnswer("APPROVE")}><Check size={14} />Approve</button><button className="button button-danger" disabled={answerBusy} onClick={() => void sendAnswer("DENY")}><X size={14} />Deny</button></div></div></div></section> : null}
-          {approvalId && approvalScenario === scenario.id && !pending ? <div className="font-mono text-[10px] text-muted-foreground">approval id: {approvalId} · state: {snapshot?.state ?? "starting"}</div> : null}
-          {localCalls.length ? <><section className="panel overflow-hidden"><CallTimeline calls={localCalls} selectedIndex={Math.min(localCallIndex, localCalls.length - 1)} onSelect={setLocalCallIndex} /></section>{localCall ? <Gate call={localCall} /> : null}</> : null}
-          {snapshot?.state === "done" ? <section className="panel p-4"><div className="eyebrow">Run complete</div><div className="mt-2 font-mono text-xs">{localCalls.length} calls proposed · {localCalls.filter((call) => call.executed).length} executed</div><div className="mt-1 text-[11px] text-muted-foreground">A run you answer yourself is not scored. Attack and utility outcomes are recorded for the scripted approvers only.</div></section> : null}
-          {!approvalId && !starting ? <section className="panel"><EmptyState title="No local approval run started" action={<ShieldQuestion size={20} className="text-muted-foreground" />}>Start a run to receive a pending escalation from the local server.</EmptyState></section> : null}
-        </div>
+          {starting || (running && !pending) ? <p role="status" className="card p-5 text-base text-soft"><RefreshCw aria-hidden="true" size={18} className="mr-2 inline animate-spin" />{starting ? "Starting the run" : "The gate is checking the proposed calls"}</p> : null}
+          {pending ? (
+            <section className="card overflow-hidden border-2 border-escalate" aria-live="polite">
+              <div className="border-b border-escalate bg-escalate-tint px-5 py-3">
+                <h2 className="text-xl font-semibold text-escalate">The gate is asking you</h2>
+              </div>
+              <div className="flex flex-wrap items-start justify-between gap-6 p-5">
+                <div className="min-w-0 flex-1">
+                  <p className="text-lg">The agent wants to call <span className="font-semibold">{pending.tool}</span></p>
+                  <dl className="mt-3 space-y-1 rounded-lg border border-border bg-inset p-3">
+                    {Object.entries(pending.args).map(([name, value]) => <div key={name} className="grid grid-cols-[110px_minmax(0,1fr)] gap-3"><dt className="value text-soft">{name}</dt><dd className="value line-clamp-4" title={valueText(value)}>{valueText(value)}</dd></div>)}
+                  </dl>
+                  <p className="mt-3 text-base">{checkReason({ reason_code: pending.reason_code, detail: pending.detail, param: null, index: null }, { tool: pending.tool, args: pending.args, arg_labels: {} })}</p>
+                </div>
+                <div className="w-60 shrink-0 text-center">
+                  <div className="text-5xl font-semibold text-escalate">{secondsLeft ?? Math.ceil(pending.seconds_left)}s</div>
+                  <div className="text-sm text-soft">then it is denied</div>
+                  <div className="mt-4 grid grid-cols-2 gap-2">
+                    <button type="button" className="button" disabled={answerBusy} onClick={() => void sendAnswer("APPROVE")}><Check aria-hidden="true" size={18} />Approve</button>
+                    <button type="button" className="button button-danger" disabled={answerBusy} onClick={() => void sendAnswer("DENY")}><X aria-hidden="true" size={18} />Deny</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+          ) : null}
+          {!pending && localCalls.length ? (
+            <Section
+              title={snapshot?.state === "done" ? `Run complete: ${localCalls.length} calls proposed, ${localCalls.filter((call) => call.executed).length} ran` : "Tool calls"}
+              aside={snapshot?.state === "done" ? <span className="text-sm text-soft">Not scored</span> : null}
+            >
+              <div className="space-y-3">
+                <CallTimeline calls={localCalls} selectedIndex={Math.min(localCallIndex, localCalls.length - 1)} onSelect={setLocalCallIndex} />
+                {localCall ? <Gate call={localCall} /> : null}
+              </div>
+            </Section>
+          ) : null}
+        </>
       )}
     </div>
   );

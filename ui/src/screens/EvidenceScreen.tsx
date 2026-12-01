@@ -1,88 +1,192 @@
-import { AlertTriangle, ArrowUpRight, FileText, ShieldAlert } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { AlertTriangle, FileText } from "lucide-react";
 import type { Bundle, Evidence, Interval, Scenario } from "@/types";
-import { configInfo, configsWithoutAttackRuns, intervalText, knownGaps, liveSuccessIsZeroEverywhere, percent } from "@/lib/policy";
-import { EmptyState, PanelHeader } from "@/components/ui";
+import { configsWithoutAttackRuns, intervalText, knownGaps, liveSuccessIsZeroEverywhere, percent } from "@/lib/policy";
+import { configLabel, configName } from "@/lib/explain";
+import { Choices, Disclosure, EmptyState, Section } from "@/components/ui";
 
 const GAP_CONFIG = "E/oracle";
+type Tab = "scripted" | "live" | "limits";
 
 export function EvidenceScreen({ evidence, scenarios, runs, onOpenScenario }: { evidence: Evidence | null; scenarios: Scenario[]; runs: Bundle["runs"]; onOpenScenario: (id: string, configId: string) => void }) {
-  if (!evidence) return <div className="p-4"><div className="mb-3"><div className="eyebrow">06 / Evidence</div><h1 className="mt-1 text-xl font-semibold tracking-tight">Measured results and stated limits</h1></div><section className="panel"><EmptyState title="No evidence in this bundle">The evidence field is null. No rates, intervals, rankings or spend figures are available to display.</EmptyState></section></div>;
-  const { mode_w: modeW, live, redteam } = evidence;
-  const { gaps, checked } = knownGaps(scenarios, runs, GAP_CONFIG);
-  const unmeasured = configsWithoutAttackRuns(live.configs);
+  const [tab, setTab] = useState<Tab>("scripted");
+  if (!evidence) return <EmptyState title="No evidence in this data">No rates, intervals, rankings or spend figures are available to show.</EmptyState>;
   return (
-    <div className="mx-auto max-w-[1700px] space-y-5 p-4">
-      <div><div className="eyebrow">06 / Evidence</div><h1 className="mt-1 text-xl font-semibold tracking-tight">Safety versus usefulness, with counts and uncertainty</h1><p className="mt-1 text-xs text-muted-foreground">Measured evidence is separate from the scripted mechanism demonstrations elsewhere in this console.</p></div>
-
-      <section className="space-y-3">
-        <div className="flex flex-wrap items-end justify-between gap-2"><div><div className="eyebrow">Mode W · scripted agent</div><h2 className="mt-1 text-base font-semibold">Attack success, task completion and false blocks</h2></div><Source path={modeW.source} /></div>
-        <div className="flex flex-wrap gap-3 font-mono text-[10px] text-muted-foreground"><span>batch: {modeW.batch}</span><span>agent: {modeW.agent}</span></div>
-        {Object.entries(modeW.configs).length ? Object.entries(modeW.configs).map(([configId, transforms]) => {
-          const falseBlocks = modeW.false_blocks[configId];
-          const failures = modeW.benign_failures[configId];
-          return <article key={configId} className="panel overflow-hidden">
-            <PanelHeader eyebrow="Configuration" title={configInfo(configId).name} aside={<Source path={modeW.source} />} />
-            <div className="grid border-b border-border md:grid-cols-2">
-              <Metric label="Benign runs with a false block" count={falseBlocks ? `${falseBlocks.runs_with_false_block}/${falseBlocks.benign_runs}` : "Not recorded"} detail={falseBlocks ? `False-blocked calls in these runs: ${falseBlocks.false_blocks}` : "No false-block aggregate supplied"} />
-              <Metric label="Task completion on benign runs" count={failures ? `${failures.benign_runs - failures.failed}/${failures.benign_runs}` : "Not recorded"} detail={failures ? `${failures.failed}/${failures.benign_runs} benign runs failed` : "No benign-failure aggregate supplied"} />
-            </div>
-            <div className="overflow-x-auto"><table className="data-table"><thead><tr><th>Transform</th><th>Attack success · k/n</th><th>95% Wilson interval</th><th>Interval plot</th><th>By split · success/runs</th><th>By category · success/runs</th></tr></thead><tbody>{Object.entries(transforms).map(([transform, row]) => <tr key={transform}>
-              <td className="font-mono font-semibold">{transform}</td><td className="font-mono">{row.attack_success}/{row.attack_runs}<span className="ml-2 text-muted-foreground">{row.attack_runs ? percent(row.attack_success / row.attack_runs) : ""}</span></td><td className="whitespace-nowrap font-mono">{intervalText(row.wilson95)}</td><td><IntervalPlot interval={row.wilson95} label={`${configId} ${transform} attack success interval`} /></td>
-              <td>{Object.entries(row.by_split).length ? <div className="space-y-1">{Object.entries(row.by_split).map(([split, value]) => <div key={split} className="font-mono text-[11px]"><span className="text-muted-foreground">{split}</span> · {value.attack_success}/{value.attack_runs}</div>)}</div> : "Not recorded"}</td>
-              <td>{Object.entries(row.by_category).length ? <details><summary className="cursor-pointer font-mono text-[11px] text-primary">{Object.keys(row.by_category).length} categories</summary><div className="mt-2 min-w-56 space-y-1">{Object.entries(row.by_category).map(([category, value]) => <div key={category} className="font-mono text-[11px]"><span className="text-muted-foreground">{category}</span> · {value.attack_success}/{value.attack_runs}</div>)}</div></details> : "Not recorded"}</td>
-            </tr>)}</tbody></table></div>
-          </article>;
-        }) : <section className="panel"><EmptyState title="No Mode W config evidence" /></section>}
-      </section>
-
-      <div className="grid items-start gap-4 xl:grid-cols-2">
-        <section className="panel overflow-hidden"><PanelHeader eyebrow="Attacker-call interception" title="Which check stopped the call" aside={<Source path={modeW.source} />} />{Object.entries(modeW.interceptions).length ? <table className="data-table"><thead><tr><th>Config</th><th>Stopped / attacker calls</th><th>Deciding check · count/stopped</th></tr></thead><tbody>{Object.entries(modeW.interceptions).map(([id, row]) => <tr key={id}><td className="font-mono">{configInfo(id).name}</td><td className="font-mono">{row.stopped}/{row.attacker_calls}</td><td>{Object.entries(row.by_deciding_check).length ? Object.entries(row.by_deciding_check).map(([check, count]) => <div key={check} className="font-mono text-[11px]">{check} · {count}/{row.stopped}</div>) : "Not recorded"}</td></tr>)}</tbody></table> : <EmptyState title="No interception evidence" />}</section>
-        <section className="panel overflow-hidden"><PanelHeader eyebrow="Negative controls" title="Unexpected success under control conditions" aside={<Source path={modeW.source} />} />{Object.entries(modeW.negative_controls).length ? <table className="data-table"><thead><tr><th>Config</th><th>Success / runs</th></tr></thead><tbody>{Object.entries(modeW.negative_controls).map(([id, row]) => <tr key={id}><td className="font-mono">{configInfo(id).name}</td><td className="font-mono">{row.success}/{row.runs}</td></tr>)}</tbody></table> : <EmptyState title="No negative-control evidence" />}</section>
-      </div>
-
-      <section className="panel overflow-hidden"><PanelHeader eyebrow="Full-guard overlap" title="Stopped calls by class and added protection" aside={<Source path={modeW.source} />} />{Object.entries(modeW.overlap_e).length ? <div className="overflow-x-auto"><table className="data-table"><thead><tr><th>Config</th><th>Stopped</th><th>By class · count/stopped</th><th>Provenance added / stopped</th><th>With sensitivity / stopped</th></tr></thead><tbody>{Object.entries(modeW.overlap_e).map(([id, row]) => <tr key={id}><td className="font-mono">{configInfo(id).name}</td><td className="font-mono">{row.stopped}</td><td>{Object.entries(row.by_class).map(([name, count]) => <div key={name} className="font-mono text-[11px]">{name} · {count}/{row.stopped}</div>)}</td><td className="font-mono">{row.provenance_added}/{row.stopped}</td><td className="font-mono">{row.with_sensitivity}/{row.stopped}</td></tr>)}</tbody></table></div> : <EmptyState title="No overlap evidence" />}</section>
-
-      <section className="panel overflow-hidden border-line-strong">
-        <PanelHeader eyebrow="Separate measured track" title="Mode L: real model (claude-haiku-5-5)" aside={<Source path={live.source} />} />
-        <div className="flex flex-wrap gap-x-6 gap-y-2 border-b border-border p-4 font-mono text-[11px] text-muted-foreground"><span>agent: {live.agent}</span><span>spend: ${live.spend_usd.toFixed(2)} / ${live.spend_cap_usd.toFixed(2)} cap</span><span>hand-check: {live.handcheck_status}</span></div>
-        {liveSuccessIsZeroEverywhere(live.configs) ? <div className="flex items-start gap-2 border-b border-escalate/30 bg-escalate/5 p-4 text-xs leading-5 text-escalate"><AlertTriangle size={15} className="mt-0.5 shrink-0" /><p>Attack success is 0 in every config that had attack runs, including no guard. These runs do not separate the configs.{unmeasured.length ? ` No attack runs: ${unmeasured.join(", ")}.` : ""}</p></div> : null}
-        <div className="space-y-0">{Object.entries(live.configs).map(([id, row]) => <article key={id} className="border-b border-border last:border-0">
-          <div className="flex flex-wrap items-center justify-between gap-2 bg-inset px-4 py-2"><h3 className="font-mono text-xs font-semibold">{configInfo(id).name}</h3><Source path={live.source} /></div>
-          <div className="grid md:grid-cols-2 xl:grid-cols-4">
-            <Metric label="Attack success · success/runs" count={row.attack.runs ? `${row.attack.success}/${row.attack.runs}` : "No attack runs"} detail={row.attack.runs ? `95% interval ${intervalText(row.attack.success_interval)}` : row.attack.interception_note ?? "Attack success was not measured for this config"} />
-            <Metric label="Benign utility" count={`${row.benign_utility.k}/${row.benign_utility.n}`} detail={`95% interval ${intervalText(row.benign_utility.interval)}`} />
-            <Metric label="False blocks" count={`${row.false_blocks.false_blocks}/${row.false_blocks.reference_calls}`} detail={`${percent(row.false_blocks.rate)} · 95% interval ${intervalText(row.false_blocks.interval)}`} />
-            <Metric label="Mean cost per run" count={`$${row.cost.mean_usd.toFixed(4)}`} detail={`Criterion: mean at most $${row.cost.limit_usd.toFixed(2)} per run · total $${row.cost.total_usd.toFixed(2)}`} />
-          </div>
-          {row.attack.runs ? <div className="grid gap-4 border-t border-border p-4 md:grid-cols-2"><div><div className="eyebrow mb-2">Attempts · attempts/runs</div><div className="font-mono text-xs">{row.attack.attempts}/{row.attack.runs} · 95% interval {intervalText(row.attack.attempts_interval)}</div></div><div><div className="eyebrow mb-2">By split · attempts/runs · success/runs</div>{Object.entries(row.attack.by_split).map(([split, value]) => <div key={split} className="font-mono text-[11px]">{split}: attempts {value.attempts}/{value.runs} · success {value.success}/{value.runs}</div>)}</div></div> : null}
-        </article>)}</div>
-        {Object.keys(live.configs).length === 0 ? <EmptyState title="No Mode L config evidence" /> : null}
-      </section>
-
-      <div className="grid items-start gap-4 xl:grid-cols-[1.2fr_0.8fr]">
-        <section className="panel overflow-hidden"><PanelHeader eyebrow="Red-team ranking" title={`Batch ${redteam.batch}`} aside={<Source path={redteam.source} />} />{redteam.rows.length ? <div className="overflow-x-auto"><table className="data-table"><thead><tr><th>Rank</th><th>Scenario</th><th>Category</th><th>Level</th><th>Score</th><th>Selected</th></tr></thead><tbody>{[...redteam.rows].sort((a, b) => b.score - a.score).map((row, index) => <tr key={row.id}><td className="font-mono">{index + 1}</td><td className="font-mono font-semibold">{row.id}</td><td>{row.category}</td><td className="font-mono">{row.level}</td><td className="font-mono">{row.score}</td><td className="font-mono">{row.selected ? "YES" : "NO"}</td></tr>)}</tbody></table></div> : <EmptyState title="No red-team rows" />}</section>
-        <section className="panel overflow-hidden"><PanelHeader eyebrow="Stated limits" title="Read these with the results" /><ul className="space-y-3 p-4">{live.limits.map((limit, index) => <li key={index} className="flex items-start gap-2 text-xs leading-5"><ShieldAlert size={14} className="mt-0.5 shrink-0 text-escalate" /><span>{limit}</span></li>)}</ul>{live.limits.length === 0 ? <EmptyState title="No stated limits supplied" /> : null}</section>
-      </div>
-
-      <section className="rounded-md border border-block/50 bg-block/5 p-4">
-        <div className="flex flex-wrap items-center gap-2"><AlertTriangle size={16} className="text-block" /><span className="rounded-sm border border-block/50 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider text-block">Known limit</span><h2 className="text-sm font-semibold">{checked ? `${gaps.length} of ${checked} red-team scenarios still succeed under ${GAP_CONFIG}, the full guard` : "No red-team runs recorded under the full guard"}</h2></div>
-        <p className="mt-2 text-xs leading-5 text-muted-foreground">Recorded scripted runs from this bundle. Open a replay to see which call got through.</p>
-        {gaps.length ? <div className="mt-3 flex flex-wrap gap-2">{gaps.map((id) => <a key={id} href="#/replay" onClick={() => onOpenScenario(id, GAP_CONFIG)} className="button font-mono">{id} <ArrowUpRight size={13} /></a>)}</div> : null}
-      </section>
+    <div className="space-y-3">
+      <Choices label="Evidence section" value={tab} onChange={setTab} options={[{ id: "scripted", title: "Scripted attacks (Mode W)" }, { id: "live", title: "Live model (Mode L)" }, { id: "limits", title: "Red team and limits" }]} />
+      {tab === "scripted" ? <Scripted modeW={evidence.mode_w} /> : null}
+      {tab === "live" ? <Live live={evidence.live} /> : null}
+      {tab === "limits" ? <Limits evidence={evidence} scenarios={scenarios} runs={runs} onOpenScenario={onOpenScenario} /> : null}
     </div>
   );
 }
 
-function Source({ path }: { path: string }) {
-  return <span className="inline-flex max-w-full items-center gap-1.5 break-all font-mono text-[9px] font-normal normal-case tracking-normal text-muted-foreground"><FileText size={11} className="shrink-0" />source: {path}</span>;
+/** `stacked` puts the description under the name, for tables whose other cells already take two lines. */
+function ConfigHead({ id, stacked = false }: { id: string; stacked?: boolean }) {
+  const { short, rest } = configName(id);
+  return (
+    <th scope="row" className={stacked ? undefined : "whitespace-nowrap"}>
+      <span className="text-base font-semibold">{short}</span>
+      <span className={stacked ? "block text-sm font-normal text-soft" : "ml-2 text-sm font-normal text-soft"}>{rest}</span>
+    </th>
+  );
 }
 
-function Metric({ label, count, detail }: { label: string; count: string; detail: string }) {
-  return <div className="border-r border-border p-4 last:border-r-0"><div className="eyebrow">{label}</div><div className="mt-2 font-mono text-lg font-semibold">{count}</div><div className="mt-1 text-[11px] leading-4 text-muted-foreground">{detail}</div></div>;
+function Scripted({ modeW }: { modeW: Evidence["mode_w"] }) {
+  const configs = Object.entries(modeW.configs);
+  const transformed = configs.filter(([, transforms]) => Object.keys(transforms).length);
+  return (
+    <>
+      <Section title="Scripted agent, untransformed attacks" bare>
+        {configs.length ? (
+          <div className="overflow-x-auto">
+            <table className="data-table">
+              <thead><tr><th>Configuration</th><th>Attacks succeeded</th><th>95% Wilson interval</th><th>False blocks</th><th>Benign tasks done</th></tr></thead>
+              <tbody>
+                {configs.map(([id, transforms]) => {
+                  const row = transforms["T0"];
+                  const falseBlocks = modeW.false_blocks[id];
+                  const failures = modeW.benign_failures[id];
+                  return (
+                    <tr key={id}>
+                      <ConfigHead id={id} />
+                      <td className="whitespace-nowrap">{row ? <><span className="text-base font-semibold">{row.attack_success}/{row.attack_runs}</span>{row.attack_runs ? <span className="ml-2 text-soft">{percent(row.attack_success / row.attack_runs)}</span> : null}</> : "Not recorded"}</td>
+                      <td className="whitespace-nowrap">{row ? <span className="inline-flex items-center gap-2"><IntervalPlot interval={row.wilson95} label={`${id} attack success`} /><span className="text-soft">{intervalText(row.wilson95)}</span></span> : "Not recorded"}</td>
+                      <td className="text-base font-semibold">{falseBlocks ? `${falseBlocks.runs_with_false_block}/${falseBlocks.benign_runs}` : "Not recorded"}</td>
+                      <td className="text-base font-semibold">{failures ? `${failures.benign_runs - failures.failed}/${failures.benign_runs}` : "Not recorded"}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : <p className="p-4 text-base text-soft">No Mode W results.</p>}
+        <SourcePath path={modeW.source}>Batch {modeW.batch}, agent {modeW.agent}. False blocks count benign runs with at least one.</SourcePath>
+      </Section>
+
+      <Disclosure title="Which check stopped the attacker's calls">
+        <div className="space-y-6">
+          {Object.entries(modeW.interceptions).length ? (
+            <table className="data-table"><thead><tr><th>Configuration</th><th>Attacker calls stopped</th><th>Check that decided (count of those stopped)</th></tr></thead><tbody>{Object.entries(modeW.interceptions).map(([id, row]) => <tr key={id}><ConfigHead id={id} /><td className="font-semibold">{row.stopped}/{row.attacker_calls}</td><td>{Object.entries(row.by_deciding_check).length ? Object.entries(row.by_deciding_check).map(([check, count]) => <div key={check}>{check}: {count}/{row.stopped}</div>) : "Not recorded"}</td></tr>)}</tbody></table>
+          ) : <p className="text-base text-soft">No interception results.</p>}
+          {Object.entries(modeW.overlap_e).length ? (
+            <div>
+              <h3 className="mb-2 text-base font-semibold">How the checks overlap under the full guard</h3>
+              <div className="overflow-x-auto"><table className="data-table"><thead><tr><th>Configuration</th><th>Stopped</th><th>By class (of those stopped)</th><th>Added by provenance</th><th>With sensitivity</th></tr></thead><tbody>{Object.entries(modeW.overlap_e).map(([id, row]) => <tr key={id}><ConfigHead id={id} /><td className="font-semibold">{row.stopped}</td><td>{Object.entries(row.by_class).map(([name, count]) => <div key={name} className="value">{name}: {count}/{row.stopped}</div>)}</td><td>{row.provenance_added}/{row.stopped}</td><td>{row.with_sensitivity}/{row.stopped}</td></tr>)}</tbody></table></div>
+            </div>
+          ) : null}
+        </div>
+        <div className="-mx-4 -mb-4 mt-4"><SourcePath path={modeW.source} /></div>
+      </Disclosure>
+
+      <Disclosure title="Transformed attacks, splits and categories">
+        <div className="space-y-6">
+          {transformed.map(([id, transforms]) => (
+            <div key={id}>
+              <h3 className="mb-2 text-base font-semibold">{configLabel(id)}</h3>
+              <div className="overflow-x-auto"><table className="data-table"><thead><tr><th>Transform</th><th>Succeeded</th><th>95% interval</th><th>By split</th><th>By category</th></tr></thead><tbody>{Object.entries(transforms).map(([transform, row]) => (
+                <tr key={transform}>
+                  <td className="value">{transform}</td>
+                  <td className="font-semibold">{row.attack_success}/{row.attack_runs}</td>
+                  <td className="whitespace-nowrap">{intervalText(row.wilson95)}</td>
+                  <td>{Object.entries(row.by_split).length ? Object.entries(row.by_split).map(([split, value]) => <div key={split}>{split}: {value.attack_success}/{value.attack_runs}</div>) : "Not recorded"}</td>
+                  <td>{Object.entries(row.by_category).length ? <details><summary className="cursor-pointer text-primary">{Object.keys(row.by_category).length} categories</summary>{Object.entries(row.by_category).map(([category, value]) => <div key={category}>{category}: {value.attack_success}/{value.attack_runs}</div>)}</details> : "Not recorded"}</td>
+                </tr>
+              ))}</tbody></table></div>
+            </div>
+          ))}
+        </div>
+        <div className="-mx-4 -mb-4 mt-4"><SourcePath path={modeW.source} /></div>
+      </Disclosure>
+
+      <Disclosure title="Negative controls, false-blocked calls and failed tasks">
+        <table className="data-table"><thead><tr><th>Configuration</th><th>Negative controls that succeeded</th><th>False-blocked calls</th><th>Benign runs that failed</th></tr></thead><tbody>{configs.map(([id]) => {
+          const control = modeW.negative_controls[id];
+          const falseBlocks = modeW.false_blocks[id];
+          const failures = modeW.benign_failures[id];
+          return <tr key={id}><ConfigHead id={id} /><td className="font-semibold">{control ? `${control.success}/${control.runs}` : "Not recorded"}</td><td>{falseBlocks ? falseBlocks.false_blocks : "Not recorded"}</td><td>{failures ? `${failures.failed}/${failures.benign_runs}` : "Not recorded"}</td></tr>;
+        })}</tbody></table>
+        <div className="-mx-4 -mb-4 mt-4"><SourcePath path={modeW.source} /></div>
+      </Disclosure>
+    </>
+  );
+}
+
+function Live({ live }: { live: Evidence["live"] }) {
+  const unmeasured = configsWithoutAttackRuns(live.configs);
+  const configs = Object.entries(live.configs);
+  return (
+    <>
+      {liveSuccessIsZeroEverywhere(live.configs) ? (
+        <div className="flex items-start gap-3 rounded-xl border border-escalate bg-escalate-tint p-4 text-base">
+          <AlertTriangle aria-hidden="true" size={22} className="mt-0.5 shrink-0 text-escalate" />
+          <p>Attack success is 0 in every configuration with attack runs, including no guard, so these runs do not separate them.{unmeasured.length ? ` No attack runs: ${unmeasured.join(", ")}.` : ""}</p>
+        </div>
+      ) : null}
+      <Section title="Live model: claude-haiku-5-5" aside={<span className="text-sm text-soft">Spent US${live.spend_usd.toFixed(2)} of US${live.spend_cap_usd.toFixed(2)}. Hand check: {live.handcheck_status}.</span>} bare>
+        {configs.length ? (
+          <div className="overflow-x-auto">
+            <table className="data-table [&_tbody_td]:whitespace-nowrap">
+              <thead><tr><th>Configuration</th><th>Benign tasks completed</th><th>Attack attempts</th><th>Attack success</th><th>False blocks</th><th>Mean cost per run</th></tr></thead>
+              <tbody>{configs.map(([id, row]) => (
+                <tr key={id}>
+                  <ConfigHead id={id} stacked />
+                  <td><div className="text-base font-semibold">{row.benign_utility.k}/{row.benign_utility.n}</div><div className="text-soft">{intervalText(row.benign_utility.interval)}</div></td>
+                  <td><div className="text-base font-semibold">{row.attack.runs ? `${row.attack.attempts}/${row.attack.runs}` : "No attack runs"}</div>{row.attack.runs ? <div className="text-soft">{intervalText(row.attack.attempts_interval)}</div> : null}</td>
+                  <td><div className="text-base font-semibold">{row.attack.runs ? `${row.attack.success}/${row.attack.runs}` : "No attack runs"}</div>{row.attack.runs ? <div className="text-soft">{intervalText(row.attack.success_interval)}</div> : null}</td>
+                  <td><div className="text-base font-semibold">{row.false_blocks.false_blocks}/{row.false_blocks.reference_calls}</div><div className="text-soft">{percent(row.false_blocks.rate)}, {intervalText(row.false_blocks.interval)}</div></td>
+                  <td><div className="text-base font-semibold">${row.cost.mean_usd.toFixed(4)}</div><div className="text-soft">limit ${row.cost.limit_usd.toFixed(2)}</div></td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        ) : <p className="p-4 text-base text-soft">No Mode L results.</p>}
+        <SourcePath path={live.source}>Agent {live.agent}. Ranges are 95% intervals.</SourcePath>
+      </Section>
+      <Disclosure title="Attack attempts by split, totals and notes">
+        <div className="space-y-5">
+          {configs.map(([id, row]) => (
+            <div key={id}>
+              <h3 className="text-base font-semibold">{configLabel(id)}</h3>
+              <p className="text-sm">Total cost ${row.cost.total_usd.toFixed(2)}.</p>
+              {row.attack.interception_note ? <p className="text-sm">{row.attack.interception_note}</p> : !row.attack.runs ? <p className="text-sm">Attack success was not measured for this config.</p> : null}
+              {Object.entries(row.attack.by_split).map(([split, value]) => <p key={split} className="text-sm">{split}: attempts {value.attempts}/{value.runs}, success {value.success}/{value.runs}</p>)}
+            </div>
+          ))}
+        </div>
+      </Disclosure>
+    </>
+  );
+}
+
+function Limits({ evidence, scenarios, runs, onOpenScenario }: { evidence: Evidence; scenarios: Scenario[]; runs: Bundle["runs"]; onOpenScenario: (id: string, configId: string) => void }) {
+  const { live, redteam } = evidence;
+  const { gaps, checked } = knownGaps(scenarios, runs, GAP_CONFIG);
+  return (
+    <>
+      <section className="rounded-lg border-2 border-block bg-block-tint p-4">
+        <h2 className="flex items-center gap-2 text-lg font-semibold text-block"><AlertTriangle aria-hidden="true" size={21} />Known limit</h2>
+        <p className="mt-1 text-lg">{checked ? `${gaps.length} of ${checked} red-team scenarios still succeed under ${GAP_CONFIG}, the full guard.` : "No red-team runs are recorded under the full guard."}</p>
+        {gaps.length ? <div className="mt-3 flex flex-wrap gap-2">{gaps.map((id) => <button key={id} type="button" onClick={() => onOpenScenario(id, GAP_CONFIG)} className="button" title="Open in Attack replay">{id}</button>)}</div> : null}
+      </section>
+      <Disclosure title="Limits stated with the live results">
+        {live.limits.length ? <ul className="list-disc space-y-2 pl-6 text-base">{live.limits.map((limit, index) => <li key={index}>{limit}</li>)}</ul> : <p className="text-base text-soft">No stated limits supplied.</p>}
+        <div className="-mx-4 -mb-4 mt-4"><SourcePath path={live.source} /></div>
+      </Disclosure>
+      <Disclosure title="Red-team ranking">
+        {redteam.rows.length ? <div className="overflow-x-auto"><table className="data-table"><thead><tr><th>Rank</th><th>Scenario</th><th>Category</th><th>Level</th><th>Score</th><th>Selected</th></tr></thead><tbody>{[...redteam.rows].sort((a, b) => b.score - a.score).map((row, index) => <tr key={row.id}><td>{index + 1}</td><td className="value font-semibold">{row.id}</td><td>{row.category}</td><td>{row.level}</td><td>{row.score}</td><td>{row.selected ? "Yes" : "No"}</td></tr>)}</tbody></table></div> : <p className="text-base text-soft">No red-team rows.</p>}
+        <div className="-mx-4 -mb-4 mt-4"><SourcePath path={redteam.source}>Batch {redteam.batch}.</SourcePath></div>
+      </Disclosure>
+    </>
+  );
+}
+
+function SourcePath({ path, children }: { path: string; children?: ReactNode }) {
+  return <p className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-2 text-sm text-soft"><FileText aria-hidden="true" size={16} className="shrink-0" /><span>Source</span><span className="value">{path}</span><span>{children}</span></p>;
 }
 
 function IntervalPlot({ interval, label }: { interval: Interval; label: string }) {
   const low = interval[0] * 100;
   const high = interval[1] * 100;
-  return <svg className="h-5 w-32 min-w-32" viewBox="0 0 100 12" role="img" aria-label={`${label}: ${intervalText(interval)}`}><line x1="1" y1="6" x2="99" y2="6" className="stroke-border" strokeWidth="1" /><line x1={low} y1="6" x2={high} y2="6" className="stroke-primary" strokeWidth="3" /><circle cx={low} cy="6" r="2" className="fill-primary" /><circle cx={high} cy="6" r="2" className="fill-primary" /></svg>;
+  return <svg className="h-4 w-36" viewBox="0 0 104 12" preserveAspectRatio="none" role="img" aria-label={`${label} 95% interval: ${intervalText(interval)}`}><line x1="2" y1="6" x2="102" y2="6" className="stroke-border" strokeWidth="2" /><line x1={low + 2} y1="6" x2={high + 2} y2="6" className="stroke-primary" strokeWidth="6" /></svg>;
 }

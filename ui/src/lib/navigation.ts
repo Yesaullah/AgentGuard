@@ -1,4 +1,4 @@
-import type { RouteId } from "@/components/TopBar";
+export type RouteId = "replay" | "provenance" | "permissions" | "compare" | "approvals" | "evidence" | "sandbox";
 
 const ROUTES: RouteId[] = ["replay", "provenance", "permissions", "compare", "approvals", "evidence", "sandbox"];
 

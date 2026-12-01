@@ -154,7 +154,7 @@ rebuilding the front end.
 | Attack replay | Each proposed call, the three checks, what the agent saw and what the audit log holds |
 | Provenance trace | Where each argument value came from |
 | Least privilege | The permission set derived from the request, with granted and denied tools |
-| Compare configs | One scenario under each configuration, side by side |
+| Compare configs | One scenario under every configuration, in one table |
 | Approval console | The recorded approver branches, or a run where you approve or deny. No answer within two minutes counts as deny |
 | Evidence | The figures from the committed reports, with counts, intervals and known limits |
 | Sandbox | A tool call you write yourself, checked by the same gate |

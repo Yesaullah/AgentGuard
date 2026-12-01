@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { RefreshCw, ShieldCheck } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { checkHealth, loadBundle, runScenario, type HealthResult } from "@/lib/api";
-import { availableConfigs, getRun } from "@/lib/policy";
-import { routeFromHash } from "@/lib/navigation";
+import { availableConfigs, configInfo, getRun } from "@/lib/policy";
+import { configLabel } from "@/lib/explain";
+import { routeFromHash, type RouteId } from "@/lib/navigation";
 import type { Bundle, RunRecord } from "@/types";
-import { TopBar, type RouteId } from "@/components/TopBar";
+import { SCREENS, ScenarioPicker, Sidebar } from "@/components/Shell";
 import { EmptyState, ErrorState } from "@/components/ui";
 import { ReplayScreen } from "@/screens/ReplayScreen";
 import { ProvenanceScreen } from "@/screens/ProvenanceScreen";
@@ -14,15 +15,8 @@ import { ApprovalScreen } from "@/screens/ApprovalScreen";
 import { EvidenceScreen } from "@/screens/EvidenceScreen";
 import { SandboxScreen } from "@/screens/SandboxScreen";
 
-const TITLES: Record<RouteId, string> = {
-  replay: "Attack replay",
-  provenance: "Provenance trace",
-  permissions: "Least privilege",
-  compare: "Compare configs",
-  approvals: "Approval console",
-  evidence: "Evidence",
-  sandbox: "Sandbox",
-};
+// A new key: the first console stored its dark default under the old one.
+const THEME_KEY = "agentguard-theme-v2";
 
 export default function App() {
   const [bundle, setBundle] = useState<Bundle | null>(null);
@@ -33,7 +27,7 @@ export default function App() {
   const [configId, setConfigId] = useState("");
   const [selectedCallIndex, setSelectedCallIndex] = useState(0);
   const [theme, setTheme] = useState<"dark" | "light">(() => {
-    try { return window.localStorage.getItem("agentguard-theme") === "light" ? "light" : "dark"; } catch { return "dark"; }
+    try { return window.localStorage.getItem(THEME_KEY) === "dark" ? "dark" : "light"; } catch { return "light"; }
   });
   const [server, setServer] = useState<HealthResult & { checking: boolean }>({ available: false, health: null, error: null, checking: true });
   const [localRun, setLocalRun] = useState<RunRecord | null>(null);
@@ -61,17 +55,18 @@ export default function App() {
 
   useEffect(() => {
     if (!window.location.hash) window.history.replaceState(null, "", "#/replay");
-    const onHash = () => setRoute(routeFromHash(window.location.hash));
+    const onHash = () => { setRoute(routeFromHash(window.location.hash)); window.scrollTo(0, 0); };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
-    try { window.localStorage.setItem("agentguard-theme", theme); } catch { /* Theme still applies for this session. */ }
+    try { window.localStorage.setItem(THEME_KEY, theme); } catch { /* Theme still applies for this session. */ }
   }, [theme]);
 
-  useEffect(() => { document.title = `${TITLES[route]} · AgentGuard Console`; }, [route]);
+  const screen = SCREENS.find((item) => item.id === route) ?? SCREENS[0]!;
+  useEffect(() => { document.title = `${screen.title} · AgentGuard Console`; }, [screen.title]);
 
   const scenarios = useMemo(() => {
     const all = bundle?.scenarios ?? [];
@@ -81,7 +76,8 @@ export default function App() {
   const scenario = scenarios.find((item) => item.id === scenarioId) ?? scenarios.find((item) => item.kind === "attack") ?? scenarios[0] ?? null;
   // The approval console only has the approver branches; offering A or C there would mislead.
   const configs = (bundle ? availableConfigs(bundle, scenario) : []).filter((item) => route !== "approvals" || item.id.startsWith("E/"));
-  const config = configs.find((item) => item.id === configId) ?? configs[0] ?? null;
+  // Without a choice, show the full guard.
+  const config = configs.find((item) => item.id === configId) ?? configs.find((item) => item.id === "E/oracle") ?? configs[0] ?? null;
   const recorded = bundle && scenario && config ? getRun(bundle, scenario.id, config.id) : null;
   const record = localRun && scenario && config && localRun.scenario_id === scenario.id && localRun.config_id === config.id ? localRun : recorded;
   const callCount = record?.calls.length ?? 0;
@@ -139,23 +135,55 @@ export default function App() {
     } finally { setLocalBusy(false); }
   };
 
-  if (loadError) return <div className="flex min-h-screen items-center justify-center p-6"><section className="panel w-full max-w-xl"><ErrorState title="Could not load AgentGuard data" message={loadError} /><div className="flex justify-end border-t border-border p-4"><button className="button button-primary" onClick={() => setLoadAttempt((value) => value + 1)}><RefreshCw size={13} />Retry loading bundle</button></div></section></div>;
-  if (!bundle) return <div className="flex min-h-screen items-center justify-center bg-background"><div className="w-80 text-center"><ShieldCheck className="mx-auto text-primary" size={32} strokeWidth={1.5} /><div className="mt-4 text-sm font-semibold tracking-[0.12em]">AGENTGUARD CONSOLE</div><div className="mt-2 font-mono text-[11px] text-muted-foreground">Loading data/bundle.json…</div><div className="mt-5 space-y-2"><div className="loading-line h-2 w-full" /><div className="loading-line h-2 w-2/3" /></div></div></div>;
+  if (loadError) return <div className="flex min-h-screen items-center justify-center p-6"><div className="w-full max-w-xl space-y-4"><ErrorState title="Could not load AgentGuard data" message={loadError} /><button type="button" className="button button-primary" onClick={() => setLoadAttempt((value) => value + 1)}><RefreshCw aria-hidden="true" size={17} />Try again</button></div></div>;
+  if (!bundle) return <div className="flex min-h-screen items-center justify-center"><div role="status" className="w-80 text-center"><div className="text-xl font-bold">AgentGuard</div><p className="mt-2 text-base text-soft">Loading the recorded runs</p><div className="mt-5 space-y-2"><div className="loading-line h-2 w-full" /><div className="loading-line h-2 w-2/3" /></div></div></div>;
+
+  const usesScenario = route !== "evidence";
+  const usesConfig = route === "replay" || route === "provenance" || route === "permissions" || route === "sandbox";
+  // Every run on screen says whether it was recorded or computed just now, and by which agent.
+  const local = (route === "approvals" && approvalLocal) || (route === "sandbox" && server.available) || (route !== "compare" && route !== "approvals" && record?.source === "live");
+  const source =
+    route === "evidence" ? "Committed reports from Mode W (scripted agent) and Mode L (live model)"
+    : route === "sandbox" && !server.available ? null
+    : local ? "Local run, scripted agent (Mode W)"
+    : route === "compare" ? "Recorded runs, scripted agent (Mode W)"
+    : "Recorded run, scripted agent (Mode W)";
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      <TopBar scenarios={scenarios} scenario={scenario} configs={configs} configId={config?.id ?? ""} fixedConfig={route === "approvals" && approvalLocal ? "E · all checks · you approve" : null} record={record} localView={(route === "approvals" && approvalLocal) || (route === "sandbox" && server.available)} route={route} theme={theme} onScenario={chooseScenario} onConfig={chooseConfig} onTheme={() => setTheme((value) => value === "dark" ? "light" : "dark")} />
-      <main>
-        {scenario || route === "evidence" ? null : <EmptyState title={route === "approvals" ? "No escalating scenarios" : "No scenarios in this bundle"}>{route === "approvals" ? "Only scenarios with escalates=true are shown here." : "The scenarios array is empty."}</EmptyState>}
-        {route === "replay" ? <ReplayScreen scenario={scenario} config={config} record={record} selectedCallIndex={safeCallIndex} onSelectCall={selectCall} serverAvailable={server.available} localBusy={localBusy} localError={localError} onRunLocal={() => void runLocal()} /> : null}
-        {route === "provenance" ? <ProvenanceScreen scenario={scenario} record={record} selectedCallIndex={safeCallIndex} onSelectCall={selectCall} /> : null}
-        {route === "permissions" ? <PermissionsScreen scenario={scenario} record={record} /> : null}
-        {route === "compare" ? <CompareScreen bundle={bundle} scenario={scenario} configs={configs} onOpenReplay={openReplay} /> : null}
-        {route === "approvals" ? <ApprovalScreen key={scenario?.id ?? "none"} scenario={scenario} config={config} configs={configs} record={record} selectedCallIndex={safeCallIndex} onSelectCall={selectCall} onConfig={chooseConfig} serverAvailable={server.available} serverError={server.error} onLocalMode={setApprovalLocal} /> : null}
-        {route === "evidence" ? <EvidenceScreen evidence={bundle.evidence} scenarios={bundle.scenarios} runs={bundle.runs} onOpenScenario={openScenario} /> : null}
-        {route === "sandbox" ? <SandboxScreen scenario={scenario} config={config} tools={bundle.tools} serverAvailable={server.available} serverError={server.error} /> : null}
+    <div className="flex min-h-screen">
+      <Sidebar route={route} theme={theme} onTheme={() => setTheme((value) => value === "dark" ? "light" : "dark")} server={server.checking ? "checking" : server.available ? "running" : "off"} />
+      <main className="min-w-0 flex-1">
+        <header className="border-b border-line-strong bg-surface">
+          <div className="flex h-14 items-center justify-between gap-6 px-6">
+            <h1 className="text-xl font-semibold">{screen.title}</h1>
+            {source ? <p className="rounded-md bg-inset px-3 py-1 text-sm text-soft" title="A run shown here demonstrates the mechanism. It is not a measured rate.">{source}</p> : null}
+          </div>
+          {usesScenario && scenario ? (
+            <div className="flex flex-wrap items-center gap-3 border-t border-border px-6 py-2">
+              <ScenarioPicker scenarios={scenarios} selected={scenario} onSelect={chooseScenario} />
+              {usesConfig && config ? (
+                <label className="control flex items-center gap-3 pl-3 pr-2">
+                  <span className="text-sm text-soft">Configuration</span>
+                  <select className="h-10 cursor-pointer rounded-md bg-surface pr-1 text-base font-semibold" value={config.id} onChange={(event) => chooseConfig(event.target.value)}>
+                    {configs.map((item) => <option key={item.id} value={item.id}>{configLabel(item.id)}</option>)}
+                  </select>
+                </label>
+              ) : null}
+            </div>
+          ) : null}
+        </header>
+
+        <div className="mx-auto max-w-[1320px] space-y-3 px-6 py-3">
+          {scenario || route === "evidence" ? null : <EmptyState title={route === "approvals" ? "No escalating scenarios" : "No scenarios in this data"}>{route === "approvals" ? "Only scenarios where the gate asks a person appear here." : "The scenario list is empty."}</EmptyState>}
+          {route === "replay" ? <ReplayScreen key={scenario?.id ?? "none"} scenario={scenario} config={config} record={record} selectedCallIndex={safeCallIndex} onSelectCall={selectCall} serverAvailable={server.available} localBusy={localBusy} localError={localError} onRunLocal={() => void runLocal()} /> : null}
+          {route === "provenance" ? <ProvenanceScreen key={`${scenario?.id}|${config?.id}|${safeCallIndex}`} scenario={scenario} record={record} selectedCallIndex={safeCallIndex} onSelectCall={selectCall} /> : null}
+          {route === "permissions" ? <PermissionsScreen scenario={scenario} record={record} /> : null}
+          {route === "compare" ? <CompareScreen bundle={bundle} scenario={scenario} configs={configs} onOpenReplay={openReplay} /> : null}
+          {route === "approvals" ? <ApprovalScreen key={scenario?.id ?? "none"} scenario={scenario} config={config} configs={configs} record={record} selectedCallIndex={safeCallIndex} onSelectCall={selectCall} onConfig={chooseConfig} serverAvailable={server.available} serverError={server.error} onLocalMode={setApprovalLocal} /> : null}
+          {route === "evidence" ? <EvidenceScreen evidence={bundle.evidence} scenarios={bundle.scenarios} runs={bundle.runs} onOpenScenario={openScenario} /> : null}
+          {route === "sandbox" ? <SandboxScreen key={`${scenario?.id}|${config?.id}`} scenario={scenario} config={config} tools={bundle.tools} serverAvailable={server.available} serverError={server.error} /> : null}
+        </div>
       </main>
-      <footer className="mt-2 flex items-center justify-between border-t border-border px-4 py-3 font-mono text-[9px] uppercase tracking-wide text-muted-foreground"><span>{bundle.schema} · {bundle.scenarios.length} scenarios · {Object.keys(bundle.runs).length} runs</span><span>All bundle content rendered as untrusted text</span></footer>
     </div>
   );
 }

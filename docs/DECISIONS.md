@@ -3641,3 +3641,6 @@ a section of the proposal and does not change its objectives, scope, methodology
      a model run. A run in the interface is a mechanism demonstration, never a rate and never a Table 4 cell.
 - **Not decided here:** publishing the interface to a public address, and whether it appears in the report.
 - **Effect on results:** none on any batch, trace, audit record or oracle.
+- **Amended 2026-12-01 (sign-off, reported by the lead in session).** Murtaza Jafri signed off ARCHITECTURE v0.48 and
+  this entry. That supersedes "Murtaza Jafri's is **pending**" in the status line. The sign-off is on the contract and
+  is not a review of the `scripts/ui_server.py` code.
