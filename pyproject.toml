@@ -22,6 +22,9 @@ live = ["anthropic==2.6.0"]
 # Demos only (D-91): imported by scripts/mcp_server.py, scripts/approval_flow.py and scripts/demo.py,
 # never by guard/, env/, agents/ or eval/ (tests/test_demo_imports.py). Install: python -m pip install -e ".[demo]"
 demo = ["mcp==2.3.0", "langgraph==1.2.24"]
+# AgentDojo adapter only (D-93): imported by agentdojo_adapter/ and its tests, never by guard/, env/,
+# agents/, eval/ or scripts/. Installs next to anthropic==2.6.0. Install: python -m pip install -e ".[agentdojo]"
+agentdojo = ["agentdojo==0.1.35"]
 
 [tool.setuptools]
 packages = ["guard", "env", "agents", "eval"]

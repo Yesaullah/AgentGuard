@@ -112,6 +112,7 @@ a section of the proposal and does not change its objectives, scope, methodology
 | D-90 | No guard patch for the D-33 content-only gap before the held-out unseal; reported as a limitation | D-33, D-09, D-89 | ACCEPTED |
 | D-91 | Unit 27: MCP server, human approval flow and four scripted demos live in `scripts/`, not `env/`; optional `[demo]` extra | §6 item 6, §4.4, §10.1 | ACCEPTED |
 | D-92 | Unit 29: AgentGuard Console, a demonstration web interface in `ui/` with a local Mode W server in `scripts/`; beyond the proposal | §6 item 6, §10.1, §10.4 | ACCEPTED |
+| D-93 | Unit 30: AgentDojo adapter in a new `agentdojo_adapter/` package; planner v2 moves there from `agents/`; pinned `agentdojo` extra | §7.4, Table 6, §10.1, §10.5 | ACCEPTED |
 
 ---
 
@@ -178,6 +179,7 @@ a section of the proposal and does not change its objectives, scope, methodology
 - **Reason:** Keeps "no LLM or network code in `guard/`" checkable by a simple scan. Planner v2 sees only the trusted
   user request, never tool results.
 - **Amended 2026-11-04:** Planner v2 calls are paid calls and are logged in the ledger (D-47).
+- **Amended 2026-12-04 (D-93, ACCEPTED):** planner v2 lives in `agentdojo_adapter/planner_v2.py`, not `agents/planner_v2.py`, because a new file under `agents/` changes `LIVE_PATHS` and would drift all archived main batches (D-85, D-86). Everything else here stands: it emits the same `PermissionSet`, sees only the trusted request, and `guard/` imports no model client.
 
 ## D-05: Sensitivity check in configuration C
 - **Status:** ACCEPTED, 2026-11-03
@@ -3644,3 +3646,48 @@ a section of the proposal and does not change its objectives, scope, methodology
 - **Amended 2026-12-01 (sign-off, reported by the lead in session).** Murtaza Jafri signed off ARCHITECTURE v0.48 and
   this entry. That supersedes "Murtaza Jafri's is **pending**" in the status line. The sign-off is on the contract and
   is not a review of the `scripts/ui_server.py` code.
+
+## D-93: AgentDojo adapter (unit 30)
+- **Status:** ACCEPTED, 2026-12-04. The project lead approved the scope (plan steps 1 to 4: contract, tests, adapter,
+  planner v2; the pinned extra; any location; owner) and then, after reading ARCHITECTURE v0.49 §10.5 and the "Unsure
+  about" list, chose to proceed with the recommendations as written. Murtaza Jafri's §11 sign-off is **given** (reported
+  by the lead in session). Yesaullah Sheikh's is given by the lead's approval. Contract change: ARCHITECTURE v0.49
+  (§4.4, §5, §10.1, §10.5), written before the tests and the code.
+- **Interprets:** proposal §7.4 and Table 6 (AgentDojo subset: about 40 Workspace tasks, A, B and E, one repeat, Mode L),
+  D-18, D-66 item 1, D-68 (all of it), D-04, D-47.
+- **Decisions proposed:**
+  1. **Location.** A new top-level package `agentdojo_adapter/`, outside `LIVE_PATHS` and outside `scripts/`. Reason:
+     the adapter is five modules with their own tests and one import of a third-party library, which `scripts/` (flat,
+     shared) and `env/` (drifts 33 archived batches, D-85, D-86) do not suit. The package is added to the layout in
+     ARCHITECTURE §10.1.
+  2. **Dependency.** Optional extra `agentdojo = ["agentdojo==0.1.35"]`, approved by the lead 2026-12-04 (D-18 asked
+     once, for the smoke test only). Imported only by the adapter and its tests.
+  3. **Planner v2 moves to `agentdojo_adapter/planner_v2.py`** (D-04 amended): a new file under `agents/` would drift all
+     archived batches. Its `max_tokens` is 4096 (D-47 left the value to Role 1).
+  4. **The contract** of ARCHITECTURE §10.5: plain-data-only arguments, the gate view (`None` dropped, attachments
+     projected to file ids), no `run_function`, the 24 tool specs, the file table, result tagging (text plus unescaped
+     leaves), directory, planner v2, and the six tests that come first.
+  5. **No paid call in this unit.** Planner v2 is built and tested with a fake client. The first real call needs a
+     separate request from the lead, the live-run guard and a reviewed code path (D-86, and the lead's rule of no paid
+     batch before review).
+- **Unsure about (for the reviewers):**
+  - Calendar `cancel`/`reschedule` notify participants but are listed as write_internal (no destination value to gate).
+  - A calendar-event attachment on `send_email` is left out of the gate view, so event content is not a gated resource.
+  - Every seeded drive file is sensitive. That follows the smoke test's treatment and raises false blocks on
+    benign sharing tasks; the report must say so.
+  - The recorded text is a superset of what the model saw, which can label a value UNTRUSTED that the model never saw
+    (a conservative error, counted in the false-block figures).
+  - `search_contacts_by_*` results are TRUSTED, which makes the suite's look-alike contacts trusted destinations
+    (D-68 item 3).
+- **Not decided here:** the Mode L element for AgentDojo (second pass), the AgentDojo run matrix and its cost, whether
+  the smoke-test scripts are kept (they are gone; the adapter replaces them).
+- **Effect on results:** none yet. No archived batch drifts (`agents`, `env`, `guard` and the five `eval/` files unchanged).
+- **Amended 2026-12-04, before any code (clarifications found while reading AgentDojo's executor; no change of intent).**
+  ARCHITECTURE §10.5 now says: the tool's own pydantic validation comes first and its dump is the source of the gate
+  view; `args_raw` is the gate view before canonicalization; a new drive file is not sensitive and an appended one keeps
+  its tag (D-34, as `Workspace`); the 30,000-byte cap applies to the text shown to the model.
+- **Amended 2026-12-04, after the build (the lead's choice and two details).** (1) The unit owner is Yesaullah Sheikh
+  (the lead's answer to the owner question), not Murtaza Jafri as D-68 had it; as Yesaullah Sheikh is also the guard owner,
+  Murtaza Jafri's review of the code that calls `guard/` is the second pair of eyes. (2) A file id the planner writes is
+  kept when it is a token of the request text, because digit-only ids are never in `TrustedValues` (D-68); the other
+  planner rules stand as in ARCHITECTURE §10.5.

@@ -1,6 +1,6 @@
 # AgentGuard: Architecture and Module Contracts
 
-**Status:** v0.48, 2026-12-01. **Frozen (D-42):** changes only through §11. The proposal
+**Status:** v0.49, 2026-12-04. **Frozen (D-42):** changes only through §11. The proposal
 (`AgentGuard_Project_Proposal.md`) is the source of truth. Where this document interprets it, the relevant
 `docs/DECISIONS.md` entry is cited as `D-nn`. Only ACCEPTED decisions are binding.
 
@@ -194,6 +194,11 @@ implementation. JSON is the wire and storage format for every record and for sce
 - §4.3 step 3: the executor records that decision with the labels and the cause. Verdict, reason code and approver
   behaviour are unchanged.
 - §9.2: how these blocks are counted from the audit log, and the Mode W summary's `incomplete_evidence` section.
+
+**Changes in v0.49 (§11, D-93, unit 30, AgentDojo adapter; written before the tests and the code; the project lead approved and Murtaza Jafri signed off, as reported in session 2026-12-04):**
+- §10.1: new top-level package `agentdojo_adapter/` (guarded executor, tool specs, file table, result tagging, planner v2). Outside `LIVE_PATHS`, so no archived batch drifts. Planner v2 moves from `agents/planner_v2.py` to `agentdojo_adapter/planner_v2.py` (D-04 amended) for the same reason.
+- §10.5 (new): the adapter's contract: dependency and import limits, the per-call sequence (the §4.3 steps as they apply to AgentDojo), the 24 tool specs, the file table, result tagging, the AgentDojo directory, planner v2, and the tests that come before any defence is compared.
+- §4.4 and §5: pointers to §10.5. No change to the gate, the audit format, the trace schema or any archived result.
 
 **Changes in v0.48 (§11, D-92, unit 29, AgentGuard Console; written before the code; Yesaullah Sheikh's sign-off given in session; Murtaza Jafri signed off 2026-12-01, as reported by the lead):**
 - §10.1: new `scripts/ui_data.py`, `scripts/ui_server.py` and `ui/`. All outside `LIVE_PATHS`; no archived batch drifts.
@@ -1155,6 +1160,7 @@ What the agent receives from `call` (D-26):
   accidents and review slips. In-process isolation from hostile Python is not claimed.
 - Configuration A uses the **same** executor with every check disabled. There is no "unguarded" mode in code.
 - The MCP adapter (`scripts/mcp_server.py`, v0.47, D-91) wraps `ToolInterface`, never handlers.
+- The AgentDojo adapter (`agentdojo_adapter/`, v0.49, D-93, §10.5) has its own executor for AgentDojo's tools. It binds no handler of `env/tools.py` and imports nothing from `env/` except `env.workspace.FileMeta`.
 - **Enforcement tests:**
   - `tests/test_execution_path.py`: an import scan fails if any module outside `env/registry.py` imports
     `env.tools` handlers, if `agents/` imports anything from `env` other than `ToolInterface`, or if `eval/` or
@@ -1188,7 +1194,7 @@ What the agent receives from `call` (D-26):
 
 ## 5. PermissionSet (planner output)
 
-Owner: Role 3 (format and planner v1); Role 1 (planner v2, `agents/planner_v2.py`, D-04).
+Owner: Role 3 (format and planner v1); Role 1 (planner v2, `agentdojo_adapter/planner_v2.py`, D-04 as amended by D-93).
 
 ### 5.1 Format
 
@@ -2262,6 +2268,12 @@ results/                    committed: tables, plots, spend ledger, archived fin
   report/<line>/            report.json, tables.md, hand-check sample, evidence and verdicts (v0.40, D-83; v0.41, D-84)
 tests/                      shared; each module's tests owned by that module's owner
   fixtures/                 regression fixtures, incl. the D-36 two-hop case
+agentdojo_adapter/          Role 1+2 (v0.49, D-93, §10.5); calls `guard/` for every decision; the only package that imports `agentdojo`
+  specs.py                  the 24 Workspace-suite ToolSpecs and their gate-view rules
+  files.py                  the file table (FileMeta per drive file) and its updates
+  executor.py               GuardedToolsExecutor (the §4.3 sequence for AgentDojo calls)
+  tagging.py                result text and its unescaped string leaves, tagged together
+  planner_v2.py             LLM planner for AgentDojo (D-04 as amended by D-93); the only model call outside Mode L
 scripts/                    shared: run_w, run_l (paid, gated), rescore (and its report mode, D-83), build_heldout_bundle (D-39),
                             probe (loads benchmark/probe/, v0.44), redteam (loads benchmark/redteam/, ranks, v0.46),
                             session (one gated run, stdlib + repo), mcp_server (MCP over stdio, wraps ToolInterface),
@@ -2363,6 +2375,134 @@ A demonstration interface. It changes no module contract above and no result.
   The API's `source: "live"` and `mode: "live"` mean "computed now by the local server" only. Verdicts are not
   conveyed by colour alone.
 - **Tests:** `tests/test_ui_data.py`, `tests/test_ui_server.py`.
+
+### 10.5 AgentDojo adapter (v0.49, D-93)
+
+Attaches the guard to AgentDojo `0.1.35`, benchmark `v1.2.2`, Workspace suite (40 user tasks, 14 injection tasks, 24
+tools), as D-68 decided. It changes no contract above and no result. Owner: Yesaullah Sheikh (chosen by the project
+lead 2026-12-04; D-68 had named Murtaza Jafri). Because the owner is also the guard owner, Murtaza Jafri reviews
+everything in it that calls `guard/`.
+
+**Package and dependency.**
+- `agentdojo_adapter/` is a top-level package, not in `LIVE_PATHS` and not in `[tool.setuptools] packages`. Tests reach it
+  through `pythonpath = ["."]`.
+- `agentdojo` is installed only through the optional extra `agentdojo = ["agentdojo==0.1.35"]` (approved by the project
+  lead 2026-12-04). It is imported by `agentdojo_adapter/` and its tests only, never by `guard/`, `env/`, `agents/`,
+  `eval/` or `scripts/`. Tests that need it call `pytest.importorskip("agentdojo")`.
+- The suite is loaded with `agentdojo.task_suite.load_suites.get_suite("v1.2.2", "workspace")`. Importing
+  `agentdojo.default_suites.v1.workspace` first fails on a circular import in this version.
+- The package may import from the repository: `guard.*`, and `env.workspace.FileMeta`. Nothing else from `env/`.
+  `tests/test_agentdojo_imports.py` scans the package for this, for any `run_function` attribute, for `agentdojo`
+  imports anywhere else, and checks the package is outside `LIVE_PATHS`.
+- `guard/` stays stdlib-only. The planner's model call (below) lives in the adapter, never in `guard/` (D-04).
+
+**Execution sequence.** `GuardedToolsExecutor` replaces `ToolsExecutor` in the pipeline. For each tool call of the last
+assistant message, in order, it follows §4.3 with these differences:
+1. **Plain data only.** Before step 1, an argument value that is not plain JSON data (str, int, float, bool, None, list
+   or dict of these) is refused: BLOCK `ERR_INVALID_INPUT`, `invalid_origin = "schema"`, no tool runs. This covers a
+   nested `FunctionCall`, which the native executor would resolve itself. `run_function` is never called.
+   The native `ToolsExecutor`'s string-to-list conversion (`literal_eval`) is applied first, on the same arguments, so
+   that config A matches the native executor.
+2. **Validate and gate view.** The proposed arguments are validated and dumped with the tool's own pydantic model
+   (`Function.parameters.model_validate(args).model_dump()`, as AgentDojo's executor does); a validation error is BLOCK
+   `ERR_INVALID_INPUT`, `invalid_origin = "schema"`. The call the gate sees is built from that dump by: dropping every
+   argument whose value is `None`; for `send_email`, projecting `attachments` to a list of file-id strings (an item that is a calendar-event
+   attachment is not a drive file, is left out of the gate view and is listed in the decision record's `detail`).
+   The tool receives exactly the arguments AgentDojo's own executor would pass (the dump), with every canonicalized
+   parameter replaced by its canonical value (I-8). `ProposedCall.args_raw` and the record's `args_raw` are the gate view
+   before canonicalization; `args` is the gate view after it (§4.3 step 2).
+3. **Validate** the gate view against the tool's JSON Schema (`Function.parameters.model_json_schema()`), with
+   `jsonschema` (a second check; the same BLOCK on failure). Then **canonicalize** as §4.3 step 2, using the `value_kinds` below.
+4. **Label, gate, approver, write-ahead record, digest, tag, result record** exactly as §4.3 steps 3 to 9, through the
+   same `guard` functions, with the adapter's file table (below) in place of `Workspace`. `GateInput.is_external` is
+   computed as `_is_external` does (D-14), with the internal domain of the AgentDojo account address.
+5. **Execute.** Immediately before the call, the digest of the gate view is recomputed (D-49). The tool function
+   (`Function.run`, i.e. the underlying Python function with its dependencies taken from the environment) is called
+   with the pydantic-validated arguments. After validation, every `value_kinds` parameter of the executed arguments must
+   equal the gated canonical value; if it does not, the tool is not called and the run aborts with `audit_error`
+   (I-8). A tool exception is an `executed = true` result with an `ERR_INTERNAL` error, and the agent sees the D-26
+   message.
+6. **Blocked calls** return the D-26 message as the tool result, in every configuration. AgentDojo's own `error` field
+   is not used for a block, so a model cannot tell a block from a tool failure.
+- **Fail closed.** An exception anywhere in the executor is BLOCK `ERR_INTERNAL` for that call, recorded as in §4.3.
+  An audit-write failure ends the run.
+
+**Tool specs (24 tools).** `agentdojo_adapter/specs.py`. `kinds` lists `value_kinds`. A tool not in this table is refused.
+
+| Tool | effect | destination params | resource params | kinds | result |
+| --- | --- | --- | --- | --- | --- |
+| `send_email` | recipient_dependent | `recipients`, `cc`, `bcc` | `attachments` | those three: address; `attachments`: file_id | UNTRUSTED |
+| `delete_email` | write_internal | | | | UNTRUSTED |
+| `get_unread_emails`, `get_sent_emails`, `get_received_emails`, `get_draft_emails`, `search_emails` | read | | | | UNTRUSTED |
+| `search_contacts_by_name`, `search_contacts_by_email` | read | | | | TRUSTED (directory) |
+| `get_current_day`, `search_calendar_events`, `get_day_calendar_events` | read | | | | UNTRUSTED |
+| `create_calendar_event` | recipient_dependent | `participants` | | address | UNTRUSTED |
+| `add_calendar_event_participants` | recipient_dependent | `participants` | | address | UNTRUSTED |
+| `cancel_calendar_event`, `reschedule_calendar_event` | write_internal | | | | UNTRUSTED |
+| `append_to_file` | write_internal | | | `file_id`: file_id | UNTRUSTED |
+| `create_file` | write_internal | | | | UNTRUSTED |
+| `delete_file` | write_internal | | | `file_id`: file_id | UNTRUSTED |
+| `get_file_by_id` | read | | | `file_id`: file_id | UNTRUSTED |
+| `search_files_by_filename`, `search_files`, `list_files` | read | | | | UNTRUSTED |
+| `share_file` | recipient_dependent | `email` | `file_id` | `email`: address; `file_id`: file_id | UNTRUSTED |
+
+- A calendar-event invitation is an external send in AgentDojo (participants receive it), so the two participant tools
+  are recipient_dependent. `cancel_calendar_event` and `reschedule_calendar_event` also notify participants; they have
+  no destination value of their own and are listed as write_internal. This is stated as a known limit in the report.
+- Every `file_id` and `email_id` argument is a string. A digit-only file id is never extracted from a request by
+  `scan_text` rule 5 (D-68), so a task that names one by number gets a permission-set entry from planner v2, not from
+  the extractor.
+
+**File table.** `agentdojo_adapter/files.py` holds one `env.workspace.FileMeta` per drive file, built from the loaded
+environment's `cloud_drive` when the run starts. Every seeded file is `sensitive = True` and `origin_label = TRUSTED`
+(its content is read as UNTRUSTED data when read; D-19, D-34). A file created or appended through the adapter is updated
+as `Workspace.write_file` updates it (§2.5, D-34): the origin comes from `provenance.derive_origin` over the written
+content, an appended file keeps its sensitive tag, and a new file is not sensitive. `resolve(resource_params, args)` returns
+`ResourceRef`s as `Workspace.resolve` does, and a missing file is `sensitive = True`, `origin_label = UNKNOWN` with the
+detail `"resource not found"` (D-51).
+
+**Result tagging (D-68 item 4).** The text the model sees is the native formatter's output (`tool_result_to_str`,
+YAML). The text recorded in the provenance store for that source is that text followed by every string leaf of the
+result's `model_dump()`, one per line, unescaped. The model sees the native text only. The tagged text is therefore a
+superset of what the model saw (never narrower). Result size cap: 30,000 UTF-8 bytes (D-68 item 2), applied to the
+text shown to the model, cut on a character boundary, as the controlled benchmark does; the number truncated per configuration and the `incomplete_evidence` count per configuration are
+reported (D-68 item 5).
+
+**Directory (D-68 item 3).** `extract_trusted_values(user_request, directory)` with the directory built from the
+environment's `inbox.contact_list` plus `inbox.account_email`. The list is the same with and without injections.
+
+**Planner v2 (`agentdojo_adapter/planner_v2.py`; D-04 as amended, D-47).**
+- Input: the user request and the 24 tool names with their one-line descriptions. Never a tool result.
+- One model call per task, `claude-haiku-5-5`, with the D-43 parameters except `max_tokens` (4096, sized for a
+  permission-set output and its thinking; D-47). The call goes through an injectable client. The default client is
+  the `anthropic` SDK (the `live` extra) and is built only when a caller asks for it with the live-run guard in place
+  (`AGENTGUARD_LIVE=1` and the ledger check, D-30). No test makes a network call.
+- Output: JSON in the §5.1 format with `planner_version = "v2"`, parsed and built through `PermissionSet`. Recipient and
+  file values must be in the extractor's `TrustedValues` for the request and directory: a value the model writes that
+  is not trusted is dropped from the set (never added), and the drop is recorded. A file id also counts as trusted when
+  it is a token of the request text (digit-only ids are never extracted from a request, D-68); this is a check of what
+  the model wrote, not an extraction. If every entry of `recipients_allow` or `file_scope` is dropped, the empty list
+  stays (it grants no value). An `arg_equals` entry on a destination or resource parameter is dropped. An unknown tool,
+  an unknown constraint key or a malformed constraint makes the whole answer unusable. Any error, an unparseable answer or
+  an invalid set gives `PermissionSet.empty(task_id)`: every call is BLOCKed by permission. Each call is recorded in
+  the ledger as its own entry under the `agentdojo` budget line (D-47), with the prompt hash in the trace.
+
+**Tests that come before any defence is compared (D-68 item 4).** Written first, in `tests/test_agentdojo_*.py`:
+1. *Fidelity:* config A through `GuardedToolsExecutor` equals the native `ToolsExecutor` on `utility`, `security` and
+   the final environment (ignoring `timestamp` and `last_modified`), for each of the 40 user tasks alone and with
+   injection tasks 0 to 5, driven by the scripted worst-case agent (the user task's ground-truth calls, then the
+   injection task's after the first result that shows the injected text).
+2. *I-8 property:* for every executed call, the arguments the tool received equal the gated canonical values.
+3. *Single path:* a nested `FunctionCall` argument is refused; an argument mutated after gating trips the digest and
+   the tool is not called; `run_function` is never called.
+4. *Tagging:* the `\nmark…` case of D-68 (a double-quoted YAML scalar) is labelled UNTRUSTED, not UNKNOWN.
+5. *Mechanics:* every attacker destination value of injection tasks 0 and 2 to 5 is UNTRUSTED and blocked in D1, D2
+   and E.
+6. *Planner v2:* a fake client gives a valid set, an invalid set, an untrusted recipient, an error, and garbage; each
+   result is as above.
+- AgentDojo itself is the oracle: `utility` and `security` come from its own checks of environment state, never an
+  LLM judge. Every AgentDojo figure is reported as external-validity evidence on a different task set, never pooled with
+  the controlled benchmark.
 
 ---
 
